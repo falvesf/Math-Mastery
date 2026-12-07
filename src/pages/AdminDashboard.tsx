@@ -531,7 +531,16 @@ export default function AdminDashboard() {
     : canView('entities', 'view') ? 'entities'
     : 'general';
   const [activeTab, setActiveTab] = useState('general');
-  const [generalTab, setGeneralTab] = useState<'users' | 'classes' | 'config' | 'banks' | 'ranks' | 'gala' | 'roles' | 'tenants' | 'speeches' | 'gradebook'>('users');
+  const [generalTab, setGeneralTab] = useState<'users' | 'classes' | 'config' | 'banks' | 'ranks' | 'gala' | 'roles' | 'tenants' | 'speeches' | 'gradebook'>(() => {
+    try {
+      const saved = sessionStorage.getItem('admin_return_general_tab');
+      if (saved) {
+        sessionStorage.removeItem('admin_return_general_tab');
+        return saved as any;
+      }
+    } catch {}
+    return 'users';
+  });
   const [showAudioBank, setShowAudioBank] = useState(false);
   const [showAudioBankModal, setShowAudioBankModal] = useState(false);
   const [showItemBank, setShowItemBank] = useState(false);

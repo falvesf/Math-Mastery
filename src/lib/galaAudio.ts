@@ -1,17 +1,17 @@
-// Motor de trilha sonora cerimonial da Apresentação de Gala (MP3 local/URL com crossfade)
+// Motor de trilha sonora cerimonial da Apresentação de Gala (MP3 local/URL com crossfade por bloco)
+
+export type GalaTrackKey = 'lendarios' | 'melhores' | 'redacao' | 'adventure' | 'especial';
 
 class GalaSoundEngine {
   private muted = false;
-  private musicAudio1: HTMLAudioElement | null = null;
-  private musicAudio2: HTMLAudioElement | null = null;
-  private activeMoment: 1 | 2 | null = null;
+  private tracks = new Map<GalaTrackKey, HTMLAudioElement>();
+  private activeKey: GalaTrackKey | null = null;
   private musicVolume = 0.5;
   private musicPlaying = false;
 
   public setMuted(muted: boolean) {
     this.muted = muted;
-    if (this.musicAudio1) this.musicAudio1.muted = muted;
-    if (this.musicAudio2) this.musicAudio2.muted = muted;
+    this.tracks.forEach(a => { a.muted = muted; });
   }
 
   public isMuted(): boolean {
@@ -20,42 +20,50 @@ class GalaSoundEngine {
 
   public setMusicVolume(vol: number) {
     this.musicVolume = Math.max(0, Math.min(1, vol));
-    if (this.musicAudio1 && this.activeMoment === 1) this.musicAudio1.volume = this.musicVolume;
-    if (this.musicAudio2 && this.activeMoment === 2) this.musicAudio2.volume = this.musicVolume;
+    if (this.activeKey) {
+      const active = this.tracks.get(this.activeKey);
+      if (active) active.volume = this.musicVolume;
+    }
+  }
+
+  public configureTracks(urls: Partial<Record<GalaTrackKey, string | null>>) {
+    this.stopMusic();
+    this.tracks.clear();
+    (Object.entries(urls) as [GalaTrackKey, string | null | undefined][]).forEach(([key, url]) => {
+      if (!url) return;
+      const audio = new Audio(url);
+      audio.loop = true;
+      audio.volume = this.musicVolume;
+      audio.muted = this.muted;
+      this.tracks.set(key, audio);
+    });
   }
 
   public configureMusicTracks(moment1Url?: string | null, moment2Url?: string | null) {
-    this.stopMusic();
-    if (moment1Url) {
-      this.musicAudio1 = new Audio(moment1Url);
-      this.musicAudio1.loop = true;
-      this.musicAudio1.volume = this.musicVolume;
-      this.musicAudio1.muted = this.muted;
-    } else {
-      this.musicAudio1 = null;
-    }
-
-    if (moment2Url) {
-      this.musicAudio2 = new Audio(moment2Url);
-      this.musicAudio2.loop = true;
-      this.musicAudio2.volume = this.musicVolume;
-      this.musicAudio2.muted = this.muted;
-    } else {
-      this.musicAudio2 = null;
-    }
+    this.configureTracks({
+      lendarios: moment1Url || null,
+      melhores: moment2Url || null,
+    });
   }
 
-  public playMomentMusic(moment: 1 | 2) {
-    if (this.activeMoment === moment && this.musicPlaying) return;
-    this.activeMoment = moment;
-    const target = moment === 1 ? this.musicAudio1 : this.musicAudio2;
-    const other = moment === 1 ? this.musicAudio2 : this.musicAudio1;
+  public playTrack(key: GalaTrackKey) {
+    if (this.activeKey === key && this.musicPlaying) return;
+    const target = this.tracks.get(key) || null;
+    const prevKey = this.activeKey;
+    this.activeKey = key;
 
-    if (other && !other.paused) {
-      this.fadeOutAndPause(other);
-    }
+    this.tracks.forEach((audio, k) => {
+      if (k !== key && !audio.paused && audio !== target) {
+        this.fadeOutAndPause(audio);
+      }
+    });
 
     if (target) {
+      // Se outra chave aponta para a mesma URL e já está tocando, apenas mantém
+      if (prevKey && target === this.tracks.get(prevKey) && !target.paused) {
+        this.musicPlaying = true;
+        return;
+      }
       target.muted = this.muted;
       target.volume = 0;
       target.play()
@@ -71,8 +79,13 @@ class GalaSoundEngine {
     }
   }
 
+  public playMomentMusic(moment: 1 | 2) {
+    this.playTrack(moment === 1 ? 'lendarios' : 'melhores');
+  }
+
   public toggleMusic(): boolean {
-    const target = this.activeMoment === 2 ? this.musicAudio2 : this.musicAudio1;
+    const key = this.activeKey || 'melhores';
+    const target = this.tracks.get(key) || Array.from(this.tracks.values())[0];
     if (!target) return false;
     if (target.paused) {
       target.volume = this.musicVolume;
@@ -92,15 +105,11 @@ class GalaSoundEngine {
 
   public stopMusic() {
     this.musicPlaying = false;
-    this.activeMoment = null;
-    if (this.musicAudio1) {
-      this.musicAudio1.pause();
-      this.musicAudio1.currentTime = 0;
-    }
-    if (this.musicAudio2) {
-      this.musicAudio2.pause();
-      this.musicAudio2.currentTime = 0;
-    }
+    this.activeKey = null;
+    this.tracks.forEach(a => {
+      a.pause();
+      a.currentTime = 0;
+    });
   }
 
   private fadeIn(audio: HTMLAudioElement, targetVol: number) {

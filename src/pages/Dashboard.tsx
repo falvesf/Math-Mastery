@@ -33,6 +33,7 @@ import SchoolSelectorModal from '../components/SchoolSelectorModal';
 import ClassSelectorModal from '../components/ClassSelectorModal';
 import CustomThemeModal, { type CustomTheme } from '../components/CustomThemeModal';
 import { applyCustomTheme, applyFontPreset, applyFontScale } from '../lib/theme';
+import { loadPreAuthorizedStudentsAsUsers } from '../lib/gradebook';
 import { validateCharacterName, normalizeForComparison, normalizeNameForMatch, formatFirstAndLastName } from '../lib/nameValidation';
 import { fetchModel3DById } from '../lib/model3d';
 import { fetchAiQuestFlavor } from '../lib/questAi';
@@ -1066,8 +1067,10 @@ export default function Dashboard() {
       const { data } = await usersQuery;
       if (data) {
         const loaded = data.map(d => mapUserToClient(d));
-        loaded.sort((a, b) => (b.xp || 0) - (a.xp || 0));
-        setAllStudents(loaded);
+        const preAuthUsers = await loadPreAuthorizedStudentsAsUsers(tenantId || '', loaded);
+        const merged = [...loaded, ...preAuthUsers];
+        merged.sort((a, b) => (b.xp || 0) - (a.xp || 0));
+        setAllStudents(merged);
       }
       setLoadingRankings(false);
     };

@@ -3,6 +3,18 @@ import type { UserData } from '../contexts/AuthContext';
 import type { RankDef } from './ranks';
 
 export type GalaOrderMode = 'alpha' | 'xp_desc';
+export type GalaProgramBlockId = 'melhores' | 'redacao' | 'adventure' | 'lendarios' | 'top_ranking' | 'especial';
+export type GalaAudioStorageKey = 'moment1' | 'moment2' | 'redacao' | 'adventure' | 'especial';
+export type GalaMusicKey = 'lendarios' | 'melhores' | 'redacao' | 'adventure' | 'especial';
+
+export const DEFAULT_GALA_PROGRAM_ORDER: GalaProgramBlockId[] = [
+  'melhores',
+  'redacao',
+  'adventure',
+  'lendarios',
+  'top_ranking',
+  'especial',
+];
 
 export interface GalaBestStudentEntry {
   studentId: string;
@@ -19,21 +31,39 @@ export interface GalaSpecialMedalEntry {
   photoUrl?: string;
 }
 
+export interface GalaExtraStudent {
+  id: string;
+  name: string;
+  className: string;
+  photoUrl?: string;
+}
+
 export interface GalaConfig {
+  schoolArticle?: 'A' | 'O' | '';
   schoolName: string;
   year: string;
   topRankingSubtitle: string;
+  melhoresTitle?: string; // Editável: ex "Melhores do Ano", "Destaques do Ano"
+  redacaoTitle?: string;
+  adventureTitle?: string;
   legendaryMinXp: number; // 0 = usar o minXp da patente "Lendário"
   orderMode: GalaOrderMode;
   suspenseMode: boolean;
   includedClassIds: string[]; // vazio = todas as turmas
   excludedLegendaryIds: string[]; // alunos excluídos manualmente do momento 1
   extraLegendaryIds: string[]; // alunos incluídos manualmente no momento 1
+  extraStudents?: GalaExtraStudent[]; // alunos só da Gala (4º ao 9º ano, sem login)
   customPhotos: Record<string, string>; // studentId -> url/dataUrl customizada
   specialMedals: GalaSpecialMedalEntry[];
   bestOfYear: Record<string, GalaBestStudentEntry>; // studentId -> entry
+  redacaoAwards?: Record<string, GalaBestStudentEntry>; // Concurso de Redação
+  adventureAwards?: Record<string, GalaBestStudentEntry>; // Adventure School
+  programOrder?: GalaProgramBlockId[];
   musicMoment1Url?: string;
   musicMoment2Url?: string;
+  musicRedacaoUrl?: string;
+  musicAdventureUrl?: string;
+  musicEspecialUrl?: string;
   updatedAt?: string;
 }
 
@@ -44,22 +74,34 @@ export const DEFAULT_MEDAL_OPTIONS = [
   'Medalha de Diamante',
 ];
 
-export function createDefaultGalaConfig(schoolName = 'Escola Adventista de Ibiúna', legendaryMinXp = 10000): GalaConfig {
+export function createDefaultGalaConfig(schoolName = 'Colégio Adventista de Ibiúna', legendaryMinXp = 10000): GalaConfig {
+  const defaultArticle: 'A' | 'O' = /^(colégio|colegio|instituto|centro|liceu)/i.test(schoolName.trim()) ? 'O' : 'A';
   return {
+    schoolArticle: defaultArticle,
     schoolName,
     year: String(new Date().getFullYear()),
     topRankingSubtitle: '6º AO 9º ANO',
+    melhoresTitle: 'Melhores do Ano',
+    redacaoTitle: 'Concurso de Redação',
+    adventureTitle: 'Adventure School',
     legendaryMinXp,
     orderMode: 'alpha',
     suspenseMode: true,
     includedClassIds: [],
     excludedLegendaryIds: [],
     extraLegendaryIds: [],
+    extraStudents: [],
     customPhotos: {},
     specialMedals: [],
     bestOfYear: {},
+    redacaoAwards: {},
+    adventureAwards: {},
+    programOrder: [...DEFAULT_GALA_PROGRAM_ORDER],
     musicMoment1Url: '',
     musicMoment2Url: '',
+    musicRedacaoUrl: '',
+    musicAdventureUrl: '',
+    musicEspecialUrl: '',
   };
 }
 
@@ -76,6 +118,12 @@ export type GalaSlideType =
   | 'intro_melhores'
   | 'class_title_melhores'
   | 'student_melhor'
+  | 'intro_redacao'
+  | 'class_title_redacao'
+  | 'student_redacao'
+  | 'intro_adventure'
+  | 'class_title_adventure'
+  | 'student_adventure'
   | 'closing_title'
   | 'closing_thanks';
 
@@ -101,13 +149,16 @@ export interface GalaSlide {
   id: string;
   index: number;
   type: GalaSlideType;
-  moment: 1 | 2; // 1 = Lendários, 2 = Melhores do Ano
+  moment: 1 | 2; // 1 = Lendários, 2 = Melhores/Redação/Adventure
+  musicKey?: GalaMusicKey;
   transition: 'warp' | 'morph' | 'fade';
   classId?: string;
   className?: string;
   classColor?: string;
   schoolName?: string;
   subtitle?: string;
+  sectionTitle?: string;
+  hasCertificate?: boolean;
   student?: GalaStudentItem;
   topStudents?: GalaStudentItem[];
   classTops?: GalaClassTopItem[];
@@ -223,7 +274,7 @@ function openAudioDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveGalaLocalAudio(key: 'moment1' | 'moment2', file: File): Promise<string> {
+export async function saveGalaLocalAudio(key: GalaAudioStorageKey, file: File): Promise<string> {
   const db = await openAudioDb();
   const buffer = await file.arrayBuffer();
   const record = { name: file.name, type: file.type || 'audio/mpeg', buffer };
@@ -236,7 +287,7 @@ export async function saveGalaLocalAudio(key: 'moment1' | 'moment2', file: File)
   return file.name;
 }
 
-export async function loadGalaLocalAudio(key: 'moment1' | 'moment2'): Promise<{ name: string; url: string } | null> {
+export async function loadGalaLocalAudio(key: GalaAudioStorageKey): Promise<{ name: string; url: string } | null> {
   try {
     const db = await openAudioDb();
     const record = await new Promise<any>((resolve, reject) => {
@@ -253,7 +304,7 @@ export async function loadGalaLocalAudio(key: 'moment1' | 'moment2'): Promise<{ 
   }
 }
 
-export async function deleteGalaLocalAudio(key: 'moment1' | 'moment2'): Promise<void> {
+export async function deleteGalaLocalAudio(key: GalaAudioStorageKey): Promise<void> {
   try {
     const db = await openAudioDb();
     await new Promise<void>((resolve, reject) => {
@@ -310,10 +361,60 @@ export function resolveStudentPhoto(student: UserData, config: GalaConfig): stri
 export function resolveClassColor(className: string, dbColor?: string): string {
   if (dbColor && dbColor.trim()) return dbColor;
   const lower = (className || '').toLowerCase();
+  if (lower.includes('4')) return '#7c3aed';
+  if (lower.includes('5')) return '#d97706';
   if (lower.includes('7')) return '#C81E1E';
   if (lower.includes('8')) return '#059669';
   if (lower.includes('9')) return '#111111';
   return '#00449E';
+}
+
+export function mergeGalaClassesAndStudents(
+  config: GalaConfig,
+  allUsers: UserData[],
+  schoolClasses: { id: string; name: string; color?: string }[]
+): {
+  mergedStudents: UserData[];
+  mergedClasses: { id: string; name: string; color?: string }[];
+} {
+  const extraList = config.extraStudents || [];
+  const mergedClasses = [...schoolClasses];
+  const existingNames = new Set(mergedClasses.map(c => c.name.trim().toLowerCase()));
+  const existingIds = new Set(mergedClasses.map(c => c.id));
+
+  for (const ex of extraList) {
+    const cname = (ex.className || '').trim();
+    if (!cname) continue;
+    if (!existingNames.has(cname.toLowerCase()) && !existingIds.has(cname)) {
+      mergedClasses.push({
+        id: cname,
+        name: cname,
+        color: resolveClassColor(cname),
+      });
+      existingNames.add(cname.toLowerCase());
+      existingIds.add(cname);
+    }
+  }
+
+  const extraUsers: UserData[] = extraList.map(ex => {
+    const matchedCls = mergedClasses.find(
+      c => c.id === ex.className || c.name.trim().toLowerCase() === (ex.className || '').trim().toLowerCase()
+    );
+    return {
+      uid: ex.id,
+      name: ex.name,
+      role: 'student',
+      classId: matchedCls ? matchedCls.id : ex.className,
+      xp: 0,
+      photoURL: ex.photoUrl || config.customPhotos?.[ex.id] || '',
+      email: '',
+    } as UserData;
+  });
+
+  return {
+    mergedStudents: [...allUsers, ...extraUsers],
+    mergedClasses: sortClassesNaturally(mergedClasses),
+  };
 }
 
 export function buildGalaSlides(
@@ -325,11 +426,12 @@ export function buildGalaSlides(
   const slides: GalaSlide[] = [];
   const minXp = resolveLegendaryMinXp(config, ranks);
 
-  const studentsOnly = allUsers.filter(u => u.role === 'student');
+  const { mergedStudents, mergedClasses } = mergeGalaClassesAndStudents(config, allUsers, schoolClasses);
+  const studentsOnly = mergedStudents.filter(u => u.role === 'student');
   const activeClasses = sortClassesNaturally(
     config.includedClassIds.length > 0
-      ? schoolClasses.filter(c => config.includedClassIds.includes(c.id))
-      : schoolClasses
+      ? mergedClasses.filter(c => config.includedClassIds.includes(c.id))
+      : mergedClasses
   );
 
   const toItem = (u: UserData, className: string): GalaStudentItem => ({
@@ -360,35 +462,15 @@ export function buildGalaSlides(
     subtitle: 'Apresenta',
   });
 
-  // 2. Introdução Momento 1: OS LENDÁRIOS
-  slides.push({
-    id: 'intro_lendarios',
-    index: 0,
-    type: 'intro_lendarios',
-    moment: 1,
-    transition: 'warp',
-    subtitle: 'OS LENDÁRIOS',
-  });
-
+  // Pré-computa Top Ranking de cada turma para que o bloco "top_ranking" funcione em qualquer posição da ordem
   const classTops: GalaClassTopItem[] = [];
-
-  // 3. Por turma: Título -> Alunos Lendários -> Destaques (Top 3)
   for (const cls of activeClasses) {
     const classStudents = studentsOnly.filter(s => s.classId === cls.id || s.classId === cls.name);
-    const legendaries = sortStudents(
-      classStudents
-        .filter(s => isStudentLegendary(s, minXp, config))
-        .map(s => toItem(s, cls.name))
-    );
-
     const top3 = [...classStudents]
       .filter(s => (s.xp || 0) > 0)
       .sort((a, b) => (b.xp || 0) - (a.xp || 0))
       .slice(0, 3)
       .map(s => toItem(s, cls.name));
-
-    if (legendaries.length === 0 && top3.length === 0) continue;
-
     if (top3.length > 0) {
       classTops.push({
         classId: cls.id,
@@ -396,56 +478,161 @@ export function buildGalaSlides(
         topStudents: top3,
       });
     }
+  }
 
-    const clsColor = resolveClassColor(cls.name, cls.color);
+  // Helper para gerar blocos de premiação (Melhores/Destaques, Concurso de Redação, Adventure School)
+  const appendAwardSection = (
+    awardsMap: Record<string, GalaBestStudentEntry> | undefined,
+    sectionTitle: string,
+    introType: GalaSlideType,
+    classType: GalaSlideType,
+    studentType: GalaSlideType,
+    idPrefix: string,
+    musicKey: GalaMusicKey,
+    hasCertificate = false
+  ): boolean => {
+    const entries = awardsMap || {};
+    if (Object.keys(entries).length === 0) return false;
 
     slides.push({
-      id: `class_lend_${cls.id}`,
+      id: `intro_${idPrefix}`,
       index: 0,
-      type: 'class_title_lendarios',
-      moment: 1,
-      transition: 'morph',
-      classId: cls.id,
-      className: cls.name,
-      classColor: clsColor,
+      type: introType,
+      moment: 2,
+      musicKey,
+      transition: 'fade',
+      sectionTitle,
+      hasCertificate,
     });
 
-    for (const st of legendaries) {
+    for (const cls of activeClasses) {
+      const classAwardStudents = studentsOnly
+        .filter(s => (s.classId === cls.id || s.classId === cls.name) && entries[s.uid])
+        .map(s => {
+          const entry = entries[s.uid];
+          return {
+            ...toItem(s, cls.name),
+            medalLabel: entry.medalLabel || 'Medalha de Ouro',
+            boletimAverage: entry.boletimAverage || '',
+          };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+
+      if (classAwardStudents.length === 0) continue;
+
       slides.push({
-        id: `lend_${cls.id}_${st.id}`,
+        id: `class_${idPrefix}_${cls.id}`,
         index: 0,
-        type: 'student_lendario',
-        moment: 1,
-        transition: 'fade',
+        type: classType,
+        moment: 2,
+        musicKey,
+        transition: 'morph',
         classId: cls.id,
         className: cls.name,
-        classColor: clsColor,
-        student: st,
+        sectionTitle,
+        hasCertificate,
       });
-    }
 
-    if (top3.length > 0) {
+      for (const st of classAwardStudents) {
+        slides.push({
+          id: `${idPrefix}_${cls.id}_${st.id}`,
+          index: 0,
+          type: studentType,
+          moment: 2,
+          musicKey,
+          transition: 'morph',
+          classId: cls.id,
+          className: cls.name,
+          sectionTitle,
+          hasCertificate,
+          student: st,
+        });
+      }
+    }
+    return true;
+  };
+
+  const appendLendarios = () => {
+    slides.push({
+      id: 'intro_lendarios',
+      index: 0,
+      type: 'intro_lendarios',
+      moment: 1,
+      musicKey: 'lendarios',
+      transition: 'warp',
+      subtitle: 'OS LENDÁRIOS',
+    });
+
+    for (const cls of activeClasses) {
+      const classStudents = studentsOnly.filter(s => s.classId === cls.id || s.classId === cls.name);
+      const legendaries = sortStudents(
+        classStudents
+          .filter(s => isStudentLegendary(s, minXp, config))
+          .map(s => toItem(s, cls.name))
+      );
+
+      const top3 = [...classStudents]
+        .filter(s => (s.xp || 0) > 0)
+        .sort((a, b) => (b.xp || 0) - (a.xp || 0))
+        .slice(0, 3)
+        .map(s => toItem(s, cls.name));
+
+      if (legendaries.length === 0 && top3.length === 0) continue;
+
+      const clsColor = resolveClassColor(cls.name, cls.color);
+
       slides.push({
-        id: `highlights_${cls.id}`,
+        id: `class_lend_${cls.id}`,
         index: 0,
-        type: 'class_highlights',
+        type: 'class_title_lendarios',
         moment: 1,
+        musicKey: 'lendarios',
         transition: 'morph',
         classId: cls.id,
         className: cls.name,
         classColor: clsColor,
-        topStudents: top3,
       });
-    }
-  }
 
-  // 4. Top Ranking Geral (6º ao 9º ano)
-  if (classTops.length > 0) {
+      for (const st of legendaries) {
+        slides.push({
+          id: `lend_${cls.id}_${st.id}`,
+          index: 0,
+          type: 'student_lendario',
+          moment: 1,
+          musicKey: 'lendarios',
+          transition: 'fade',
+          classId: cls.id,
+          className: cls.name,
+          classColor: clsColor,
+          student: st,
+        });
+      }
+
+      if (top3.length > 0) {
+        slides.push({
+          id: `highlights_${cls.id}`,
+          index: 0,
+          type: 'class_highlights',
+          moment: 1,
+          musicKey: 'lendarios',
+          transition: 'morph',
+          classId: cls.id,
+          className: cls.name,
+          classColor: clsColor,
+          topStudents: top3,
+        });
+      }
+    }
+  };
+
+  const appendTopRanking = () => {
+    if (classTops.length === 0) return;
     slides.push({
       id: 'top_ranking_title',
       index: 0,
       type: 'top_ranking_title',
       moment: 1,
+      musicKey: 'lendarios',
       transition: 'morph',
       subtitle: config.topRankingSubtitle || '6º AO 9º ANO',
     });
@@ -455,19 +642,21 @@ export function buildGalaSlides(
       index: 0,
       type: 'top_ranking_summary',
       moment: 1,
+      musicKey: 'lendarios',
       transition: 'morph',
       subtitle: config.topRankingSubtitle || '6º AO 9º ANO',
       classTops,
     });
-  }
+  };
 
-  // 5. Medalha Especial ("Sempre no Topo")
-  if (config.specialMedals && config.specialMedals.length > 0) {
+  const appendEspecial = () => {
+    if (!config.specialMedals || config.specialMedals.length === 0) return;
     slides.push({
       id: 'special_medal_title',
       index: 0,
       type: 'special_medal_title',
       moment: 1,
+      musicKey: 'especial',
       transition: 'morph',
     });
 
@@ -476,78 +665,52 @@ export function buildGalaSlides(
       index: 0,
       type: 'special_medal_list',
       moment: 1,
+      musicKey: 'especial',
       transition: 'morph',
       specialMedals: config.specialMedals,
     });
-  }
+  };
 
-  // 6. Momento 2: OS MELHORES DO ANO
-  const bestEntries = config.bestOfYear || {};
-  const hasAnyBest = Object.keys(bestEntries).length > 0;
+  // Monta os blocos na ordem exata configurada pelo usuário (arrastável)
+  const rawOrder = config.programOrder && config.programOrder.length > 0 ? config.programOrder : DEFAULT_GALA_PROGRAM_ORDER;
+  const order: GalaProgramBlockId[] = [...rawOrder];
+  DEFAULT_GALA_PROGRAM_ORDER.forEach(defId => {
+    if (!order.includes(defId)) order.push(defId);
+  });
 
-  if (hasAnyBest) {
-    slides.push({
-      id: 'intro_melhores',
-      index: 0,
-      type: 'intro_melhores',
-      moment: 2,
-      transition: 'fade',
-    });
+  const melhoresTitle = (config.melhoresTitle || 'Melhores do Ano').trim() || 'Melhores do Ano';
+  const redacaoTitle = (config.redacaoTitle || 'Concurso de Redação').trim() || 'Concurso de Redação';
+  const adventureTitle = (config.adventureTitle || 'Adventure School').trim() || 'Adventure School';
 
-    for (const cls of activeClasses) {
-      const classBestStudents = studentsOnly
-        .filter(s => (s.classId === cls.id || s.classId === cls.name) && bestEntries[s.uid])
-        .map(s => {
-          const entry = bestEntries[s.uid];
-          return {
-            ...toItem(s, cls.name),
-            medalLabel: entry.medalLabel || 'Medalha de Ouro',
-            boletimAverage: entry.boletimAverage || '',
-          };
-        })
-        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  let lastMusicKey: GalaMusicKey = 'melhores';
 
-      if (classBestStudents.length === 0) continue;
-
-      slides.push({
-        id: `class_melhores_${cls.id}`,
-        index: 0,
-        type: 'class_title_melhores',
-        moment: 2,
-        transition: 'morph',
-        classId: cls.id,
-        className: cls.name,
-      });
-
-      for (const st of classBestStudents) {
-        slides.push({
-          id: `melhor_${cls.id}_${st.id}`,
-          index: 0,
-          type: 'student_melhor',
-          moment: 2,
-          transition: 'morph',
-          classId: cls.id,
-          className: cls.name,
-          student: st,
-        });
-      }
+  for (const blockId of order) {
+    if (blockId === 'melhores') {
+      const added = appendAwardSection(config.bestOfYear, melhoresTitle, 'intro_melhores', 'class_title_melhores', 'student_melhor', 'melhores', 'melhores', false);
+      if (added) lastMusicKey = 'melhores';
+    } else if (blockId === 'redacao') {
+      const added = appendAwardSection(config.redacaoAwards, redacaoTitle, 'intro_redacao', 'class_title_redacao', 'student_redacao', 'redacao', 'redacao', true);
+      if (added) lastMusicKey = 'redacao';
+    } else if (blockId === 'adventure') {
+      const added = appendAwardSection(config.adventureAwards, adventureTitle, 'intro_adventure', 'class_title_adventure', 'student_adventure', 'adventure', 'adventure', false);
+      if (added) lastMusicKey = 'adventure';
+    } else if (blockId === 'lendarios') {
+      appendLendarios();
+      lastMusicKey = 'lendarios';
+    } else if (blockId === 'top_ranking') {
+      appendTopRanking();
+    } else if (blockId === 'especial') {
+      appendEspecial();
     }
-
-    slides.push({
-      id: 'closing_title',
-      index: 0,
-      type: 'closing_title',
-      moment: 2,
-      transition: 'morph',
-    });
   }
 
-  // 7. Encerramento
+  // Encerramento com música do último bloco ativo
   slides.push({
     id: 'closing_thanks',
     index: 0,
     type: 'closing_thanks',
     moment: 2,
+    musicKey: lastMusicKey,
     transition: 'morph',
   });
 

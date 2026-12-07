@@ -870,7 +870,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
           const glbBosses: BossTemplate[] = [];
           const humanoids: any[] = [];
           mData.forEach((row: any, idx: number) => {
-            const cfg = safeParseAvatarConfig(row.config) || {};
+            const cfg = (safeParseAvatarConfig(row.config) || {}) as any;
             const st = cfg.stats || {};
             const linkedModel = (row.baseModelId && row.baseModelId !== 'default') ? modelsMap.get(row.baseModelId) : null;
             const resolvedModelUrl = cfg.modelUrl || cfg.customModelUrl || linkedModel?.url || undefined;
@@ -1308,7 +1308,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
       broken: boolean;
       isPreBoss?: boolean;
       solidTop?: number;
-      guaranteedDrop?: 'pipe' | 'knife' | 'sword' | 'meat' | 'potion';
+      guaranteedDrop?: 'pipe' | 'knife' | 'sword' | 'meat' | 'potion' | 'coin';
     }
     const crates: CrateEntity[] = [];
     const crateTex = makeCrateTexture();
@@ -2577,7 +2577,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
 
           // Fase 1: Jogador aguarda parado enquanto a pontuação bônus (carro + tempo restante) é contabilizada
           playerState.facing = 1;
-          playerState.vx = 0;
+          playerState.knockbackVx = 0;
           playerState.vy = 0;
           autoWalkExitTo = { x: playerState.x, z: playerState.z };
           setBonusSummary({ basePts, remSec: remBonusSec, timePts, countedTotal: 0, targetTotal: bonusPts, phase: 'counting' });
@@ -4392,7 +4392,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
               if (userData?.uid) {
                 supabase.rpc('collect_combat_coin', { p_student_id: userData.uid, p_value: dr.value }).then(({ data }: any) => {
                   if (data && data.ok) userData.coins = data.coins;
-                }).catch(() => {});
+                }, () => {});
               }
             } else if (dr.kind === 'heal') {
               if (dr.soundUrl) playSoundSafe(dr.soundUrl);
@@ -4563,7 +4563,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
         score: scoreRef.current,
         moving: Math.abs(playerState.knockbackVx) < 0.2 && (!!keysRef.current['ArrowLeft'] || !!keysRef.current['ArrowRight'] || !!keysRef.current['KeyA'] || !!keysRef.current['KeyD'] || Math.hypot(joyMoveRef.current.x, joyMoveRef.current.y) > 0.15),
         attackPose: playerState.attackPose,
-        attackUntil: playerState.attackUntil,
+        attackUntil: playerState.attackAnimUntil,
       };
 
       // Aplica dano sincronizado recebido dos colegas da sala Co-op

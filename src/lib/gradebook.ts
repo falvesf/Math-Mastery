@@ -1,6 +1,8 @@
 import { supabase } from './supabase';
 import { getRankForXp } from './ranks';
 import { formatAdminFirstName } from './formatAdminName';
+import { normalizeForComparison } from './nameValidation';
+import type { UserData } from '../contexts/AuthContext';
 // @ts-ignore
 import { RANKS, DEFAULT_RANKS, type RankDef } from './ranks';
 import * as XLSX from 'xlsx';
@@ -608,8 +610,21 @@ export async function executeGradebookSync(
     }
 
     let updatedCount = 0;
+    const preAuthUpdates: Record<string, { xp: number; rank: string; updatedAt: string; updatedBy?: string }> = {};
 
     for (const row of selectedRows) {
+      if (row.studentId.startsWith('preauth_')) {
+        const preId = row.studentId.replace(/^preauth_/, '');
+        preAuthUpdates[preId] = {
+          xp: row.calculatedXp,
+          rank: row.newRank,
+          updatedAt: new Date().toISOString(),
+          updatedBy: teacherEmail,
+        };
+        updatedCount++;
+        continue;
+      }
+
       let query = supabase
         .from('users')
         .update({
@@ -641,6 +656,10 @@ export async function executeGradebookSync(
           }
         }
       }
+    }
+
+    if (Object.keys(preAuthUpdates).length > 0 && tenantId) {
+      await savePreAuthXpMap(tenantId, preAuthUpdates);
     }
 
     return { success: true, updatedCount };
@@ -723,4 +742,157 @@ export function exportGradebookToExcel(
 
   XLSX.utils.book_append_sheet(wb, ws, className.slice(0, 31) || 'Notas');
   XLSX.writeFile(wb, `Planilha_Notas_${className.replace(/[^a-zA-Z0-9_-]/g, '_')}.xlsx`);
+}
+
+export interface PreAuthXpEntry {
+  xp: number;
+  rank: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+const levenshteinDist = (a: string, b: string): number => {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => i);
+  for (let j = 1; j <= b.length; j++) {
+    let prev = dp[0];
+    dp[0] = j;
+    for (let i = 1; i <= a.length; i++) {
+      const temp = dp[i];
+      dp[i] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[i], dp[i - 1]);
+      prev = temp;
+    }
+  }
+  return dp[a.length];
+};
+
+export async function loadPreAuthXpMap(tenantId: string): Promise<Record<string, PreAuthXpEntry>> {
+  if (!tenantId) return {};
+  try {
+    const { data, error } = await supabase
+      .from('system_collections')
+      .select('data')
+      .eq('collection_name', 'preauth_student_xp')
+      .eq('doc_id', tenantId)
+      .limit(1);
+    if (error || !data || data.length === 0) return {};
+    return (data[0].data as Record<string, PreAuthXpEntry>) || {};
+  } catch {
+    return {};
+  }
+}
+
+export async function savePreAuthXpMap(
+  tenantId: string,
+  updates: Record<string, PreAuthXpEntry>
+): Promise<boolean> {
+  if (!tenantId) return false;
+  try {
+    const existingMap = await loadPreAuthXpMap(tenantId);
+    const merged = { ...existingMap, ...updates };
+    const { data: existing } = await supabase
+      .from('system_collections')
+      .select('id')
+      .eq('collection_name', 'preauth_student_xp')
+      .eq('doc_id', tenantId)
+      .limit(1);
+
+    if (existing && existing.length > 0) {
+      const { error } = await supabase
+        .from('system_collections')
+        .update({ data: merged, tenant_id: tenantId })
+        .eq('id', existing[0].id);
+      return !error;
+    } else {
+      const { error } = await supabase
+        .from('system_collections')
+        .insert({
+          collection_name: 'preauth_student_xp',
+          doc_id: tenantId,
+          tenant_id: tenantId,
+          data: merged,
+        });
+      return !error;
+    }
+  } catch (err) {
+    console.error('Erro ao salvar XP de alunos pré-autorizados:', err);
+    return false;
+  }
+}
+
+/**
+ * Carrega alunos pré-autorizados que ainda não fizeram primeiro acesso
+ * como UserData sintético (uid: `preauth_<id>`) para Planilha de Notas, Rankings e Gala.
+ */
+export async function loadPreAuthorizedStudentsAsUsers(
+  tenantId: string,
+  existingUsers: UserData[]
+): Promise<(UserData & { isPreAuthorizedOnly?: boolean })[]> {
+  if (!tenantId) return [];
+  try {
+    const [preRes, xpMap] = await Promise.all([
+      supabase
+        .from('pre_authorized_students')
+        .select('id, name, class_name, rejected')
+        .eq('tenant_id', tenantId)
+        .order('name'),
+      loadPreAuthXpMap(tenantId),
+    ]);
+
+    if (preRes.error || !preRes.data) return [];
+
+    const existingCandidates = existingUsers.map(u => ({
+      normName: normalizeForComparison(u.name || ''),
+      normChar: normalizeForComparison(u.characterName || ''),
+    }));
+
+    const isAlreadyInUsers = (name: string): boolean => {
+      const norm = normalizeForComparison(name);
+      if (!norm) return true;
+      const parts = norm.split(/\s+/).filter(Boolean);
+      const first = parts[0] || '';
+      const last = parts.length > 1 ? parts[parts.length - 1] : '';
+      return existingCandidates.some(c => {
+        const cands = [c.normName, c.normChar].filter(Boolean);
+        return cands.some(cand => {
+          if (cand === norm) return true;
+          if (levenshteinDist(norm, cand) <= 2) return true;
+          if (first.length >= 3 && last.length >= 3) {
+            const cParts = cand.split(/\s+/).filter(Boolean);
+            const cFirst = cParts[0] || '';
+            const cLast = cParts.length > 1 ? cParts[cParts.length - 1] : '';
+            return levenshteinDist(first, cFirst) <= 1 && levenshteinDist(last, cLast) <= 1;
+          }
+          return false;
+        });
+      });
+    };
+
+    const result: (UserData & { isPreAuthorizedOnly?: boolean })[] = [];
+    for (const pre of preRes.data as any[]) {
+      if (pre.rejected) continue;
+      if (isAlreadyInUsers(pre.name)) continue;
+      const xpEntry = xpMap[pre.id];
+      result.push({
+        uid: `preauth_${pre.id}`,
+        email: '',
+        name: pre.name,
+        classId: pre.class_name,
+        role: 'student',
+        xp: xpEntry?.xp || 0,
+        rank: xpEntry?.rank || '',
+        tenantId,
+        coins: 0,
+        hp: 3,
+        photoURL: '',
+        isPreAuthorizedOnly: true,
+      } as UserData & { isPreAuthorizedOnly?: boolean });
+    }
+    return result;
+  } catch (err) {
+    console.error('Erro ao carregar alunos pré-autorizados:', err);
+    return [];
+  }
 }

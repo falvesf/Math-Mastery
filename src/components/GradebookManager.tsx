@@ -23,7 +23,8 @@ import {
   calculateBimestersSum, calculateStudentTotalXp, 
   loadClassGradebook, saveClassGradebook, loadEvaluationWeights, 
   exportGradebookToExcel,
-  loadUserGradebookColumnPreferences, saveUserGradebookColumnPreferences
+  loadUserGradebookColumnPreferences, saveUserGradebookColumnPreferences,
+  loadPreAuthorizedStudentsAsUsers
 } from '../lib/gradebook';
 // @ts-ignore
 import { DEFAULT_WEIGHTS, parseGradeValue } from '../lib/gradebook';
@@ -99,7 +100,23 @@ export default function GradebookManager({
 
   // Estado da planilha da turma atual
   const [gradebook, setGradebook] = useState<ClassGradebook | null>(null);
+  const [preAuthStudents, setPreAuthStudents] = useState<UserData[]>([]);
   const [loading, setLoading] = useState(false);
+
+  const refreshPreAuthStudents = useCallback(async () => {
+    if (!tenantId) {
+      setPreAuthStudents([]);
+      return;
+    }
+    const preList = await loadPreAuthorizedStudentsAsUsers(tenantId, students);
+    setPreAuthStudents(preList);
+  }, [tenantId, students]);
+
+  useEffect(() => {
+    refreshPreAuthStudents();
+  }, [refreshPreAuthStudents]);
+
+  const mergedStudents = useMemo(() => [...students, ...preAuthStudents], [students, preAuthStudents]);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved');
   const [weightsPanelOpen, setWeightsPanelOpen] = useState(false);
 
@@ -232,7 +249,7 @@ export default function GradebookManager({
       });
     });
 
-    students.forEach(s => {
+    mergedStudents.forEach(s => {
       if (s.role === 'student' && s.classId) {
         if (classSet.has(s.classId)) {
           classSet.get(s.classId)!.count += 1;
@@ -248,7 +265,7 @@ export default function GradebookManager({
     });
 
     return Array.from(classSet.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [schoolClasses, students]);
+  }, [schoolClasses, mergedStudents]);
 
   // Define turma inicial
   useEffect(() => {
@@ -260,10 +277,10 @@ export default function GradebookManager({
   // Alunos da turma selecionada
   const classStudents = useMemo(() => {
     if (!selectedClass) return [];
-    return students
+    return mergedStudents
       .filter(s => s.role === 'student' && s.classId === selectedClass)
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [students, selectedClass]);
+  }, [mergedStudents, selectedClass]);
 
   // Alunos filtrados por busca — aceita VÁRIAS palavras (todas precisam bater), sem acento.
   const filteredStudents = useMemo(() => {
@@ -1530,6 +1547,23 @@ export default function GradebookManager({
                         >
                           {student.name}
                         </span>
+                        {(student as any).isPreAuthorizedOnly && (
+                          <span
+                            title="Aluno pré-autorizado que ainda não realizou o 1º acesso"
+                            style={{
+                              fontSize: '0.62rem',
+                              padding: '0.08rem 0.32rem',
+                              borderRadius: '4px',
+                              background: 'rgba(245, 158, 11, 0.16)',
+                              border: '1px solid rgba(245, 158, 11, 0.45)',
+                              color: '#fbbf24',
+                              whiteSpace: 'nowrap',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Pré-aut.
+                          </span>
+                        )}
                       </div>
                     </td>
 
@@ -1777,6 +1811,7 @@ export default function GradebookManager({
           userEmail={userData?.email}
           onSyncCompleted={() => {
             if (onRefreshStudents) onRefreshStudents();
+            refreshPreAuthStudents();
             loadCurrentClassGradebook();
           }}
           showAlert={showAlert}

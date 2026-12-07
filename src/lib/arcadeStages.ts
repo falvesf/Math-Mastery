@@ -1082,7 +1082,7 @@ export interface BreakablePropDef {
   hp?: number;
   solidTop?: number;
   isPreBoss?: boolean;
-  guaranteedDrop?: 'pipe' | 'knife' | 'sword' | 'meat' | 'potion';
+  guaranteedDrop?: 'pipe' | 'knife' | 'sword' | 'meat' | 'potion' | 'coin';
 }
 
 export interface StageEnvironmentRefs {
@@ -2050,7 +2050,7 @@ export function buildArcadeScenario(scene: THREE.Scene, stageId: ArcadeStageId):
     }
     scene.add(crowdGroup);
     animCallbacks.push((t) => {
-      crowdGroup.children.forEach((sp, i) => {
+      crowdGroup.children.forEach((sp: any, i: number) => {
         sp.position.y = (i % 2 === 0 ? 0.45 : 1.5) + Math.abs(Math.sin(t * 6.5 + i * 0.7)) * 0.26;
       });
     });

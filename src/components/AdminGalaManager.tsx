@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  ArrowDown,
+  ArrowUp,
   Award,
   Check,
   Crown,
   Film,
+  GripVertical,
   Image as ImageIcon,
   Music,
   Play,
@@ -22,21 +25,26 @@ import type { UserData } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
 import { useDialog } from '../contexts/DialogContext';
 import { RANKS } from '../lib/ranks';
+import { loadPreAuthorizedStudentsAsUsers } from '../lib/gradebook';
 import {
   buildGalaSlides,
   createDefaultGalaConfig,
   createInitialsAvatarSvg,
+  DEFAULT_GALA_PROGRAM_ORDER,
   DEFAULT_MEDAL_OPTIONS,
   deleteGalaLocalAudio,
   formatXpPtBr,
   isStudentLegendary,
   loadGalaConfig,
   loadGalaLocalAudio,
+  mergeGalaClassesAndStudents,
   resolveLegendaryMinXp,
   resolveStudentPhoto,
   saveGalaConfig,
   saveGalaLocalAudio,
+  type GalaAudioStorageKey,
   type GalaConfig,
+  type GalaProgramBlockId,
 } from '../lib/gala';
 
 interface AdminGalaManagerProps {
@@ -44,14 +52,22 @@ interface AdminGalaManagerProps {
   schoolClasses: { id: string; name: string }[];
 }
 
-type SubSection = 'geral' | 'lendarios' | 'especial' | 'melhores';
+type SubSection = 'geral' | 'lendarios' | 'especial' | 'melhores' | 'redacao' | 'adventure';
 
 export default function AdminGalaManager({ students, schoolClasses }: AdminGalaManagerProps) {
   const navigate = useNavigate();
   const { tenantId, tenant } = useTenant();
   const { showAlert } = useDialog();
 
-  const [subSection, setSubSection] = useState<SubSection>('geral');
+  const [subSection, setSubSection] = useState<SubSection>(() => {
+    try {
+      const saved = sessionStorage.getItem('gala_admin_subsection') as SubSection | null;
+      if (saved && ['geral', 'lendarios', 'especial', 'melhores', 'redacao', 'adventure'].includes(saved)) {
+        return saved;
+      }
+    } catch {}
+    return 'geral';
+  });
   const [config, setConfig] = useState<GalaConfig>(() =>
     createDefaultGalaConfig(tenant?.name || 'Colégio Adventista de Ibiúna', 10000)
   );
@@ -67,6 +83,10 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   // Áudios locais no IndexedDB
   const [localAudio1Name, setLocalAudio1Name] = useState<string>('');
   const [localAudio2Name, setLocalAudio2Name] = useState<string>('');
+  const [localAudioRedacaoName, setLocalAudioRedacaoName] = useState<string>('');
+  const [localAudioAdventureName, setLocalAudioAdventureName] = useState<string>('');
+  const [localAudioEspecialName, setLocalAudioEspecialName] = useState<string>('');
+  const [dragBlockId, setDragBlockId] = useState<GalaProgramBlockId | null>(null);
 
   // Filtros
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>('all');
@@ -76,6 +96,12 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   const [specialStudentId, setSpecialStudentId] = useState<string>('');
   const [specialCustomName, setSpecialCustomName] = useState<string>('');
   const [specialSubtitle, setSpecialSubtitle] = useState<string>('');
+
+  // Form Importar / Cadastrar Alunos da Gala (4º ao 9º ano, sem login)
+  const [extraNameInput, setExtraNameInput] = useState('');
+  const [extraClassInput, setExtraClassInput] = useState('4º ano');
+  const [bulkImportText, setBulkImportText] = useState('');
+  const [bulkDefaultClass, setBulkDefaultClass] = useState('4º ano');
 
   const defaultLegendaryXp = useMemo(() => {
     const r = RANKS.find(rk => rk.name.toLowerCase().includes('lend'));
@@ -89,12 +115,18 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
       loadGalaConfig(tenantId || '', tenant?.name || 'Colégio Adventista de Ibiúna', defaultLegendaryXp),
       loadGalaLocalAudio('moment1'),
       loadGalaLocalAudio('moment2'),
+      loadGalaLocalAudio('redacao'),
+      loadGalaLocalAudio('adventure'),
+      loadGalaLocalAudio('especial'),
     ])
-      .then(([loadedCfg, a1, a2]) => {
+      .then(([loadedCfg, a1, a2, aRed, aAdv, aEsp]) => {
         if (!active) return;
         setConfig(loadedCfg);
         setLocalAudio1Name(a1?.name || '');
         setLocalAudio2Name(a2?.name || '');
+        setLocalAudioRedacaoName(aRed?.name || '');
+        setLocalAudioAdventureName(aAdv?.name || '');
+        setLocalAudioEspecialName(aEsp?.name || '');
         hasLoadedRef.current = true;
       })
       .finally(() => {
@@ -105,17 +137,38 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     };
   }, [tenantId, tenant?.name, defaultLegendaryXp]);
 
-  const studentsOnly = useMemo(() => students.filter(u => u.role === 'student'), [students]);
+  const [preAuthStudents, setPreAuthStudents] = useState<UserData[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    if (!tenantId) {
+      setPreAuthStudents([]);
+      return;
+    }
+    loadPreAuthorizedStudentsAsUsers(tenantId, students).then(list => {
+      if (active) setPreAuthStudents(list);
+    });
+    return () => { active = false; };
+  }, [tenantId, students]);
+
+  const effectiveStudents = useMemo(() => [...students, ...preAuthStudents], [students, preAuthStudents]);
+
+  const { mergedStudents, mergedClasses } = useMemo(
+    () => mergeGalaClassesAndStudents(config, effectiveStudents, schoolClasses),
+    [config, effectiveStudents, schoolClasses]
+  );
+
+  const studentsOnly = useMemo(() => mergedStudents.filter(u => u.role === 'student'), [mergedStudents]);
   const effectiveMinXp = useMemo(() => resolveLegendaryMinXp(config, RANKS), [config]);
 
   const sortedClasses = useMemo(
-    () => [...schoolClasses].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' })),
-    [schoolClasses]
+    () => [...mergedClasses].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' })),
+    [mergedClasses]
   );
 
   const slidesPreview = useMemo(
-    () => buildGalaSlides(config, students, schoolClasses, RANKS),
-    [config, students, schoolClasses]
+    () => buildGalaSlides(config, effectiveStudents, schoolClasses, RANKS),
+    [config, effectiveStudents, schoolClasses]
   );
 
   const legendaryCount = useMemo(
@@ -124,6 +177,14 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   );
   const bestCount = useMemo(
     () => slidesPreview.filter(s => s.type === 'student_melhor').length,
+    [slidesPreview]
+  );
+  const redacaoCount = useMemo(
+    () => slidesPreview.filter(s => s.type === 'student_redacao').length,
+    [slidesPreview]
+  );
+  const adventureCount = useMemo(
+    () => slidesPreview.filter(s => s.type === 'student_adventure').length,
     [slidesPreview]
   );
 
@@ -171,22 +232,50 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     navigate('/gala');
   };
 
-  const handleAudioUpload = async (key: 'moment1' | 'moment2', file?: File | null) => {
+  const handleAudioUpload = async (key: GalaAudioStorageKey, file?: File | null) => {
     if (!file) return;
     const name = await saveGalaLocalAudio(key, file);
     if (key === 'moment1') setLocalAudio1Name(name);
-    else setLocalAudio2Name(name);
+    else if (key === 'moment2') setLocalAudio2Name(name);
+    else if (key === 'redacao') setLocalAudioRedacaoName(name);
+    else if (key === 'adventure') setLocalAudioAdventureName(name);
+    else if (key === 'especial') setLocalAudioEspecialName(name);
   };
 
-  const handleClearAudio = async (key: 'moment1' | 'moment2') => {
+  const handleClearAudio = async (key: GalaAudioStorageKey) => {
     await deleteGalaLocalAudio(key);
     if (key === 'moment1') {
       setLocalAudio1Name('');
       setConfig(prev => ({ ...prev, musicMoment1Url: '' }));
-    } else {
+    } else if (key === 'moment2') {
       setLocalAudio2Name('');
       setConfig(prev => ({ ...prev, musicMoment2Url: '' }));
+    } else if (key === 'redacao') {
+      setLocalAudioRedacaoName('');
+      setConfig(prev => ({ ...prev, musicRedacaoUrl: '' }));
+    } else if (key === 'adventure') {
+      setLocalAudioAdventureName('');
+      setConfig(prev => ({ ...prev, musicAdventureUrl: '' }));
+    } else if (key === 'especial') {
+      setLocalAudioEspecialName('');
+      setConfig(prev => ({ ...prev, musicEspecialUrl: '' }));
     }
+  };
+
+  const resolvedProgramOrder = useMemo<GalaProgramBlockId[]>(() => {
+    const base = config.programOrder && config.programOrder.length > 0 ? [...config.programOrder] : [...DEFAULT_GALA_PROGRAM_ORDER];
+    DEFAULT_GALA_PROGRAM_ORDER.forEach(id => {
+      if (!base.includes(id)) base.push(id);
+    });
+    return base;
+  }, [config.programOrder]);
+
+  const moveProgramBlock = (fromIdx: number, toIdx: number) => {
+    if (toIdx < 0 || toIdx >= resolvedProgramOrder.length || fromIdx === toIdx) return;
+    const next = [...resolvedProgramOrder];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    setConfig(prev => ({ ...prev, programOrder: next }));
   };
 
   const handleCustomPhotoUpload = (studentId: string, file?: File | null) => {
@@ -255,9 +344,11 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     });
   };
 
-  const toggleBestOfYear = (student: UserData) => {
+  type AwardMapKey = 'bestOfYear' | 'redacaoAwards' | 'adventureAwards';
+
+  const toggleAwardEntry = (awardKey: AwardMapKey, student: UserData) => {
     setConfig(prev => {
-      const next = { ...prev.bestOfYear };
+      const next = { ...(prev[awardKey] || {}) };
       if (next[student.uid]) {
         delete next[student.uid];
       } else {
@@ -267,20 +358,80 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
           boletimAverage: '',
         };
       }
-      return { ...prev, bestOfYear: next };
+      return { ...prev, [awardKey]: next };
     });
   };
 
-  const updateBestEntry = (studentId: string, patch: { medalLabel?: string; boletimAverage?: string }) => {
+  const updateAwardEntry = (awardKey: AwardMapKey, studentId: string, patch: { medalLabel?: string; boletimAverage?: string }) => {
     setConfig(prev => {
-      const current = prev.bestOfYear[studentId];
+      const map = prev[awardKey] || {};
+      const current = map[studentId];
       if (!current) return prev;
       return {
         ...prev,
-        bestOfYear: {
-          ...prev.bestOfYear,
+        [awardKey]: {
+          ...map,
           [studentId]: { ...current, ...patch },
         },
+      };
+    });
+  };
+
+  const addSingleExtraStudent = () => {
+    const name = extraNameInput.trim();
+    const className = extraClassInput.trim() || '4º ano';
+    if (!name) return;
+    const newEntry = {
+      id: `gala_st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      className,
+    };
+    setConfig(prev => ({
+      ...prev,
+      extraStudents: [...(prev.extraStudents || []), newEntry],
+    }));
+    setExtraNameInput('');
+  };
+
+  const importBulkExtraStudents = () => {
+    const lines = bulkImportText
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+    const fallbackCls = bulkDefaultClass.trim() || '4º ano';
+    const created = lines.map((line, idx) => {
+      const sepMatch = line.split(/[;\t,]/).map(p => p.trim()).filter(Boolean);
+      const name = sepMatch[0] || line;
+      const className = sepMatch[1] || fallbackCls;
+      return {
+        id: `gala_st_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+        name,
+        className,
+      };
+    });
+    setConfig(prev => ({
+      ...prev,
+      extraStudents: [...(prev.extraStudents || []), ...created],
+    }));
+    setBulkImportText('');
+    showAlert(`${created.length} aluno(s) importado(s) para a Gala! Você já pode enviar a foto e selecioná-los nas abas de premiação.`);
+  };
+
+  const removeExtraStudent = (studentId: string) => {
+    setConfig(prev => {
+      const nextBest = { ...(prev.bestOfYear || {}) };
+      const nextRed = { ...(prev.redacaoAwards || {}) };
+      const nextAdv = { ...(prev.adventureAwards || {}) };
+      delete nextBest[studentId];
+      delete nextRed[studentId];
+      delete nextAdv[studentId];
+      return {
+        ...prev,
+        extraStudents: (prev.extraStudents || []).filter(s => s.id !== studentId),
+        bestOfYear: nextBest,
+        redacaoAwards: nextRed,
+        adventureAwards: nextAdv,
       };
     });
   };
@@ -332,12 +483,16 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   const classCounts = useMemo(() => {
     const leg: Record<string, number> = {};
     const best: Record<string, number> = {};
+    const redacao: Record<string, number> = {};
+    const adventure: Record<string, number> = {};
     for (const cls of sortedClasses) {
       const inCls = studentsOnly.filter(s => s.classId === cls.id || s.classId === cls.name);
       leg[cls.id] = inCls.filter(s => isStudentLegendary(s, effectiveMinXp, config)).length;
       best[cls.id] = inCls.filter(s => !!config.bestOfYear[s.uid]).length;
+      redacao[cls.id] = inCls.filter(s => !!(config.redacaoAwards || {})[s.uid]).length;
+      adventure[cls.id] = inCls.filter(s => !!(config.adventureAwards || {})[s.uid]).length;
     }
-    return { leg, best };
+    return { leg, best, redacao, adventure };
   }, [sortedClasses, studentsOnly, effectiveMinXp, config]);
 
   const filteredStudents = useMemo(() => {
@@ -464,24 +619,54 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
           </div>
         </div>
         <div className="glass-panel" style={{ padding: '0.9rem 1.1rem' }}>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Melhores do Ano</div>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{config.melhoresTitle || 'Melhores do Ano'}</div>
           <div style={{ fontSize: '1.45rem', fontWeight: 'bold', color: '#22c55e', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <Award size={18} /> {bestCount}
           </div>
         </div>
+        <div className="glass-panel" style={{ padding: '0.9rem 1.1rem' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{config.redacaoTitle || 'Concurso de Redação'}</div>
+          <div style={{ fontSize: '1.45rem', fontWeight: 'bold', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <Award size={18} /> {redacaoCount}
+          </div>
+        </div>
+        <div className="glass-panel" style={{ padding: '0.9rem 1.1rem' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{config.adventureTitle || 'Adventure School'}</div>
+          <div style={{ fontSize: '1.45rem', fontWeight: 'bold', color: '#ec4899', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <Trophy size={18} /> {adventureCount}
+          </div>
+        </div>
       </div>
 
-      {/* Sub-abas do configurador */}
+      {/* Sub-abas do configurador (seguem automaticamente a ordem definida no programa) */}
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-        {[
-          { key: 'geral', label: '1. Geral, Turmas & Músicas', icon: <Music size={16} /> },
-          { key: 'lendarios', label: `2. Momento 1: Os Lendários (${legendaryCount})`, icon: <Crown size={16} /> },
-          { key: 'especial', label: `3. Medalha Especial (${config.specialMedals.length})`, icon: <Sparkles size={16} /> },
-          { key: 'melhores', label: `4. Momento 2: Melhores do Ano (${bestCount})`, icon: <Award size={16} /> },
-        ].map(tab => (
+        {(() => {
+          const blockTabMeta: Record<string, { label: string; icon: React.ReactNode }> = {
+            lendarios: { label: `Os Lendários (${legendaryCount})`, icon: <Crown size={16} /> },
+            especial: { label: `Medalha Especial (${config.specialMedals.length})`, icon: <Sparkles size={16} /> },
+            melhores: { label: `${config.melhoresTitle || 'Melhores do Ano'} (${bestCount})`, icon: <Award size={16} /> },
+            redacao: { label: `${config.redacaoTitle || 'Concurso de Redação'} (${redacaoCount})`, icon: <Award size={16} /> },
+            adventure: { label: `${config.adventureTitle || 'Adventure School'} (${adventureCount})`, icon: <Trophy size={16} /> },
+          };
+          const dynamicTabs = resolvedProgramOrder
+            .filter(id => id !== 'top_ranking' && blockTabMeta[id])
+            .map((id, idx) => ({
+              key: id,
+              label: `${idx + 2}. ${blockTabMeta[id].label}`,
+              icon: blockTabMeta[id].icon,
+            }));
+          return [
+            { key: 'geral', label: '1. Geral, Turmas, Alunos & Músicas', icon: <Music size={16} /> },
+            ...dynamicTabs,
+          ];
+        })().map(tab => (
           <button
             key={tab.key}
-            onClick={() => setSubSection(tab.key as SubSection)}
+            onClick={() => {
+              const nextSub = tab.key as SubSection;
+              setSubSection(nextSub);
+              try { sessionStorage.setItem('gala_admin_subsection', nextSub); } catch {}
+            }}
             className="login-btn"
             style={{
               display: 'flex',
@@ -508,15 +693,82 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
 
             <div>
               <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
-                Nome da Escola (Slide de Abertura)
+                Artigo & Nome da Instituição (Slide de Abertura)
               </label>
-              <input
-                type="text"
-                value={config.schoolName}
-                onChange={e => setConfig(prev => ({ ...prev, schoolName: e.target.value }))}
-                placeholder="Ex: Escola Adventista de Ibiúna"
-                style={{ width: '100%', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white' }}
-              />
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <select
+                  value={config.schoolArticle ?? (/^(colégio|colegio|instituto|centro|liceu)/i.test((config.schoolName || '').trim()) ? 'O' : 'A')}
+                  onChange={e => setConfig(prev => ({ ...prev, schoolArticle: e.target.value as 'A' | 'O' | '' }))}
+                  style={{ width: '105px', padding: '0.6rem 0.5rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.4)', color: 'white', fontWeight: 'bold' }}
+                >
+                  <option value="O">O</option>
+                  <option value="A">A</option>
+                  <option value="">Sem artigo</option>
+                </select>
+                <input
+                  type="text"
+                  value={config.schoolName}
+                  onChange={e => setConfig(prev => ({ ...prev, schoolName: e.target.value }))}
+                  placeholder="Ex: Colégio Adventista de Ibiúna"
+                  style={{ flex: 1, padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white' }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
+                Título do Momento 2 (Editável — ex: Destaques do Ano ou Melhores do Ano)
+              </label>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  value={config.melhoresTitle ?? 'Melhores do Ano'}
+                  onChange={e => setConfig(prev => ({ ...prev, melhoresTitle: e.target.value }))}
+                  placeholder="Ex: Destaques do Ano"
+                  style={{ flex: 1, minWidth: '180px', padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setConfig(prev => ({ ...prev, melhoresTitle: 'Destaques do Ano' }))}
+                  className="login-btn"
+                  style={{ padding: '0.45rem 0.75rem', fontSize: '0.76rem', background: 'rgba(239,189,57,0.18)', border: '1px solid #EFBD39', color: '#EFBD39' }}
+                >
+                  Usar "Destaques do Ano"
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfig(prev => ({ ...prev, melhoresTitle: 'Melhores do Ano' }))}
+                  className="login-btn"
+                  style={{ padding: '0.45rem 0.75rem', fontSize: '0.76rem', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)' }}
+                >
+                  Usar "Melhores do Ano"
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
+                  Título Modalidade Redação
+                </label>
+                <input
+                  type="text"
+                  value={config.redacaoTitle ?? 'Concurso de Redação'}
+                  onChange={e => setConfig(prev => ({ ...prev, redacaoTitle: e.target.value }))}
+                  style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
+                  Título Modalidade Adventure
+                </label>
+                <input
+                  type="text"
+                  value={config.adventureTitle ?? 'Adventure School'}
+                  onChange={e => setConfig(prev => ({ ...prev, adventureTitle: e.target.value }))}
+                  style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white' }}
+                />
+              </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
@@ -603,94 +855,292 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
             </div>
           </div>
 
-          <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             <h3 style={{ margin: 0, fontSize: '1.08rem', color: '#EFBD39', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-              <Volume2 size={19} /> Trilha Sonora & Efeitos de Suspense
+              <Volume2 size={19} /> Trilha Sonora por Premiação
             </h3>
-            <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Selecione os arquivos MP3 oficiais da cerimônia (ex: música dos Lendários e <em>Chariots of Fire</em> para os Melhores do Ano). Eles ficam salvos localmente neste navegador, sem pesar no Git, e fazem transição automática entre o Momento 1 e o Momento 2.
+            <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              Cada premiação leva sua própria música junto, <strong>independente da ordem</strong> em que você a colocar no programa!
             </p>
 
-            {/* Música Momento 1 */}
-            <div style={{ padding: '0.85rem', borderRadius: '10px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.2)' }}>
-              <div style={{ fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '0.4rem', color: '#FAC966' }}>
-                Música Momento 1 — Os Lendários
+            {([
+              {
+                key: 'moment2' as GalaAudioStorageKey,
+                title: `Música — ${config.melhoresTitle || 'Melhores do Ano'}`,
+                localName: localAudio2Name,
+                urlField: 'musicMoment2Url' as const,
+                defaultMsg: '🎵 Trilha oficial do PPTX (Momento 2) ativa',
+              },
+              {
+                key: 'redacao' as GalaAudioStorageKey,
+                title: `Música — ${config.redacaoTitle || 'Concurso de Redação'}`,
+                localName: localAudioRedacaoName,
+                urlField: 'musicRedacaoUrl' as const,
+                defaultMsg: '🎵 Usa trilha padrão (envie MP3 exclusivo abaixo se desejar)',
+              },
+              {
+                key: 'adventure' as GalaAudioStorageKey,
+                title: `Música — ${config.adventureTitle || 'Adventure School'}`,
+                localName: localAudioAdventureName,
+                urlField: 'musicAdventureUrl' as const,
+                defaultMsg: '🎵 Usa trilha padrão (envie MP3 exclusivo abaixo se desejar)',
+              },
+              {
+                key: 'moment1' as GalaAudioStorageKey,
+                title: 'Música — Os Lendários (Math Mastery)',
+                localName: localAudio1Name,
+                urlField: 'musicMoment1Url' as const,
+                defaultMsg: '🎵 Trilha oficial do PPTX (Lendários) ativa',
+              },
+              {
+                key: 'especial' as GalaAudioStorageKey,
+                title: 'Música — Medalha Especial (Sempre no Topo)',
+                localName: localAudioEspecialName,
+                urlField: 'musicEspecialUrl' as const,
+                defaultMsg: '🎵 Usa trilha padrão (envie MP3 exclusivo abaixo se desejar)',
+              },
+            ]).map(slot => (
+              <div key={slot.key} style={{ padding: '0.7rem 0.85rem', borderRadius: '10px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.2)' }}>
+                <div style={{ fontWeight: 'bold', fontSize: '0.86rem', marginBottom: '0.35rem', color: '#FAC966' }}>
+                  {slot.title}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <label className="login-btn" style={{ padding: '0.38rem 0.75rem', fontSize: '0.8rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <Upload size={13} /> Escolher MP3
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      style={{ display: 'none' }}
+                      onChange={e => handleAudioUpload(slot.key, e.target.files?.[0])}
+                    />
+                  </label>
+                  {slot.localName ? (
+                    <span style={{ fontSize: '0.8rem', color: '#22c55e' }}>✓ {slot.localName}</span>
+                  ) : !config[slot.urlField] && (
+                    <span style={{ fontSize: '0.78rem', color: '#38bdf8' }}>{slot.defaultMsg}</span>
+                  )}
+                  {(slot.localName || config[slot.urlField]) && (
+                    <button
+                      type="button"
+                      onClick={() => handleClearAudio(slot.key)}
+                      style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '0.78rem' }}
+                    >
+                      Remover
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="url"
+                  value={config[slot.urlField] || ''}
+                  onChange={e => setConfig(prev => ({ ...prev, [slot.urlField]: e.target.value }))}
+                  placeholder="Ou cole uma URL de áudio MP3 (opcional)"
+                  style={{ marginTop: '0.4rem', width: '100%', padding: '0.4rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white', fontSize: '0.8rem' }}
+                />
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <label className="login-btn" style={{ padding: '0.45rem 0.85rem', fontSize: '0.83rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                  <Upload size={14} /> Escolher MP3 do PC
-                  <input
-                    type="file"
-                    accept="audio/*"
-                    style={{ display: 'none' }}
-                    onChange={e => handleAudioUpload('moment1', e.target.files?.[0])}
-                  />
-                </label>
-                {localAudio1Name && (
-                  <span style={{ fontSize: '0.82rem', color: '#22c55e' }}>✓ {localAudio1Name}</span>
-                )}
-                {(localAudio1Name || config.musicMoment1Url) && (
-                  <button
-                    type="button"
-                    onClick={() => handleClearAudio('moment1')}
-                    style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '0.8rem' }}
-                  >
-                    Remover
-                  </button>
-                )}
+            ))}
+          </div>
+
+          {/* PAINEL ARRASTÁVEL: ORDEM DO PROGRAMA DA CERIMÔNIA */}
+          <div className="glass-panel" style={{ gridColumn: '1 / -1', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.08rem', color: '#EFBD39', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <Film size={19} /> Ordem do Programa da Cerimônia (Arraste para Reordenar)
+                </h3>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
+                  Arraste os blocos ou use as setas ↑ / ↓ para definir exatamente a sequência em que as premiações e o Sempre no Topo serão exibidos (a música de cada bloco acompanha automaticamente).
+                </p>
               </div>
-              <input
-                type="url"
-                value={config.musicMoment1Url || ''}
-                onChange={e => setConfig(prev => ({ ...prev, musicMoment1Url: e.target.value }))}
-                placeholder="Ou cole uma URL de áudio MP3 (opcional)"
-                style={{ marginTop: '0.5rem', width: '100%', padding: '0.45rem 0.7rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white', fontSize: '0.82rem' }}
-              />
+              <button
+                type="button"
+                onClick={() => setConfig(prev => ({ ...prev, programOrder: [...DEFAULT_GALA_PROGRAM_ORDER] }))}
+                className="login-btn"
+                style={{ padding: '0.42rem 0.8rem', fontSize: '0.78rem', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)' }}
+              >
+                Restaurar Ordem 2026
+              </button>
             </div>
 
-            {/* Música Momento 2 */}
-            <div style={{ padding: '0.85rem', borderRadius: '10px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.2)' }}>
-              <div style={{ fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '0.4rem', color: '#FAC966' }}>
-                Música Momento 2 — Os Melhores do Ano
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <label className="login-btn" style={{ padding: '0.45rem 0.85rem', fontSize: '0.83rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                  <Upload size={14} /> Escolher MP3 do PC
-                  <input
-                    type="file"
-                    accept="audio/*"
-                    style={{ display: 'none' }}
-                    onChange={e => handleAudioUpload('moment2', e.target.files?.[0])}
-                  />
-                </label>
-                {localAudio2Name && (
-                  <span style={{ fontSize: '0.82rem', color: '#22c55e' }}>✓ {localAudio2Name}</span>
-                )}
-                {(localAudio2Name || config.musicMoment2Url) && (
-                  <button
-                    type="button"
-                    onClick={() => handleClearAudio('moment2')}
-                    style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '0.8rem' }}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.6rem' }}>
+              {resolvedProgramOrder.map((blockId, idx) => {
+                const metaMap: Record<GalaProgramBlockId, { label: string; badge: string; color: string }> = {
+                  melhores: { label: config.melhoresTitle || 'Melhores do Ano', badge: `${bestCount} aluno(s)`, color: '#22c55e' },
+                  redacao: { label: config.redacaoTitle || 'Concurso de Redação', badge: `${redacaoCount} aluno(s)`, color: '#f59e0b' },
+                  adventure: { label: config.adventureTitle || 'Adventure School', badge: `${adventureCount} aluno(s)`, color: '#ec4899' },
+                  lendarios: { label: 'Os Lendários (Math Mastery)', badge: `${legendaryCount} aluno(s)`, color: '#a855f7' },
+                  top_ranking: { label: 'Top Ranking (Por Turma)', badge: 'Resumo Geral', color: '#38bdf8' },
+                  especial: { label: 'Medalha Especial (Sempre no Topo)', badge: `${config.specialMedals.length} homenagem(ns)`, color: '#EFBD39' },
+                };
+                const info = metaMap[blockId];
+                return (
+                  <div
+                    key={blockId}
+                    draggable
+                    onDragStart={() => setDragBlockId(blockId)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => {
+                      if (!dragBlockId || dragBlockId === blockId) return;
+                      const fromIdx = resolvedProgramOrder.indexOf(dragBlockId);
+                      if (fromIdx >= 0) moveProgramBlock(fromIdx, idx);
+                      setDragBlockId(null);
+                    }}
+                    onDragEnd={() => setDragBlockId(null)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.6rem',
+                      padding: '0.65rem 0.8rem',
+                      borderRadius: '10px',
+                      border: dragBlockId === blockId ? '1px dashed #EFBD39' : '1px solid var(--border-glass)',
+                      background: 'rgba(15, 23, 42, 0.72)',
+                      cursor: 'grab',
+                    }}
                   >
-                    Remover
-                  </button>
-                )}
+                    <GripVertical size={17} color="#94a3b8" />
+                    <span style={{ width: '24px', height: '24px', borderRadius: '50%', background: 'rgba(239,189,57,0.18)', color: '#EFBD39', fontWeight: 'bold', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {idx + 1}
+                    </span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 'bold', fontSize: '0.86rem', color: 'white', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {info.label}
+                      </div>
+                      <div style={{ fontSize: '0.73rem', color: info.color }}>{info.badge}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.2rem' }}>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveProgramBlock(idx, idx - 1)}
+                        style={{ background: 'rgba(255,255,255,0.08)', border: 'none', borderRadius: '6px', padding: '0.28rem', color: idx === 0 ? '#475569' : '#e2e8f0', cursor: idx === 0 ? 'default' : 'pointer' }}
+                      >
+                        <ArrowUp size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === resolvedProgramOrder.length - 1}
+                        onClick={() => moveProgramBlock(idx, idx + 1)}
+                        style={{ background: 'rgba(255,255,255,0.08)', border: 'none', borderRadius: '6px', padding: '0.28rem', color: idx === resolvedProgramOrder.length - 1 ? '#475569' : '#e2e8f0', cursor: idx === resolvedProgramOrder.length - 1 ? 'default' : 'pointer' }}
+                      >
+                        <ArrowDown size={14} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* PAINEL DE IMPORTAÇÃO / CADASTRO DE ALUNOS (4º AO 9º ANO, SEM CONTA/LOGIN) */}
+          <div className="glass-panel" style={{ gridColumn: '1 / -1', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.08rem', color: '#EFBD39', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <Users size={19} /> Importar / Cadastrar Alunos da Gala (4º ao 9º ano — Sem Login)
+                </h3>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
+                  Adicione alunos que não possuem conta no sistema (ex: 4º e 5º ano ou alunos que nunca logaram). Eles aparecem em todas as abas de premiação com opção de enviar a <strong>Foto Gala</strong>.
+                </p>
               </div>
-              <input
-                type="url"
-                value={config.musicMoment2Url || ''}
-                onChange={e => setConfig(prev => ({ ...prev, musicMoment2Url: e.target.value }))}
-                placeholder="Ou cole uma URL de áudio MP3 (opcional)"
-                style={{ marginTop: '0.5rem', width: '100%', padding: '0.45rem 0.7rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white', fontSize: '0.82rem' }}
-              />
+              <span style={{ fontSize: '0.82rem', color: '#38bdf8', fontWeight: 'bold' }}>
+                {(config.extraStudents || []).length} aluno(s) extra(s) cadastrado(s)
+              </span>
             </div>
 
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
+              <div style={{ padding: '0.85rem', borderRadius: '10px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.2)', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                <div style={{ fontWeight: 'bold', fontSize: '0.88rem', color: '#FAC966' }}>Cadastro Individual Rápido</div>
+                <input
+                  type="text"
+                  value={extraNameInput}
+                  onChange={e => setExtraNameInput(e.target.value)}
+                  placeholder="Nome completo do aluno"
+                  style={{ width: '100%', padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.84rem' }}
+                />
+                <div style={{ display: 'flex', gap: '0.45rem' }}>
+                  <input
+                    type="text"
+                    list="gala-class-suggestions"
+                    value={extraClassInput}
+                    onChange={e => setExtraClassInput(e.target.value)}
+                    placeholder="Turma (ex: 4º ano, 5º ano A)"
+                    style={{ flex: 1, padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.84rem' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={addSingleExtraStudent}
+                    className="login-btn"
+                    style={{ padding: '0.5rem 0.85rem', background: '#22c55e', color: '#000', fontWeight: 'bold', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
+                  >
+                    <Plus size={15} /> Adicionar
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ padding: '0.85rem', borderRadius: '10px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.2)', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                <div style={{ fontWeight: 'bold', fontSize: '0.88rem', color: '#FAC966' }}>Importação em Massa (Colar Lista / CSV)</div>
+                <textarea
+                  rows={3}
+                  value={bulkImportText}
+                  onChange={e => setBulkImportText(e.target.value)}
+                  placeholder={'Um aluno por linha. Ex:\nAna Silva; 4º ano\nPedro Santos; 5º ano'}
+                  style={{ width: '100%', padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.82rem', resize: 'vertical' }}
+                />
+                <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    list="gala-class-suggestions"
+                    value={bulkDefaultClass}
+                    onChange={e => setBulkDefaultClass(e.target.value)}
+                    placeholder="Turma padrão se omitida"
+                    style={{ flex: 1, padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.8rem' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={importBulkExtraStudents}
+                    className="login-btn"
+                    style={{ padding: '0.48rem 0.85rem', background: '#EFBD39', color: '#000', fontWeight: 'bold', fontSize: '0.82rem' }}
+                  >
+                    Importar Lista
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <datalist id="gala-class-suggestions">
+              {['4º ano', '4º ano A', '4º ano B', '5º ano', '5º ano A', '5º ano B', '6º ano A', '6º ano B', '7º ano', '8º ano', '9º ano'].map(c => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+
+            {(config.extraStudents || []).length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.55rem', maxHeight: '240px', overflowY: 'auto' }}>
+                {(config.extraStudents || []).map(ex => {
+                  const photo = config.customPhotos?.[ex.id] || ex.photoUrl || createInitialsAvatarSvg(ex.name);
+                  return (
+                    <div key={ex.id} style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', padding: '0.45rem 0.65rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(255,255,255,0.03)' }}>
+                      <img src={photo} alt={ex.name} style={{ width: '34px', height: '34px', borderRadius: '50%', objectFit: 'cover', border: '1px solid #EFBD39' }} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 'bold', fontSize: '0.82rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ex.name}</div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>{ex.className}</div>
+                      </div>
+                      <label title="Enviar Foto Gala" style={{ cursor: 'pointer', padding: '0.25rem 0.45rem', borderRadius: '6px', background: 'rgba(56,189,248,0.16)', color: '#38bdf8', fontSize: '0.72rem', fontWeight: 'bold', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+                        <ImageIcon size={12} /> Foto
+                        <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => handleCustomPhotoUpload(ex.id, e.target.files?.[0])} />
+                      </label>
+                      <button type="button" onClick={() => removeExtraStudent(ex.id)} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.2rem' }}>
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* BARRA DE BUSCA + GUIAS POR SÉRIE PARA LENDÁRIOS E MELHORES */}
-      {(subSection === 'lendarios' || subSection === 'melhores') && (
+      {/* BARRA DE BUSCA + GUIAS POR SÉRIE */}
+      {(subSection === 'lendarios' || subSection === 'melhores' || subSection === 'redacao' || subSection === 'adventure') && (
         <div className="glass-panel" style={{ padding: '0.85rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', background: 'rgba(0,0,0,0.25)', padding: '0.45rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)' }}>
             <Search size={16} color="var(--text-secondary)" />
@@ -718,11 +1168,18 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                 fontSize: '0.84rem',
               }}
             >
-              Todas ({subSection === 'lendarios' ? legendaryCount : bestCount})
+              Todas ({subSection === 'lendarios' ? legendaryCount : subSection === 'redacao' ? redacaoCount : subSection === 'adventure' ? adventureCount : bestCount})
             </button>
 
             {sortedClasses.map(c => {
-              const count = subSection === 'lendarios' ? (classCounts.leg[c.id] || 0) : (classCounts.best[c.id] || 0);
+              const count =
+                subSection === 'lendarios'
+                  ? (classCounts.leg[c.id] || 0)
+                  : subSection === 'redacao'
+                  ? (classCounts.redacao[c.id] || 0)
+                  : subSection === 'adventure'
+                  ? (classCounts.adventure[c.id] || 0)
+                  : (classCounts.best[c.id] || 0);
               const active = selectedClassFilter === c.id;
               return (
                 <button
@@ -924,100 +1381,125 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
         </div>
       )}
 
-      {/* SEÇÃO 4: MOMENTO 2 — MELHORES DO ANO */}
-      {subSection === 'melhores' && (
-        <div className="glass-panel" style={{ padding: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          <div>
-            <h3 style={{ margin: 0, color: '#EFBD39' }}>Momento 2 — Os Melhores do Ano (Boletim & Medalhas)</h3>
-            <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-              Marque os alunos que se destacaram no boletim, informe opcionalmente a média final e escolha a medalha ou troféu que cada um irá receber no palco.
-            </p>
-          </div>
+      {/* SEÇÕES 4, 5 e 6: MELHORES/DESTAQUES, CONCURSO DE REDAÇÃO, ADVENTURE SCHOOL */}
+      {(subSection === 'melhores' || subSection === 'redacao' || subSection === 'adventure') && (() => {
+        const awardKey: AwardMapKey =
+          subSection === 'redacao' ? 'redacaoAwards' : subSection === 'adventure' ? 'adventureAwards' : 'bestOfYear';
+        const sectionTitle =
+          subSection === 'redacao'
+            ? (config.redacaoTitle || 'Concurso de Redação')
+            : subSection === 'adventure'
+            ? (config.adventureTitle || 'Adventure School')
+            : (config.melhoresTitle || 'Melhores do Ano');
+        const sectionDesc =
+          subSection === 'redacao'
+            ? 'Selecione os vencedores do Concurso de Redação, escolha a medalha (Bronze, Prata, Ouro ou Diamante) — o slide já inclui o Certificado Oficial.'
+            : subSection === 'adventure'
+            ? 'Selecione os alunos que se destacaram no Projeto Adventure School e escolha a medalha de cada um.'
+            : 'Marque os alunos que se destacaram, informe opcionalmente a média final, envie a Foto Gala e escolha a medalha de cada um.';
+        const activeMap = config[awardKey] || {};
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '0.75rem', maxHeight: '540px', overflowY: 'auto', paddingRight: '0.25rem' }}>
-            {filteredStudents.map(st => {
-              const entry = config.bestOfYear[st.uid];
-              const isSelected = !!entry;
-              const clsName = sortedClasses.find(c => c.id === st.classId || c.name === st.classId)?.name || st.classId || 'Sem turma';
-              const photo = resolveStudentPhoto(st, config);
+        return (
+          <div className="glass-panel" style={{ padding: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div>
+              <h3 style={{ margin: 0, color: '#EFBD39' }}>{sectionTitle}</h3>
+              <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                {sectionDesc}
+              </p>
+            </div>
 
-              return (
-                <div
-                  key={st.uid}
-                  style={{
-                    padding: '0.8rem',
-                    borderRadius: '10px',
-                    border: isSelected ? '1px solid #22c55e' : '1px solid var(--border-glass)',
-                    background: isSelected ? 'rgba(34, 197, 94, 0.08)' : 'rgba(255,255,255,0.02)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.6rem',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem' }}>
-                    <img
-                      src={photo}
-                      alt={st.name}
-                      onError={e => { e.currentTarget.src = createInitialsAvatarSvg(st.name || 'Aluno'); }}
-                      style={{ width: '44px', height: '44px', borderRadius: '50%', objectFit: 'cover', border: isSelected ? '2px solid #22c55e' : '1px solid var(--border-glass)' }}
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 'bold', fontSize: '0.92rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {st.name}
-                      </div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                        <Users size={11} style={{ verticalAlign: 'middle' }} /> {clsName}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => toggleBestOfYear(st)}
-                      style={{
-                        padding: '0.4rem 0.75rem',
-                        borderRadius: '8px',
-                        border: 'none',
-                        cursor: 'pointer',
-                        fontSize: '0.78rem',
-                        fontWeight: 'bold',
-                        background: isSelected ? '#22c55e' : 'rgba(255,255,255,0.08)',
-                        color: isSelected ? '#000' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {isSelected ? 'Selecionado ✓' : 'Marcar'}
-                    </button>
-                  </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '0.75rem', maxHeight: '540px', overflowY: 'auto', paddingRight: '0.25rem' }}>
+              {filteredStudents.map(st => {
+                const entry = activeMap[st.uid];
+                const isSelected = !!entry;
+                const clsName = sortedClasses.find(c => c.id === st.classId || c.name === st.classId)?.name || st.classId || 'Sem turma';
+                const photo = resolveStudentPhoto(st, config);
 
-                  {isSelected && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: '0.5rem', paddingTop: '0.4rem', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-                      <select
-                        value={DEFAULT_MEDAL_OPTIONS.includes(entry.medalLabel) ? entry.medalLabel : '__custom__'}
-                        onChange={e => {
-                          if (e.target.value !== '__custom__') {
-                            updateBestEntry(st.uid, { medalLabel: e.target.value });
-                          }
-                        }}
-                        style={{ padding: '0.4rem 0.5rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.8rem' }}
-                      >
-                        {DEFAULT_MEDAL_OPTIONS.map(opt => (
-                          <option key={opt} value={opt}>{opt}</option>
-                        ))}
-                      </select>
-
-                      <input
-                        type="text"
-                        value={entry.boletimAverage || ''}
-                        onChange={e => updateBestEntry(st.uid, { boletimAverage: e.target.value })}
-                        placeholder="Média (opc.)"
-                        style={{ padding: '0.4rem 0.5rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.8rem', textAlign: 'center' }}
+                return (
+                  <div
+                    key={st.uid}
+                    style={{
+                      padding: '0.8rem',
+                      borderRadius: '10px',
+                      border: isSelected ? '1px solid #22c55e' : '1px solid var(--border-glass)',
+                      background: isSelected ? 'rgba(34, 197, 94, 0.08)' : 'rgba(255,255,255,0.02)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.6rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem' }}>
+                      <img
+                        src={photo}
+                        alt={st.name}
+                        onError={e => { e.currentTarget.src = createInitialsAvatarSvg(st.name || 'Aluno'); }}
+                        style={{ width: '44px', height: '44px', borderRadius: '50%', objectFit: 'cover', border: isSelected ? '2px solid #22c55e' : '1px solid var(--border-glass)' }}
                       />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 'bold', fontSize: '0.92rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {st.name}
+                        </div>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                          <Users size={11} style={{ verticalAlign: 'middle' }} /> {clsName}
+                        </div>
+                      </div>
+                      <label
+                        title="Alterar ou enviar Foto Gala"
+                        style={{ padding: '0.35rem 0.55rem', borderRadius: '8px', border: '1px solid var(--border-glass)', cursor: 'pointer', fontSize: '0.74rem', color: '#38bdf8', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', background: 'rgba(56,189,248,0.1)' }}
+                      >
+                        <ImageIcon size={12} /> Foto Gala
+                        <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => handleCustomPhotoUpload(st.uid, e.target.files?.[0])} />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => toggleAwardEntry(awardKey, st)}
+                        style={{
+                          padding: '0.4rem 0.75rem',
+                          borderRadius: '8px',
+                          border: 'none',
+                          cursor: 'pointer',
+                          fontSize: '0.78rem',
+                          fontWeight: 'bold',
+                          background: isSelected ? '#22c55e' : 'rgba(255,255,255,0.08)',
+                          color: isSelected ? '#000' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {isSelected ? 'Selecionado ✓' : 'Marcar'}
+                      </button>
                     </div>
-                  )}
-                </div>
-              );
-            })}
+
+                    {isSelected && (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: '0.5rem', paddingTop: '0.4rem', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                        <select
+                          value={DEFAULT_MEDAL_OPTIONS.includes(entry.medalLabel) ? entry.medalLabel : '__custom__'}
+                          onChange={e => {
+                            if (e.target.value !== '__custom__') {
+                              updateAwardEntry(awardKey, st.uid, { medalLabel: e.target.value });
+                            }
+                          }}
+                          style={{ padding: '0.4rem 0.5rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.8rem' }}
+                        >
+                          {DEFAULT_MEDAL_OPTIONS.map(opt => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+
+                        <input
+                          type="text"
+                          value={entry.boletimAverage || ''}
+                          onChange={e => updateAwardEntry(awardKey, st.uid, { boletimAverage: e.target.value })}
+                          placeholder={subSection === 'redacao' ? 'Nota (opc.)' : 'Média (opc.)'}
+                          style={{ padding: '0.4rem 0.5rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.8rem', textAlign: 'center' }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
