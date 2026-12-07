@@ -38,6 +38,7 @@ import { normalizeCombatCoinDrop } from '../lib/utils';
 import { createLocalAccount, generatePassword, resetLocalPassword, listLocalAccounts, deleteLocalAccount, type LocalAccountRow } from '../lib/localAuth';
 import GradebookManager from '../components/GradebookManager';
 import AdminGalaManager from '../components/AdminGalaManager';
+import { loadPreAuthorizedStudentsAsUsers, savePreAuthXpMap } from '../lib/gradebook';
 import { sanitizeHistoryText } from '../lib/formatAdminName';
 
 export interface ClassDef {
@@ -565,6 +566,8 @@ export default function AdminDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, generalTab, canAccessGeneral, firstAccessibleTab, firstGeneralTab, permsLoading]);
   const [students, setStudents] = useState<UserData[]>([]);
+  const [preAuthStudents, setPreAuthStudents] = useState<UserData[]>([]);
+  const [preAuthFilter, setPreAuthFilter] = useState<'include' | 'exclude' | 'only'>('include');
   const [allUserItems, setAllUserItems] = useState<Record<string, any[]>>({});
   const [loading, setLoading] = useState(false);
   const [evaluations, setEvaluations] = useState<EvaluationType[]>([]);
@@ -1107,6 +1110,8 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
     setAllUserItems(itemsMap);
     
     setStudents(loadedStudents);
+    const preList = tenantId ? await loadPreAuthorizedStudentsAsUsers(tenantId, loadedStudents) : [];
+    setPreAuthStudents(preList);
     // Funções de hierarquia (customizadas) de todos os alunos — para o badge discreto
     loadCustomRoles(loadedStudents.map(s => s.uid));
     setLoading(false);
@@ -1406,6 +1411,11 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
 
   useEffect(() => {
     if (selectedStudent) {
+      if (selectedStudent.uid.startsWith('preauth_')) {
+        setXpHistory([]);
+        setCoinHistory([]);
+        return;
+      }
       loadStudentHistoryLocally(selectedStudent.uid);
       loadCoinHistoryLocally(selectedStudent.uid);
     }
@@ -1418,6 +1428,18 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
     if (isNaN(xpToRemove) || xpToRemove <= 0) return;
     const newXp = Math.max(0, (selectedStudent.xp || 0) - xpToRemove);
     const newCoins = Math.max(0, (selectedStudent.coins || 0) - xpToRemove);
+    if (selectedStudent.uid.startsWith('preauth_')) {
+      const preId = selectedStudent.uid.replace(/^preauth_/, '');
+      const newRank = getRankForXp(newXp, selectedStudent.classId)?.name || '';
+      await savePreAuthXpMap(tenantId || '', {
+        [preId]: { xp: newXp, rank: newRank, updatedAt: new Date().toISOString(), updatedBy: userData?.email }
+      });
+      setSelectedStudent({ ...selectedStudent, xp: newXp });
+      setRemoveAmount('');
+      setRemoveReason('');
+      fetchStudents(false);
+      return;
+    }
     await supabase.from('users').update({ xp: newXp, coins: newCoins }).eq('id', selectedStudent.uid);
     await supabase.from('xp_logs').insert({
       student_id: selectedStudent.uid,
@@ -1440,6 +1462,17 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
     const xpGained = numGrade * selectedEval.weight;
     const newXp = (selectedStudent.xp || 0) + xpGained;
     const newCoins = (selectedStudent.coins || 0) + xpGained;
+    if (selectedStudent.uid.startsWith('preauth_')) {
+      const preId = selectedStudent.uid.replace(/^preauth_/, '');
+      const newRank = getRankForXp(newXp, selectedStudent.classId)?.name || '';
+      await savePreAuthXpMap(tenantId || '', {
+        [preId]: { xp: newXp, rank: newRank, updatedAt: new Date().toISOString(), updatedBy: userData?.email }
+      });
+      setSelectedStudent({ ...selectedStudent, xp: newXp });
+      setGrade('');
+      fetchStudents(false);
+      return;
+    }
     await supabase.from('users').update({ xp: newXp, coins: newCoins }).eq('id', selectedStudent.uid);
     await supabase.from('xp_logs').insert({
       student_id: selectedStudent.uid,
@@ -1459,6 +1492,18 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
     if (isNaN(xpGained) || xpGained <= 0) return;
     const newXp = (selectedStudent.xp || 0) + xpGained;
     const newCoins = (selectedStudent.coins || 0) + xpGained;
+    if (selectedStudent.uid.startsWith('preauth_')) {
+      const preId = selectedStudent.uid.replace(/^preauth_/, '');
+      const newRank = getRankForXp(newXp, selectedStudent.classId)?.name || '';
+      await savePreAuthXpMap(tenantId || '', {
+        [preId]: { xp: newXp, rank: newRank, updatedAt: new Date().toISOString(), updatedBy: userData?.email }
+      });
+      setSelectedStudent({ ...selectedStudent, xp: newXp });
+      setFreeXpAmount('');
+      setFreeXpReason('');
+      fetchStudents(false);
+      return;
+    }
     await supabase.from('users').update({ xp: newXp, coins: newCoins }).eq('id', selectedStudent.uid);
     await supabase.from('xp_logs').insert({
       student_id: selectedStudent.uid,
@@ -2919,6 +2964,16 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                     >
                       {studentSortOrder === 'asc' ? 'A→Z' : 'Z→A'}
                     </button>
+                    <select
+                      value={preAuthFilter}
+                      onChange={e => setPreAuthFilter(e.target.value as 'include' | 'exclude' | 'only')}
+                      title="Filtrar alunos pré-autorizados (que ainda não fizeram 1º acesso)"
+                      style={{ padding: '0 0.5rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: preAuthFilter === 'only' ? '#fbbf24' : 'var(--text-primary)', height: '36px', fontSize: '0.85rem' }}
+                    >
+                      <option value="include">Com Pré-autorizados ({preAuthStudents.length})</option>
+                      <option value="exclude">Sem Pré-autorizados</option>
+                      <option value="only">Só Pré-autorizados ({preAuthStudents.length})</option>
+                    </select>
                   </div>
                 </div>
                 
@@ -2972,7 +3027,13 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                   <p style={{ color: 'var(--text-secondary)' }}>Os alunos da instituição devem fazer o primeiro acesso via Google para aparecerem aqui.</p>
                 </div>
               ) : (() => {
-                const filteredStudents = students.filter(student => {
+                const usersPool = preAuthFilter === 'exclude'
+                  ? students
+                  : preAuthFilter === 'only'
+                    ? preAuthStudents
+                    : [...students, ...preAuthStudents];
+
+                const filteredStudents = usersPool.filter(student => {
                   // Usuários pendentes NUNCA aparecem na listagem geral — só em "Solicitações"
                   if (student.role === 'pending_teacher' || student.role === 'pending_student') return false;
 
@@ -3134,12 +3195,17 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                                   <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', color: 'var(--gold-primary)', fontWeight: 'bold' }}><Star size={14} /> {student.xp || 0} XP</span>
                                   <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', color: lastSeenTs > 0 ? (lastSeenRecent ? '#34d399' : '#94a3b8') : '#ef4444', fontWeight: 'normal', fontSize: '0.82rem' }} title="Último acesso (login/atividade)"><History size={13} /> {lastSeenLabel}</span>
+                                  {(student as any).isPreAuthorizedOnly && (
+                                    <span style={{ fontSize: '0.72rem', padding: '0.1rem 0.45rem', borderRadius: '6px', background: 'rgba(245,158,11,0.16)', border: '1px solid rgba(245,158,11,0.45)', color: '#fbbf24' }}>
+                                      Pré-autorizado
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
                           </div>
                           <div className="user-action-btns" style={{ display: 'flex', gap: '0.35rem', flexShrink: 0, flexWrap: 'nowrap' }}>
-                            {student.uid !== userData?.uid && (student.role !== 'admin' || isSuperAdmin) && canView('users', 'update') && (
+                            {!(student as any).isPreAuthorizedOnly && student.uid !== userData?.uid && (student.role !== 'admin' || isSuperAdmin) && canView('users', 'update') && (
                               <button 
                                 className="login-btn" 
                                 onClick={() => openEditModal(student)}
@@ -3159,7 +3225,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                 <Star size={16} />
                               </button>
                             )}
-                            {((userData?.role === 'admin' || isSuperAdmin) || ((userData?.role === 'teacher' || userData?.role === 'coordinator') && (student.role === 'student' || student.role === 'pending_student'))) && student.uid !== userData?.uid && (
+                            {!(student as any).isPreAuthorizedOnly && ((userData?.role === 'admin' || isSuperAdmin) || ((userData?.role === 'teacher' || userData?.role === 'coordinator') && (student.role === 'student' || student.role === 'pending_student'))) && student.uid !== userData?.uid && (
                               <button 
                                 className="login-btn" 
                                 onClick={async () => {
@@ -3174,7 +3240,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                 <UserCheck size={16} />
                               </button>
                             )}
-                            {student.uid !== userData?.uid && (student.role !== 'admin' || isSuperAdmin) && canView('users', 'delete') && (
+                            {!(student as any).isPreAuthorizedOnly && student.uid !== userData?.uid && (student.role !== 'admin' || isSuperAdmin) && canView('users', 'delete') && (
                               <button 
                                 className="login-btn" 
                                 onClick={() => setDeletingStudent(student)}
