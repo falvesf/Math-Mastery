@@ -256,3 +256,105 @@ export function applyRumoAoMeritoPreset(
     totalConfigured: RUMO_AO_MERITO_LIST.length,
   };
 }
+
+export interface RedacaoPresetEntry {
+  name: string;
+  className: string;
+  medalLabel: 'Medalha de Ouro' | 'Medalha de Prata' | 'Medalha de Bronze';
+}
+
+export const REDACAO_PRESET_LIST: RedacaoPresetEntry[] = [
+  // 2º ano A
+  { name: 'Pietro Alves Tadei', className: '2º ano A', medalLabel: 'Medalha de Ouro' },
+  { name: 'Manuella Shinoka Leonardo', className: '2º ano A', medalLabel: 'Medalha de Prata' },
+  { name: 'Diego Atsushi Hara Mineta', className: '2º ano A', medalLabel: 'Medalha de Bronze' },
+  // 2º ano B
+  { name: 'Lorena Maximo de Oliveira', className: '2º ano B', medalLabel: 'Medalha de Ouro' },
+  { name: 'Isadora Rebechi Ribeiro dos Santos', className: '2º ano B', medalLabel: 'Medalha de Prata' },
+  { name: 'Henrique Ferreira Fernandes', className: '2º ano B', medalLabel: 'Medalha de Bronze' },
+  // 3º ano A
+  { name: 'Arthur dos Santos Máximo', className: '3º ano A', medalLabel: 'Medalha de Ouro' },
+  { name: 'Carlos Eduardo Catoia Souza Cordeiro', className: '3º ano A', medalLabel: 'Medalha de Prata' },
+  { name: 'Mariana Coelho Ramalho Maia', className: '3º ano A', medalLabel: 'Medalha de Bronze' },
+  // 3º ano B
+  { name: 'Heloisa do Nascimento Borges', className: '3º ano B', medalLabel: 'Medalha de Ouro' },
+  { name: 'Isabela Harumi Ramos Endo', className: '3º ano B', medalLabel: 'Medalha de Prata' },
+  { name: 'Emilly dos Santos Ferreira', className: '3º ano B', medalLabel: 'Medalha de Bronze' },
+  // 4º ano A
+  { name: 'Davi Pereira de Almeida', className: '4º ano A', medalLabel: 'Medalha de Ouro' },
+  { name: 'Nicole de Oliveira', className: '4º ano A', medalLabel: 'Medalha de Prata' },
+  { name: 'Valentina Oliveira de Mello', className: '4º ano A', medalLabel: 'Medalha de Bronze' },
+  // 4º ano B
+  { name: 'Miguel Feretti Silva', className: '4º ano B', medalLabel: 'Medalha de Ouro' },
+  { name: 'Milena Alves de Souza', className: '4º ano B', medalLabel: 'Medalha de Prata' },
+  { name: 'Fernando Henrique Rodrigues Soleira', className: '4º ano B', medalLabel: 'Medalha de Bronze' },
+  // 5º ano A
+  { name: 'Lais Teixeira Queiroz', className: '5º ano A', medalLabel: 'Medalha de Ouro' },
+  { name: 'Alice Ferreira Franco', className: '5º ano A', medalLabel: 'Medalha de Prata' },
+  { name: 'Fernanda Melo Nogueira', className: '5º ano A', medalLabel: 'Medalha de Bronze' },
+  // 5º ano B
+  { name: 'Betina Coutinho Dourado de Oliveira', className: '5º ano B', medalLabel: 'Medalha de Ouro' },
+  { name: 'Lorena Viana de Jesus', className: '5º ano B', medalLabel: 'Medalha de Prata' },
+  { name: 'Ester Vitória Moraes de Oliveira', className: '5º ano B', medalLabel: 'Medalha de Bronze' },
+  // 6º ano B
+  { name: 'Mateus Miquelino Góes', className: '6º ano B', medalLabel: 'Medalha de Ouro' },
+  { name: 'Mariana Prado Soares', className: '6º ano B', medalLabel: 'Medalha de Prata' },
+  { name: 'Emanuelly de Albuquerque Cardoso', className: '6º ano B', medalLabel: 'Medalha de Bronze' },
+];
+
+export function applyRedacaoPreset(
+  config: GalaConfig,
+  existingUsers: UserData[]
+): {
+  nextConfig: GalaConfig;
+  matchedExisting: number;
+  createdExtras: number;
+  totalConfigured: number;
+} {
+  const nextExtras: GalaExtraStudent[] = [...(config.extraStudents || [])];
+  const nextRedacao: Record<string, GalaBestStudentEntry> = { ...(config.redacaoAwards || {}) };
+
+  const pool: UserData[] = [
+    ...existingUsers,
+    ...nextExtras.map(ex => ({ uid: ex.id, name: ex.name, classId: ex.className, role: 'student' } as UserData)),
+  ];
+
+  let matchedExisting = 0;
+  let createdExtras = 0;
+
+  REDACAO_PRESET_LIST.forEach((entry, idx) => {
+    let targetUid = '';
+    const found = findExistingStudent({ ...entry, medalLabel: 'Medalha de Ouro', boletimAverage: '' }, pool);
+    if (found) {
+      targetUid = found.uid;
+      matchedExisting++;
+    } else {
+      targetUid = `gala_redacao_${idx}_${normalizeForComparison(entry.name).replace(/\s+/g, '_').slice(0, 24)}`;
+      const newExtra: GalaExtraStudent = {
+        id: targetUid,
+        name: entry.name,
+        className: entry.className,
+      };
+      nextExtras.push(newExtra);
+      pool.push({ uid: targetUid, name: entry.name, classId: entry.className, role: 'student' } as UserData);
+      createdExtras++;
+    }
+
+    nextRedacao[targetUid] = {
+      ...(nextRedacao[targetUid] || {}),
+      studentId: targetUid,
+      medalLabel: entry.medalLabel,
+    };
+  });
+
+  return {
+    nextConfig: {
+      ...config,
+      extraStudents: nextExtras,
+      redacaoAwards: nextRedacao,
+    },
+    matchedExisting,
+    createdExtras,
+    totalConfigured: REDACAO_PRESET_LIST.length,
+  };
+}

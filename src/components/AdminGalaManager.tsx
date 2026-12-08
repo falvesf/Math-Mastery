@@ -27,7 +27,7 @@ import { useDialog } from '../contexts/DialogContext';
 import { RANKS } from '../lib/ranks';
 import { loadPreAuthorizedStudentsAsUsers, loadHiddenStudentIds } from '../lib/gradebook';
 import { normalizeForComparison } from '../lib/nameValidation';
-import { applyRumoAoMeritoPreset, RUMO_AO_MERITO_LIST } from '../lib/rumoAoMeritoPreset';
+import { applyRumoAoMeritoPreset, applyRedacaoPreset, RUMO_AO_MERITO_LIST } from '../lib/rumoAoMeritoPreset';
 import * as XLSX from 'xlsx';
 import {
   buildClassCodeDisplayMap,
@@ -197,12 +197,19 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
 
   useEffect(() => {
     if (loading || rumoAutoSeededRef.current) return;
-    if (Object.keys(config.bestOfYear || {}).length === 0) {
-      rumoAutoSeededRef.current = true;
-      const res = applyRumoAoMeritoPreset(config, [...students, ...preAuthStudents]);
-      setConfig(res.nextConfig);
-    } else {
-      rumoAutoSeededRef.current = true;
+    rumoAutoSeededRef.current = true;
+    let updated = config;
+    let changed = false;
+    if (Object.keys(updated.bestOfYear || {}).length === 0) {
+      updated = applyRumoAoMeritoPreset(updated, [...students, ...preAuthStudents]).nextConfig;
+      changed = true;
+    }
+    if (Object.keys(updated.redacaoAwards || {}).length === 0) {
+      updated = applyRedacaoPreset(updated, [...students, ...preAuthStudents]).nextConfig;
+      changed = true;
+    }
+    if (changed) {
+      setConfig(updated);
     }
   }, [loading, config, students, preAuthStudents]);
 
@@ -1900,6 +1907,21 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                     Sincronizar Lista PDF (Rumo ao Mérito)
                   </button>
                 </div>
+              )}
+              {subSection === 'redacao' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = applyRedacaoPreset(config, [...students, ...preAuthStudents]);
+                    setConfig(res.nextConfig);
+                    showAlert(`Lista do Concurso de Redação aplicada! ${res.totalConfigured} vencedor(es) configurado(s) (${res.matchedExisting} já existente(s) no sistema, ${res.createdExtras} novo(s) cadastrado(s) com nome completo sem duplicar). Clique em Salvar Configuração para gravar.`);
+                  }}
+                  className="login-btn"
+                  style={{ padding: '0.48rem 0.85rem', background: 'rgba(245,158,11,0.16)', border: '1px solid rgba(245,158,11,0.45)', color: '#fbbf24', fontWeight: 'bold', fontSize: '0.8rem' }}
+                  title="Cadastrar e marcar os 27 vencedores do Concurso de Redação (2ºA ao 6ºB) com nome completo sem duplicar existentes"
+                >
+                  Sincronizar Lista Concurso de Redação (27)
+                </button>
               )}
             </div>
 
