@@ -124,9 +124,9 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
 
   // Form Importar / Cadastrar Alunos da Gala (Educação Infantil ao EM, sem login)
   const [extraNameInput, setExtraNameInput] = useState('');
-  const [extraClassInput, setExtraClassInput] = useState('4º ano');
+  const [extraClassInput, setExtraClassInput] = useState('4º ano A');
   const [bulkImportText, setBulkImportText] = useState('');
-  const [bulkDefaultClass, setBulkDefaultClass] = useState('4º ano');
+  const [bulkDefaultClass, setBulkDefaultClass] = useState('4º ano A');
   const [xlsxPreviewGroups, setXlsxPreviewGroups] = useState<Array<{
     rawCode: string;
     displayName: string;
@@ -1443,11 +1443,11 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   placeholder="Nome completo do aluno"
                   style={{ width: '100%', padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.84rem' }}
                 />
-                <div style={{ display: 'flex', gap: '0.45rem' }}>
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
                   <select
                     value={sortedClasses.some(c => c.name === extraClassInput) ? extraClassInput : '__custom__'}
                     onChange={e => setExtraClassInput(e.target.value === '__custom__' ? '' : e.target.value)}
-                    style={{ flex: 1, padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.84rem' }}
+                    style={{ flex: '1 1 150px', minWidth: 0, padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.84rem' }}
                   >
                     {sortedClasses.map(c => (
                       <option key={c.id} value={c.name}>{c.name}</option>
@@ -1461,14 +1461,14 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                       value={extraClassInput}
                       onChange={e => setExtraClassInput(e.target.value)}
                       placeholder="Nome da turma"
-                      style={{ flex: 1, padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.84rem' }}
+                      style={{ flex: '1 1 130px', minWidth: 0, padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.84rem' }}
                     />
                   )}
                   <button
                     type="button"
                     onClick={addSingleExtraStudent}
                     className="login-btn"
-                    style={{ padding: '0.5rem 0.85rem', background: '#22c55e', color: '#000', fontWeight: 'bold', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
+                    style={{ padding: '0.5rem 0.85rem', background: '#22c55e', color: '#000', fontWeight: 'bold', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}
                   >
                     <Plus size={15} /> Adicionar
                   </button>
@@ -1484,11 +1484,11 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   placeholder={'Um aluno por linha. Ex:\nAna Silva; 4º ano\nPedro Santos; 5º ano'}
                   style={{ width: '100%', padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.82rem', resize: 'vertical' }}
                 />
-                <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap' }}>
                   <select
                     value={sortedClasses.some(c => c.name === bulkDefaultClass) ? bulkDefaultClass : '__custom__'}
                     onChange={e => setBulkDefaultClass(e.target.value === '__custom__' ? '' : e.target.value)}
-                    style={{ flex: 1, padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.8rem' }}
+                    style={{ flex: '1 1 150px', minWidth: 0, padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.8rem' }}
                   >
                     {sortedClasses.map(c => (
                       <option key={c.id} value={c.name}>{c.name}</option>
@@ -1502,14 +1502,14 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                       value={bulkDefaultClass}
                       onChange={e => setBulkDefaultClass(e.target.value)}
                       placeholder="Turma padrão se omitida"
-                      style={{ flex: 1, padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.8rem' }}
+                      style={{ flex: '1 1 130px', minWidth: 0, padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.8rem' }}
                     />
                   )}
                   <button
                     type="button"
                     onClick={importBulkExtraStudents}
                     className="login-btn"
-                    style={{ padding: '0.48rem 0.85rem', background: '#EFBD39', color: '#000', fontWeight: 'bold', fontSize: '0.82rem' }}
+                    style={{ padding: '0.48rem 0.85rem', background: '#EFBD39', color: '#000', fontWeight: 'bold', fontSize: '0.82rem', flexShrink: 0 }}
                   >
                     Importar Lista
                   </button>
