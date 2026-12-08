@@ -1540,7 +1540,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   const photo = config.customPhotos?.[ex.id] || ex.photoUrl || createInitialsAvatarSvg(ex.name);
                   return (
                     <div key={ex.id} style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', padding: '0.45rem 0.65rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(255,255,255,0.03)' }}>
-                      <img src={photo} alt={ex.name} style={{ width: '34px', height: '34px', borderRadius: '50%', objectFit: 'cover', border: '1px solid #EFBD39' }} />
+                      <img src={photo} alt={ex.name} style={{ width: '34px', height: '34px', borderRadius: '50%', objectFit: 'cover', objectPosition: '50% 15%', border: '1px solid #EFBD39' }} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 'bold', fontSize: '0.82rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ex.name}</div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>{ex.className}</div>
@@ -1742,7 +1742,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                     src={photo}
                     alt={st.name}
                     onError={e => { e.currentTarget.src = createInitialsAvatarSvg(st.name || 'Aluno'); }}
-                    style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: included ? '2px solid #EFBD39' : '1px solid var(--border-glass)' }}
+                    style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', objectPosition: '50% 15%', border: included ? '2px solid #EFBD39' : '1px solid var(--border-glass)' }}
                   />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 'bold', fontSize: '0.92rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -2114,7 +2114,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                         src={photo}
                         alt={st.name}
                         onError={e => { e.currentTarget.src = createInitialsAvatarSvg(st.name || 'Aluno'); }}
-                        style={{ width: '44px', height: '44px', borderRadius: '50%', objectFit: 'cover', border: isSelected ? '2px solid #22c55e' : '1px solid var(--border-glass)' }}
+                        style={{ width: '44px', height: '44px', borderRadius: '50%', objectFit: 'cover', objectPosition: '50% 15%', border: isSelected ? '2px solid #22c55e' : '1px solid var(--border-glass)' }}
                       />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 'bold', fontSize: '0.92rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>

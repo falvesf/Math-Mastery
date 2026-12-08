@@ -1321,99 +1321,125 @@ export default function GalaPresentation() {
           </div>
         )}
 
-        {/* GRADE COMPACTA (TODOS OS PREMIADOS JUNTOS NA TELA) */}
-        {currentSlide.type === 'award_grid_summary' && (
-          <div style={{ width: '100%', height: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start', padding: '1.8rem 2.4rem 2.8rem', boxSizing: 'border-box', zIndex: 5 }}>
-            <div style={{ textAlign: 'center', marginBottom: '0.85rem', animation: 'galaFadeIn 0.6s ease-out both' }}>
-              <div style={{ fontFamily: 'Cinzel, serif', fontSize: 'clamp(1.7rem, 3vw, 2.6rem)', fontWeight: 700, color: '#F7E99C', letterSpacing: '0.06em' }}>
-                {(currentSlide.sectionTitle || 'PREMIAÇÃO').toUpperCase()}
-              </div>
-              {currentSlide.gridTotalPages && currentSlide.gridTotalPages > 1 && (
-                <div style={{ fontSize: '0.85rem', color: '#D4AF37', fontWeight: 600, marginTop: '0.15rem' }}>
-                  Parte {currentSlide.gridPageIndex} de {currentSlide.gridTotalPages}
-                </div>
-              )}
-            </div>
+        {/* GRADE COMPACTA (TODOS OS PREMIADOS JUNTOS NA TELA, ESCALADA CONFORME QUANTIDADE) */}
+        {currentSlide.type === 'award_grid_summary' && (() => {
+          const list = currentSlide.gridStudents || [];
+          const count = list.length;
+          const isHero = count <= 4;
+          const isMedium = count > 4 && count <= 8;
+          const isStandard = count > 8 && count <= 15;
+          const cols =
+            count <= 4 ? Math.max(1, count)
+            : count <= 8 ? Math.min(4, count)
+            : count <= 15 ? 5
+            : 7;
+          const photoSize = isHero ? 168 : isMedium ? 124 : isStandard ? 92 : 66;
+          const showMedalArt = count <= 12;
+          const medalScale = isHero ? 0.92 : isMedium ? 0.78 : 0.68;
 
-            {(() => {
-              const list = currentSlide.gridStudents || [];
-              const cols =
-                list.length <= 6 ? Math.max(2, list.length)
-                : list.length <= 12 ? 4
-                : list.length <= 18 ? 6
-                : 7;
-              const compact = list.length > 18;
-              return (
-                <div
-                  style={{
-                    width: '100%',
-                    maxWidth: '1480px',
-                    flex: 1,
-                    display: 'grid',
-                    gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-                    gap: compact ? '0.55rem 0.65rem' : '0.85rem 1rem',
-                    alignContent: 'start',
-                    justifyItems: 'center',
-                  }}
-                >
-                  {list.map((st, idx) => {
-                    const medalLow = (st.medalLabel || '').toLowerCase();
-                    const medalColor = medalLow.includes('diamante')
-                      ? '#38bdf8'
-                      : medalLow.includes('prata')
-                      ? '#e2e8f0'
-                      : medalLow.includes('bronze')
-                      ? '#fb923c'
-                      : '#facc15';
-                    const shortName = formatFirstAndLastName(st.name);
-                    return (
-                      <div
-                        key={st.id}
-                        style={{
-                          width: '100%',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          alignItems: 'center',
-                          textAlign: 'center',
-                          padding: compact ? '0.45rem 0.35rem' : '0.65rem 0.5rem',
-                          borderRadius: '12px',
-                          background: 'rgba(15, 23, 42, 0.72)',
-                          border: '1px solid rgba(212, 175, 55, 0.38)',
-                          boxShadow: '0 6px 18px rgba(0,0,0,0.4)',
-                          animation: `galaFadeIn 0.45s ease-out ${Math.min(0.8, idx * 0.025)}s both`,
-                        }}
-                      >
-                        <img
-                          src={st.photoUrl}
-                          alt={shortName}
-                          onError={e => { e.currentTarget.src = createInitialsAvatarSvg(st.name || 'Aluno'); }}
-                          style={{
-                            width: compact ? '60px' : '78px',
-                            height: compact ? '60px' : '78px',
-                            borderRadius: '50%',
-                            objectFit: 'cover',
-                            border: `2px solid ${medalColor}`,
-                            marginBottom: '0.35rem',
-                          }}
-                        />
-                        <div style={{ fontWeight: 700, fontSize: compact ? '0.78rem' : '0.9rem', color: '#FFFFFF', lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
-                          {shortName}
-                        </div>
-                        <div style={{ fontSize: compact ? '0.68rem' : '0.75rem', color: '#94a3b8', marginTop: '0.12rem' }}>
-                          {st.className}
-                        </div>
-                        <div style={{ fontSize: compact ? '0.66rem' : '0.72rem', fontWeight: 700, color: medalColor, marginTop: '0.15rem' }}>
-                          {(st.medalLabel || 'Ouro').replace('Medalha de ', '')}
-                          {st.subject ? ` • ${st.subject}` : ''}
-                        </div>
-                      </div>
-                    );
-                  })}
+          return (
+            <div style={{ width: '100%', height: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '1.6rem 2.4rem 2.6rem', boxSizing: 'border-box', zIndex: 5 }}>
+              <div style={{ textAlign: 'center', marginBottom: isHero ? '1.6rem' : isMedium ? '1.15rem' : '0.85rem', animation: 'galaFadeIn 0.6s ease-out both' }}>
+                <div style={{ fontFamily: 'Cinzel, serif', fontSize: isHero ? 'clamp(2.2rem, 3.8vw, 3.2rem)' : 'clamp(1.7rem, 3vw, 2.5rem)', fontWeight: 700, color: '#F7E99C', letterSpacing: '0.07em', textShadow: '0 4px 16px rgba(0,0,0,0.65)' }}>
+                  {(currentSlide.sectionTitle || 'PREMIAÇÃO').toUpperCase()}
                 </div>
-              );
-            })()}
-          </div>
-        )}
+                {currentSlide.gridTotalPages && currentSlide.gridTotalPages > 1 && (
+                  <div style={{ fontSize: '0.88rem', color: '#D4AF37', fontWeight: 600, marginTop: '0.15rem' }}>
+                    Parte {currentSlide.gridPageIndex} de {currentSlide.gridTotalPages}
+                  </div>
+                )}
+              </div>
+
+              <div
+                style={{
+                  width: '100%',
+                  maxWidth: isHero ? `${Math.min(1380, count * 330)}px` : '1480px',
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                  gap: isHero ? '1.4rem' : isMedium ? '1rem 1.15rem' : '0.6rem 0.7rem',
+                  alignContent: 'center',
+                  justifyItems: 'center',
+                }}
+              >
+                {list.map((st, idx) => {
+                  const medalLow = (st.medalLabel || '').toLowerCase();
+                  const medalColor = medalLow.includes('diamante')
+                    ? '#38bdf8'
+                    : medalLow.includes('prata')
+                    ? '#e2e8f0'
+                    : medalLow.includes('bronze')
+                    ? '#fb923c'
+                    : '#facc15';
+                  const shortName = formatFirstAndLastName(st.name);
+                  return (
+                    <div
+                      key={st.id}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        textAlign: 'center',
+                        padding: isHero ? '1.35rem 1rem' : isMedium ? '0.9rem 0.65rem' : '0.5rem 0.38rem',
+                        borderRadius: isHero ? '18px' : '12px',
+                        background: 'linear-gradient(180deg, rgba(15, 23, 42, 0.84) 0%, rgba(10, 15, 28, 0.92) 100%)',
+                        border: isHero ? `1.5px solid ${medalColor}99` : '1px solid rgba(212, 175, 55, 0.38)',
+                        boxShadow: isHero ? `0 14px 36px rgba(0,0,0,0.55), 0 0 24px ${medalColor}22` : '0 6px 18px rgba(0,0,0,0.4)',
+                        animation: `galaFadeIn 0.45s ease-out ${Math.min(0.8, idx * 0.03)}s both`,
+                      }}
+                    >
+                      <img
+                        src={st.photoUrl}
+                        alt={shortName}
+                        onError={e => { e.currentTarget.src = createInitialsAvatarSvg(st.name || 'Aluno'); }}
+                        style={{
+                          width: `${photoSize}px`,
+                          height: `${photoSize}px`,
+                          borderRadius: '50%',
+                          objectFit: 'cover',
+                          objectPosition: '50% 15%',
+                          border: `${isHero ? 4 : 2.5}px solid ${medalColor}`,
+                          boxShadow: `0 6px 20px rgba(0,0,0,0.5), 0 0 14px ${medalColor}44`,
+                          marginBottom: isHero ? '0.75rem' : '0.4rem',
+                        }}
+                      />
+                      <div style={{
+                        fontFamily: isHero ? '"Great Vibes", cursive' : 'Montserrat, sans-serif',
+                        fontWeight: isHero ? 400 : 700,
+                        fontSize: isHero ? 'clamp(1.75rem, 2.3vw, 2.25rem)' : isMedium ? '1.08rem' : isStandard ? '0.92rem' : '0.78rem',
+                        color: '#FFFFFF',
+                        lineHeight: 1.15,
+                        whiteSpace: 'nowrap',
+                        overflow: isHero ? 'visible' : 'hidden',
+                        textOverflow: 'ellipsis',
+                        paddingInline: isHero ? '0.35rem' : 0,
+                        maxWidth: '100%',
+                      }}>
+                        {shortName}
+                      </div>
+                      <div style={{ fontSize: isHero ? '0.95rem' : isMedium ? '0.82rem' : '0.7rem', color: '#cbd5e1', fontWeight: 600, marginTop: '0.18rem' }}>
+                        {st.className}{st.subject ? ` • ${st.subject}` : ''}
+                      </div>
+                      {showMedalArt ? (
+                        <div style={{ marginTop: isHero ? '0.45rem' : '0.25rem', transform: `scale(${medalScale})`, transformOrigin: 'top center', height: `${Math.round(120 * medalScale)}px` }}>
+                          <BestOfYearMedalBadge
+                            medalLabel={st.medalLabel}
+                            schoolName={config.schoolName}
+                            medalTitle={currentSlide.sectionTitle || 'Premiação'}
+                          />
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '0.68rem', fontWeight: 700, color: medalColor, marginTop: '0.18rem' }}>
+                          {(st.medalLabel || 'Ouro').replace('Medalha de ', '')}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ENCERRAMENTO */}
         {currentSlide.type === 'closing_title' && (
