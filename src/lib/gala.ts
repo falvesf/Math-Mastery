@@ -52,6 +52,7 @@ export interface GalaBestStudentEntry {
   studentId: string;
   medalLabel: string; // Ex: "Medalha de Ouro", "Troféu Destaque", etc.
   boletimAverage?: string; // Ex: "9,5" ou "9.5" (opcional)
+  subject?: string; // Ex: "Português", "Matemática", "Ensino Religioso" (Adventure School)
   customPhotoUrl?: string;
 }
 
@@ -184,6 +185,7 @@ export interface GalaStudentItem {
   className: string;
   medalLabel?: string;
   boletimAverage?: string;
+  subject?: string;
   avatarConfig?: any;
 }
 
@@ -912,6 +914,7 @@ export function buildGalaSlides(
                 ...toItem(s, cls.name),
                 medalLabel,
                 boletimAverage: entry.boletimAverage || '',
+                subject: entry.subject || '',
               },
             };
           });
@@ -995,6 +998,7 @@ export function buildGalaSlides(
             ...toItem(s, cls.name),
             medalLabel: entry.medalLabel || 'Medalha de Ouro',
             boletimAverage: entry.boletimAverage || '',
+            subject: entry.subject || '',
           };
         })
         .sort((a, b) => {

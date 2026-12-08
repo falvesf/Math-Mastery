@@ -488,7 +488,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     });
   };
 
-  const updateAwardEntry = (awardKey: AwardMapKey, studentId: string, patch: { medalLabel?: string; boletimAverage?: string }) => {
+  const updateAwardEntry = (awardKey: AwardMapKey, studentId: string, patch: { medalLabel?: string; boletimAverage?: string; subject?: string }) => {
     setConfig(prev => {
       const map = prev[awardKey] || {};
       const current = map[studentId];
@@ -1959,6 +1959,15 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
             </div>
 
             <div ref={awardGridRef} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '0.75rem', maxHeight: '540px', overflowY: 'auto', paddingRight: '0.25rem' }}>
+              <datalist id="gala-adventure-subjects">
+                <option value="Português" />
+                <option value="Matemática" />
+                <option value="Ensino Religioso" />
+                <option value="Ciências" />
+                <option value="História" />
+                <option value="Geografia" />
+                <option value="Inglês" />
+              </datalist>
               {medalDisplayedStudents.map(st => {
                 const entry = activeMap[st.uid];
                 const isSelected = !!entry;
@@ -2025,7 +2034,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                     </div>
 
                     {isSelected && (
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: '0.5rem', paddingTop: '0.4rem', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: subSection === 'adventure' ? '1fr 140px' : '1fr 90px', gap: '0.5rem', paddingTop: '0.4rem', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
                         <select
                           value={DEFAULT_MEDAL_OPTIONS.includes(entry.medalLabel) ? entry.medalLabel : '__custom__'}
                           onChange={e => {
@@ -2040,13 +2049,25 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                           ))}
                         </select>
 
-                        <input
-                          type="text"
-                          value={entry.boletimAverage || ''}
-                          onChange={e => updateAwardEntry(awardKey, st.uid, { boletimAverage: e.target.value })}
-                          placeholder={subSection === 'redacao' ? 'Nota (opc.)' : 'Média (opc.)'}
-                          style={{ padding: '0.4rem 0.5rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.8rem', textAlign: 'center' }}
-                        />
+                        {subSection === 'adventure' ? (
+                          <input
+                            type="text"
+                            list="gala-adventure-subjects"
+                            value={entry.subject || ''}
+                            onChange={e => updateAwardEntry(awardKey, st.uid, { subject: e.target.value })}
+                            placeholder="Disciplina"
+                            title="Disciplina (ex: Português, Matemática, Ensino Religioso)"
+                            style={{ padding: '0.4rem 0.5rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.78rem' }}
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            value={entry.boletimAverage || ''}
+                            onChange={e => updateAwardEntry(awardKey, st.uid, { boletimAverage: e.target.value })}
+                            placeholder={subSection === 'redacao' ? 'Nota (opc.)' : 'Média (opc.)'}
+                            style={{ padding: '0.4rem 0.5rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.8rem', textAlign: 'center' }}
+                          />
+                        )}
                       </div>
                     )}
                   </div>

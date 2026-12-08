@@ -1218,6 +1218,11 @@ export default function GalaPresentation() {
                           📜 + Certificado Oficial
                         </div>
                       )}
+                      {currentSlide.student.subject && (
+                        <div style={{ padding: '0.35rem 1rem', borderRadius: '999px', border: '1px solid rgba(56, 189, 248, 0.55)', background: 'rgba(56, 189, 248, 0.16)', color: '#bae6fd', fontWeight: 700, fontSize: '0.92rem' }}>
+                          Disciplina: {currentSlide.student.subject}
+                        </div>
+                      )}
                       {currentSlide.student.boletimAverage && (
                         <div style={{ padding: '0.35rem 1rem', borderRadius: '999px', border: '1px solid rgba(255,255,255,0.25)', color: '#e2e8f0', fontWeight: 600, fontSize: '0.95rem' }}>
                           {currentSlide.type === 'student_redacao' ? 'Nota' : 'Média'}: {currentSlide.student.boletimAverage}
