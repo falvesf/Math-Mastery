@@ -5,14 +5,43 @@ import type { RankDef } from './ranks';
 export type GalaOrderMode = 'alpha' | 'xp_desc';
 export type GalaBestOfYearOrderMode = 'class_desc' | 'class_asc' | 'medal_asc' | 'medal_desc';
 export type GalaBestOfYearStudentSort = 'alpha' | 'score_desc' | 'score_asc';
-export type GalaProgramBlockId = 'melhores' | 'redacao' | 'adventure' | 'lendarios' | 'top_ranking' | 'especial';
-export type GalaAudioStorageKey = 'moment1' | 'moment2' | 'redacao' | 'adventure' | 'especial';
-export type GalaMusicKey = 'lendarios' | 'melhores' | 'redacao' | 'adventure' | 'especial';
+export type GalaProgramBlockId = 'melhores' | 'redacao' | 'adventure' | 'superacao' | 'lendarios' | 'top_ranking' | 'especial';
+export type GalaCategoryTextKey = 'lendarios' | 'melhores' | 'redacao' | 'adventure' | 'superacao';
+export interface GalaCategoryTextConfig {
+  subtitle?: string;
+  body?: string;
+}
+
+export const DEFAULT_GALA_CATEGORY_TEXTS: Record<GalaCategoryTextKey, { subtitle: string; body: string }> = {
+  lendarios: {
+    subtitle: 'Pelo seu desempenho',
+    body: 'Durante o ano letivo você atingiu a meta requerida para se tornar LENDÁRIO, conquistando o total de',
+  },
+  melhores: {
+    subtitle: 'Pelo seu desempenho',
+    body: 'Durante o ano letivo você alcançou resultados que te colocaram entre os destaques.',
+  },
+  redacao: {
+    subtitle: 'Pelo destaque no Concurso de Redação',
+    body: 'Você se destacou entre os participantes do Concurso de Redação do Colégio.',
+  },
+  adventure: {
+    subtitle: 'Pelo destaque no Projeto Adventure School',
+    body: 'Você representou nossa escola e se destacou entre várias unidades escolares no Adventure School.',
+  },
+  superacao: {
+    subtitle: 'Pela sua dedicação e superação',
+    body: 'Durante o ano letivo você demonstrou esforço, perseverança e uma evolução inspiradora em sua jornada.',
+  },
+};
+export type GalaAudioStorageKey = 'moment1' | 'moment2' | 'redacao' | 'adventure' | 'superacao' | 'especial';
+export type GalaMusicKey = 'lendarios' | 'melhores' | 'redacao' | 'adventure' | 'superacao' | 'especial';
 
 export const DEFAULT_GALA_PROGRAM_ORDER: GalaProgramBlockId[] = [
   'melhores',
   'redacao',
   'adventure',
+  'superacao',
   'lendarios',
   'top_ranking',
   'especial',
@@ -48,6 +77,7 @@ export interface GalaConfig {
   melhoresTitle?: string; // Editável: ex "Melhores do Ano", "Destaques do Ano"
   redacaoTitle?: string;
   adventureTitle?: string;
+  superacaoTitle?: string;
   legendaryMinXp: number; // 0 = usar o minXp da patente "Lendário"
   orderMode: GalaOrderMode;
   bestOfYearOrderMode?: GalaBestOfYearOrderMode;
@@ -62,11 +92,14 @@ export interface GalaConfig {
   bestOfYear: Record<string, GalaBestStudentEntry>; // studentId -> entry
   redacaoAwards?: Record<string, GalaBestStudentEntry>; // Concurso de Redação
   adventureAwards?: Record<string, GalaBestStudentEntry>; // Adventure School
+  superacaoAwards?: Record<string, GalaBestStudentEntry>; // Superação
+  categoryTexts?: Partial<Record<GalaCategoryTextKey, GalaCategoryTextConfig>>;
   programOrder?: GalaProgramBlockId[];
   musicMoment1Url?: string;
   musicMoment2Url?: string;
   musicRedacaoUrl?: string;
   musicAdventureUrl?: string;
+  musicSuperacaoUrl?: string;
   musicEspecialUrl?: string;
   updatedAt?: string;
 }
@@ -88,6 +121,7 @@ export function createDefaultGalaConfig(schoolName = 'Colégio Adventista de Ibi
     melhoresTitle: 'Melhores do Ano',
     redacaoTitle: 'Concurso de Redação',
     adventureTitle: 'Adventure School',
+    superacaoTitle: 'Superação',
     legendaryMinXp,
     orderMode: 'alpha',
     bestOfYearOrderMode: 'class_desc',
@@ -102,11 +136,13 @@ export function createDefaultGalaConfig(schoolName = 'Colégio Adventista de Ibi
     bestOfYear: {},
     redacaoAwards: {},
     adventureAwards: {},
+    superacaoAwards: {},
     programOrder: [...DEFAULT_GALA_PROGRAM_ORDER],
     musicMoment1Url: '',
     musicMoment2Url: '',
     musicRedacaoUrl: '',
     musicAdventureUrl: '',
+    musicSuperacaoUrl: '',
     musicEspecialUrl: '',
   };
 }
@@ -130,6 +166,9 @@ export type GalaSlideType =
   | 'intro_adventure'
   | 'class_title_adventure'
   | 'student_adventure'
+  | 'intro_superacao'
+  | 'class_title_superacao'
+  | 'student_superacao'
   | 'closing_title'
   | 'closing_thanks';
 
@@ -990,6 +1029,7 @@ export function buildGalaSlides(
   const melhoresTitle = (config.melhoresTitle || 'Melhores do Ano').trim() || 'Melhores do Ano';
   const redacaoTitle = (config.redacaoTitle || 'Concurso de Redação').trim() || 'Concurso de Redação';
   const adventureTitle = (config.adventureTitle || 'Adventure School').trim() || 'Adventure School';
+  const superacaoTitle = (config.superacaoTitle || 'Superação').trim() || 'Superação';
 
   let lastMusicKey: GalaMusicKey = 'melhores';
 
@@ -1003,6 +1043,9 @@ export function buildGalaSlides(
     } else if (blockId === 'adventure') {
       const added = appendAwardSection(config.adventureAwards, adventureTitle, 'intro_adventure', 'class_title_adventure', 'student_adventure', 'adventure', 'adventure', false);
       if (added) lastMusicKey = 'adventure';
+    } else if (blockId === 'superacao') {
+      const added = appendAwardSection(config.superacaoAwards, superacaoTitle, 'intro_superacao', 'class_title_superacao', 'student_superacao', 'superacao', 'superacao', false);
+      if (added) lastMusicKey = 'superacao';
     } else if (blockId === 'lendarios') {
       appendLendarios();
       lastMusicKey = 'lendarios';

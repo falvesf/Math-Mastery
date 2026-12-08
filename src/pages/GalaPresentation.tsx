@@ -24,9 +24,11 @@ import {
   buildGalaSlides,
   createDefaultGalaConfig,
   createInitialsAvatarSvg,
+  DEFAULT_GALA_CATEGORY_TEXTS,
   formatXpPtBr,
   loadGalaConfig,
   loadGalaLocalAudio,
+  type GalaCategoryTextKey,
   type GalaConfig,
   type GalaSlide,
 } from '../lib/gala';
@@ -316,12 +318,13 @@ export default function GalaPresentation() {
       try {
         await initRanks(tenantId || undefined);
         const legendRank = RANKS.find(r => r.name.toLowerCase().includes('lend'));
-        const [cfg, localA1, localA2, localRedacao, localAdventure, localEspecial, classesRes, usersRes] = await Promise.all([
+        const [cfg, localA1, localA2, localRedacao, localAdventure, localSuperacao, localEspecial, classesRes, usersRes] = await Promise.all([
           loadGalaConfig(tenantId || '', tenant?.name || 'Colégio Adventista de Ibiúna', legendRank?.minXp || 10000),
           loadGalaLocalAudio('moment1'),
           loadGalaLocalAudio('moment2'),
           loadGalaLocalAudio('redacao'),
           loadGalaLocalAudio('adventure'),
+          loadGalaLocalAudio('superacao'),
           loadGalaLocalAudio('especial'),
           supabase.from('classes').select('*').eq('tenant_id', tenantId || ''),
           supabase.from('users').select('*').eq('tenant_id', tenantId || ''),
@@ -349,6 +352,7 @@ export default function GalaPresentation() {
         const urlMelhores = localA2?.url || cfg.musicMoment2Url || '/gala/moment2.mp3';
         const urlRedacao = localRedacao?.url || cfg.musicRedacaoUrl || urlMelhores;
         const urlAdventure = localAdventure?.url || cfg.musicAdventureUrl || urlMelhores;
+        const urlSuperacao = localSuperacao?.url || cfg.musicSuperacaoUrl || urlMelhores;
         const urlEspecial = localEspecial?.url || cfg.musicEspecialUrl || urlLendarios;
 
         galaAudio.configureTracks({
@@ -356,6 +360,7 @@ export default function GalaPresentation() {
           melhores: urlMelhores,
           redacao: urlRedacao,
           adventure: urlAdventure,
+          superacao: urlSuperacao,
           especial: urlEspecial,
         });
       } catch (err) {
@@ -387,7 +392,8 @@ export default function GalaPresentation() {
       currentSlide.type === 'student_lendario' ||
       currentSlide.type === 'student_melhor' ||
       currentSlide.type === 'student_redacao' ||
-      currentSlide.type === 'student_adventure';
+      currentSlide.type === 'student_adventure' ||
+      currentSlide.type === 'student_superacao';
     setRevealed(!(isStudentSlide && suspenseEnabled));
   }, [currentIdx, currentSlide?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -397,7 +403,8 @@ export default function GalaPresentation() {
       currentSlide.type === 'student_lendario' ||
       currentSlide.type === 'student_melhor' ||
       currentSlide.type === 'student_redacao' ||
-      currentSlide.type === 'student_adventure';
+      currentSlide.type === 'student_adventure' ||
+      currentSlide.type === 'student_superacao';
     if (isStudentSlide && !revealed) {
       setRevealed(true);
       return;
@@ -561,23 +568,29 @@ export default function GalaPresentation() {
     currentSlide.type === 'intro_adventure' ||
     currentSlide.type === 'class_title_adventure' ||
     currentSlide.type === 'student_adventure' ||
+    currentSlide.type === 'intro_superacao' ||
+    currentSlide.type === 'class_title_superacao' ||
+    currentSlide.type === 'student_superacao' ||
     currentSlide.type === 'closing_title' ||
     currentSlide.type === 'closing_thanks';
 
   const isMoment2StudentSlide =
     currentSlide.type === 'student_melhor' ||
     currentSlide.type === 'student_redacao' ||
-    currentSlide.type === 'student_adventure';
+    currentSlide.type === 'student_adventure' ||
+    currentSlide.type === 'student_superacao';
 
   const isMoment2ClassSlide =
     currentSlide.type === 'class_title_melhores' ||
     currentSlide.type === 'class_title_redacao' ||
-    currentSlide.type === 'class_title_adventure';
+    currentSlide.type === 'class_title_adventure' ||
+    currentSlide.type === 'class_title_superacao';
 
   const isMoment2IntroSlide =
     currentSlide.type === 'intro_melhores' ||
     currentSlide.type === 'intro_redacao' ||
-    currentSlide.type === 'intro_adventure';
+    currentSlide.type === 'intro_adventure' ||
+    currentSlide.type === 'intro_superacao';
 
   const isLightMoment1 = !isStageDark && !isMelhoresDark;
 
@@ -940,11 +953,11 @@ export default function GalaPresentation() {
                   </h2>
 
                   <div style={{ fontSize: 'clamp(1.35rem, 2.2vw, 1.95rem)', color: '#A97B34', fontWeight: 600, letterSpacing: '0.05em', marginTop: '0.25rem', animation: 'galaFadeIn 0.95s ease-out 1.45s both' }}>
-                    Pelo seu desempenho
+                    {config.categoryTexts?.lendarios?.subtitle?.trim() || DEFAULT_GALA_CATEGORY_TEXTS.lendarios.subtitle}
                   </div>
 
                   <p style={{ margin: 0, fontSize: 'clamp(1.05rem, 1.55vw, 1.38rem)', color: '#64748b', fontWeight: 500, lineHeight: 1.55, animation: 'galaFadeIn 0.95s ease-out 2.1s both' }}>
-                    Durante o ano letivo você atingiu a meta requerida para se tornar LENDÁRIO, conquistando o total de
+                    {config.categoryTexts?.lendarios?.body?.trim() || DEFAULT_GALA_CATEGORY_TEXTS.lendarios.body}
                   </p>
 
                   <div style={{ marginTop: '0.6rem', fontSize: 'clamp(2.4rem, 4.2vw, 3.6rem)', fontWeight: 800, color: '#1e293b', animation: 'galaZoomIn 0.9s cubic-bezier(0.22, 1, 0.36, 1) 2.85s both' }}>
@@ -1167,21 +1180,30 @@ export default function GalaPresentation() {
                     {currentSlide.student.name}
                   </h2>
 
-                  <div style={{ fontSize: 'clamp(1.35rem, 2.2vw, 1.95rem)', color: '#A97B34', fontWeight: 600, letterSpacing: '0.05em', marginTop: '0.2rem', animation: 'galaFadeIn 0.7s ease-out 0.75s both' }}>
-                    {currentSlide.type === 'student_redacao'
-                      ? 'Pelo destaque no Concurso de Redação'
-                      : currentSlide.type === 'student_adventure'
-                      ? 'Pelo destaque no Projeto Adventure School'
-                      : 'Pelo seu desempenho'}
-                  </div>
+                  {(() => {
+                    const catKey: GalaCategoryTextKey =
+                      currentSlide.type === 'student_redacao'
+                        ? 'redacao'
+                        : currentSlide.type === 'student_adventure'
+                        ? 'adventure'
+                        : currentSlide.type === 'student_superacao'
+                        ? 'superacao'
+                        : 'melhores';
+                    const customSub = config.categoryTexts?.[catKey]?.subtitle?.trim();
+                    const customBody = config.categoryTexts?.[catKey]?.body?.trim();
+                    const def = DEFAULT_GALA_CATEGORY_TEXTS[catKey];
+                    return (
+                      <>
+                        <div style={{ fontSize: 'clamp(1.35rem, 2.2vw, 1.95rem)', color: '#A97B34', fontWeight: 600, letterSpacing: '0.05em', marginTop: '0.2rem', animation: 'galaFadeIn 0.7s ease-out 0.75s both' }}>
+                          {customSub || def.subtitle}
+                        </div>
 
-                  <p style={{ margin: 0, fontSize: 'clamp(1.05rem, 1.55vw, 1.38rem)', color: '#cbd5e1', fontWeight: 500, lineHeight: 1.55, animation: 'galaFadeIn 0.7s ease-out 1.05s both' }}>
-                    {currentSlide.type === 'student_redacao'
-                      ? 'Você se destacou entre os participantes do Concurso de Redação do Colégio.'
-                      : currentSlide.type === 'student_adventure'
-                      ? 'Você representou nossa escola e se destacou entre várias unidades escolares no Adventure School.'
-                      : 'Durante o ano letivo você alcançou resultados que te colocaram entre os destaques.'}
-                  </p>
+                        <p style={{ margin: 0, fontSize: 'clamp(1.05rem, 1.55vw, 1.38rem)', color: '#cbd5e1', fontWeight: 500, lineHeight: 1.55, animation: 'galaFadeIn 0.7s ease-out 1.05s both' }}>
+                          {customBody || def.body}
+                        </p>
+                      </>
+                    );
+                  })()}
 
                   {/* Medalha Bronze / Prata / Ouro / Diamante + Certificado se Redação */}
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem', marginTop: '0.5rem', animation: 'galaFadeIn 0.7s ease-out 1.45s both' }}>

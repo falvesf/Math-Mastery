@@ -1,6 +1,6 @@
 // Motor de trilha sonora cerimonial da Apresentação de Gala (MP3 local/URL com crossfade por bloco)
 
-export type GalaTrackKey = 'lendarios' | 'melhores' | 'redacao' | 'adventure' | 'especial';
+export type GalaTrackKey = 'lendarios' | 'melhores' | 'redacao' | 'adventure' | 'superacao' | 'especial';
 
 class GalaSoundEngine {
   private muted = false;

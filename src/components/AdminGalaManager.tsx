@@ -34,6 +34,7 @@ import {
   buildGalaSlides,
   createDefaultGalaConfig,
   createInitialsAvatarSvg,
+  DEFAULT_GALA_CATEGORY_TEXTS,
   DEFAULT_GALA_PROGRAM_ORDER,
   DEFAULT_MEDAL_OPTIONS,
   deleteGalaLocalAudio,
@@ -51,6 +52,7 @@ import {
   type GalaBestOfYearOrderMode,
   type GalaBestOfYearStudentSort,
   type GalaBestStudentEntry,
+  type GalaCategoryTextKey,
   type GalaConfig,
   type GalaProgramBlockId,
 } from '../lib/gala';
@@ -60,7 +62,7 @@ interface AdminGalaManagerProps {
   schoolClasses: { id: string; name: string }[];
 }
 
-type SubSection = 'geral' | 'lendarios' | 'especial' | 'melhores' | 'redacao' | 'adventure';
+type SubSection = 'geral' | 'lendarios' | 'especial' | 'melhores' | 'redacao' | 'adventure' | 'superacao';
 
 export default function AdminGalaManager({ students, schoolClasses }: AdminGalaManagerProps) {
   const navigate = useNavigate();
@@ -70,7 +72,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   const [subSection, setSubSection] = useState<SubSection>(() => {
     try {
       const saved = sessionStorage.getItem('gala_admin_subsection') as SubSection | null;
-      if (saved && ['geral', 'lendarios', 'especial', 'melhores', 'redacao', 'adventure'].includes(saved)) {
+      if (saved && ['geral', 'lendarios', 'especial', 'melhores', 'redacao', 'adventure', 'superacao'].includes(saved)) {
         return saved;
       }
     } catch {}
@@ -93,6 +95,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   const [localAudio2Name, setLocalAudio2Name] = useState<string>('');
   const [localAudioRedacaoName, setLocalAudioRedacaoName] = useState<string>('');
   const [localAudioAdventureName, setLocalAudioAdventureName] = useState<string>('');
+  const [localAudioSuperacaoName, setLocalAudioSuperacaoName] = useState<string>('');
   const [localAudioEspecialName, setLocalAudioEspecialName] = useState<string>('');
   const [dragBlockId, setDragBlockId] = useState<GalaProgramBlockId | null>(null);
 
@@ -142,15 +145,17 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
       loadGalaLocalAudio('moment2'),
       loadGalaLocalAudio('redacao'),
       loadGalaLocalAudio('adventure'),
+      loadGalaLocalAudio('superacao'),
       loadGalaLocalAudio('especial'),
     ])
-      .then(([loadedCfg, a1, a2, aRed, aAdv, aEsp]) => {
+      .then(([loadedCfg, a1, a2, aRed, aAdv, aSup, aEsp]) => {
         if (!active) return;
         setConfig(loadedCfg);
         setLocalAudio1Name(a1?.name || '');
         setLocalAudio2Name(a2?.name || '');
         setLocalAudioRedacaoName(aRed?.name || '');
         setLocalAudioAdventureName(aAdv?.name || '');
+        setLocalAudioSuperacaoName(aSup?.name || '');
         setLocalAudioEspecialName(aEsp?.name || '');
         hasLoadedRef.current = true;
       })
@@ -239,6 +244,10 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     () => slidesPreview.filter(s => s.type === 'student_adventure').length,
     [slidesPreview]
   );
+  const superacaoCount = useMemo(
+    () => slidesPreview.filter(s => s.type === 'student_superacao').length,
+    [slidesPreview]
+  );
 
   // Salvamento automático (debounced) sempre que houver qualquer alteração
   useEffect(() => {
@@ -291,6 +300,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     else if (key === 'moment2') setLocalAudio2Name(name);
     else if (key === 'redacao') setLocalAudioRedacaoName(name);
     else if (key === 'adventure') setLocalAudioAdventureName(name);
+    else if (key === 'superacao') setLocalAudioSuperacaoName(name);
     else if (key === 'especial') setLocalAudioEspecialName(name);
   };
 
@@ -308,6 +318,9 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     } else if (key === 'adventure') {
       setLocalAudioAdventureName('');
       setConfig(prev => ({ ...prev, musicAdventureUrl: '' }));
+    } else if (key === 'superacao') {
+      setLocalAudioSuperacaoName('');
+      setConfig(prev => ({ ...prev, musicSuperacaoUrl: '' }));
     } else if (key === 'especial') {
       setLocalAudioEspecialName('');
       setConfig(prev => ({ ...prev, musicEspecialUrl: '' }));
@@ -409,7 +422,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     });
   };
 
-  type AwardMapKey = 'bestOfYear' | 'redacaoAwards' | 'adventureAwards';
+  type AwardMapKey = 'bestOfYear' | 'redacaoAwards' | 'adventureAwards' | 'superacaoAwards';
 
   const toggleAwardEntry = (awardKey: AwardMapKey, student: UserData) => {
     setConfig(prev => {
@@ -594,15 +607,18 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
       const nextBest = { ...(prev.bestOfYear || {}) };
       const nextRed = { ...(prev.redacaoAwards || {}) };
       const nextAdv = { ...(prev.adventureAwards || {}) };
+      const nextSup = { ...(prev.superacaoAwards || {}) };
       delete nextBest[studentId];
       delete nextRed[studentId];
       delete nextAdv[studentId];
+      delete nextSup[studentId];
       return {
         ...prev,
         extraStudents: (prev.extraStudents || []).filter(s => s.id !== studentId),
         bestOfYear: nextBest,
         redacaoAwards: nextRed,
         adventureAwards: nextAdv,
+        superacaoAwards: nextSup,
       };
     });
   };
@@ -656,14 +672,16 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     const best: Record<string, number> = {};
     const redacao: Record<string, number> = {};
     const adventure: Record<string, number> = {};
+    const superacao: Record<string, number> = {};
     for (const cls of sortedClasses) {
       const inCls = studentsOnly.filter(s => s.classId === cls.id || s.classId === cls.name);
       leg[cls.id] = inCls.filter(s => isStudentLegendary(s, effectiveMinXp, config)).length;
       best[cls.id] = inCls.filter(s => !!config.bestOfYear[s.uid]).length;
       redacao[cls.id] = inCls.filter(s => !!(config.redacaoAwards || {})[s.uid]).length;
       adventure[cls.id] = inCls.filter(s => !!(config.adventureAwards || {})[s.uid]).length;
+      superacao[cls.id] = inCls.filter(s => !!(config.superacaoAwards || {})[s.uid]).length;
     }
-    return { leg, best, redacao, adventure };
+    return { leg, best, redacao, adventure, superacao };
   }, [sortedClasses, studentsOnly, effectiveMinXp, config]);
 
   const filteredStudents = useMemo(() => {
@@ -807,6 +825,12 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
             <Trophy size={18} /> {adventureCount}
           </div>
         </div>
+        <div className="glass-panel" style={{ padding: '0.9rem 1.1rem' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{config.superacaoTitle || 'Superação'}</div>
+          <div style={{ fontSize: '1.45rem', fontWeight: 'bold', color: '#14b8a6', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <Award size={18} /> {superacaoCount}
+          </div>
+        </div>
       </div>
 
       {/* Sub-abas do configurador (seguem automaticamente a ordem definida no programa) */}
@@ -818,6 +842,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
             melhores: { label: `${config.melhoresTitle || 'Melhores do Ano'} (${bestCount})`, icon: <Award size={16} /> },
             redacao: { label: `${config.redacaoTitle || 'Concurso de Redação'} (${redacaoCount})`, icon: <Award size={16} /> },
             adventure: { label: `${config.adventureTitle || 'Adventure School'} (${adventureCount})`, icon: <Trophy size={16} /> },
+            superacao: { label: `${config.superacaoTitle || 'Superação'} (${superacaoCount})`, icon: <Award size={16} /> },
           };
           const dynamicTabs = resolvedProgramOrder
             .filter(id => id !== 'top_ranking' && blockTabMeta[id])
@@ -917,7 +942,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
                   Título Modalidade Redação
@@ -937,6 +962,17 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   type="text"
                   value={config.adventureTitle ?? 'Adventure School'}
                   onChange={e => setConfig(prev => ({ ...prev, adventureTitle: e.target.value }))}
+                  style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
+                  Título Modalidade Superação
+                </label>
+                <input
+                  type="text"
+                  value={config.superacaoTitle ?? 'Superação'}
+                  onChange={e => setConfig(prev => ({ ...prev, superacaoTitle: e.target.value }))}
                   style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white' }}
                 />
               </div>
@@ -1057,6 +1093,13 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                 defaultMsg: '🎵 Usa trilha padrão (envie MP3 exclusivo abaixo se desejar)',
               },
               {
+                key: 'superacao' as GalaAudioStorageKey,
+                title: `Música — ${config.superacaoTitle || 'Superação'}`,
+                localName: localAudioSuperacaoName,
+                urlField: 'musicSuperacaoUrl' as const,
+                defaultMsg: '🎵 Usa trilha padrão (envie MP3 exclusivo abaixo se desejar)',
+              },
+              {
                 key: 'moment1' as GalaAudioStorageKey,
                 title: 'Música — Os Lendários (Math Mastery)',
                 localName: localAudio1Name,
@@ -1138,6 +1181,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   melhores: { label: config.melhoresTitle || 'Melhores do Ano', badge: `${bestCount} aluno(s)`, color: '#22c55e' },
                   redacao: { label: config.redacaoTitle || 'Concurso de Redação', badge: `${redacaoCount} aluno(s)`, color: '#f59e0b' },
                   adventure: { label: config.adventureTitle || 'Adventure School', badge: `${adventureCount} aluno(s)`, color: '#ec4899' },
+                  superacao: { label: config.superacaoTitle || 'Superação', badge: `${superacaoCount} aluno(s)`, color: '#14b8a6' },
                   lendarios: { label: 'Os Lendários (Math Mastery)', badge: `${legendaryCount} aluno(s)`, color: '#a855f7' },
                   top_ranking: { label: 'Top Ranking (Por Turma)', badge: 'Resumo Geral', color: '#38bdf8' },
                   especial: { label: 'Medalha Especial (Sempre no Topo)', badge: `${config.specialMedals.length} homenagem(ns)`, color: '#EFBD39' },
@@ -1410,7 +1454,77 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
       )}
 
       {/* BARRA DE BUSCA + GUIAS POR SÉRIE */}
-      {(subSection === 'lendarios' || subSection === 'melhores' || subSection === 'redacao' || subSection === 'adventure') && (
+      {(subSection === 'lendarios' || subSection === 'melhores' || subSection === 'redacao' || subSection === 'adventure' || subSection === 'superacao') && (
+        <>
+        <div className="glass-panel" style={{ padding: '0.85rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+          {(() => {
+            const catKey = subSection as GalaCategoryTextKey;
+            const defText = DEFAULT_GALA_CATEGORY_TEXTS[catKey];
+            const currentSub = config.categoryTexts?.[catKey]?.subtitle ?? defText.subtitle;
+            const currentBody = config.categoryTexts?.[catKey]?.body ?? defText.body;
+            const isModified =
+              (config.categoryTexts?.[catKey]?.subtitle !== undefined && config.categoryTexts?.[catKey]?.subtitle !== defText.subtitle) ||
+              (config.categoryTexts?.[catKey]?.body !== undefined && config.categoryTexts?.[catKey]?.body !== defText.body);
+            return (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#FAC966' }}>
+                    Textos Exibidos no Slide do Aluno (Personalizável)
+                  </span>
+                  {isModified && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig(prev => {
+                          const nextTexts = { ...(prev.categoryTexts || {}) };
+                          delete nextTexts[catKey];
+                          return { ...prev, categoryTexts: nextTexts };
+                        })
+                      }
+                      style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(255,255,255,0.06)', color: 'var(--text-secondary)', cursor: 'pointer' }}
+                    >
+                      Restaurar texto padrão
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1fr) minmax(280px, 2fr)', gap: '0.55rem' }}>
+                  <input
+                    type="text"
+                    value={currentSub}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        categoryTexts: {
+                          ...(prev.categoryTexts || {}),
+                          [catKey]: { ...(prev.categoryTexts?.[catKey] || {}), subtitle: e.target.value },
+                        },
+                      }))
+                    }
+                    placeholder={defText.subtitle}
+                    title="Subtítulo dourado exibido abaixo do nome do aluno"
+                    style={{ padding: '0.42rem 0.65rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: '#FAC966', fontSize: '0.8rem' }}
+                  />
+                  <input
+                    type="text"
+                    value={currentBody}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        categoryTexts: {
+                          ...(prev.categoryTexts || {}),
+                          [catKey]: { ...(prev.categoryTexts?.[catKey] || {}), body: e.target.value },
+                        },
+                      }))
+                    }
+                    placeholder={defText.body}
+                    title="Mensagem principal exibida no slide do aluno"
+                    style={{ padding: '0.42rem 0.65rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.8rem' }}
+                  />
+                </div>
+              </>
+            );
+          })()}
+        </div>
         <div className="glass-panel" style={{ padding: '0.85rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', background: 'rgba(0,0,0,0.25)', padding: '0.45rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)' }}>
             <Search size={16} color="var(--text-secondary)" />
@@ -1438,7 +1552,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                 fontSize: '0.84rem',
               }}
             >
-              Todas ({subSection === 'lendarios' ? legendaryCount : subSection === 'redacao' ? redacaoCount : subSection === 'adventure' ? adventureCount : bestCount})
+              Todas ({subSection === 'lendarios' ? legendaryCount : subSection === 'redacao' ? redacaoCount : subSection === 'adventure' ? adventureCount : subSection === 'superacao' ? superacaoCount : bestCount})
             </button>
 
             {sortedClasses.map(c => {
@@ -1449,6 +1563,8 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   ? (classCounts.redacao[c.id] || 0)
                   : subSection === 'adventure'
                   ? (classCounts.adventure[c.id] || 0)
+                  : subSection === 'superacao'
+                  ? (classCounts.superacao[c.id] || 0)
                   : (classCounts.best[c.id] || 0);
               const active = selectedClassFilter === c.id;
               return (
@@ -1473,6 +1589,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
             })}
           </div>
         </div>
+        </>
       )}
 
       {/* SEÇÃO 2: MOMENTO 1 — OS LENDÁRIOS */}
@@ -1651,21 +1768,31 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
         </div>
       )}
 
-      {/* SEÇÕES 4, 5 e 6: MELHORES/DESTAQUES, CONCURSO DE REDAÇÃO, ADVENTURE SCHOOL */}
-      {(subSection === 'melhores' || subSection === 'redacao' || subSection === 'adventure') && (() => {
+      {/* SEÇÕES 4, 5, 6 e 7: MELHORES/DESTAQUES, CONCURSO DE REDAÇÃO, ADVENTURE SCHOOL, SUPERAÇÃO */}
+      {(subSection === 'melhores' || subSection === 'redacao' || subSection === 'adventure' || subSection === 'superacao') && (() => {
         const awardKey: AwardMapKey =
-          subSection === 'redacao' ? 'redacaoAwards' : subSection === 'adventure' ? 'adventureAwards' : 'bestOfYear';
+          subSection === 'redacao'
+            ? 'redacaoAwards'
+            : subSection === 'adventure'
+            ? 'adventureAwards'
+            : subSection === 'superacao'
+            ? 'superacaoAwards'
+            : 'bestOfYear';
         const sectionTitle =
           subSection === 'redacao'
             ? (config.redacaoTitle || 'Concurso de Redação')
             : subSection === 'adventure'
             ? (config.adventureTitle || 'Adventure School')
+            : subSection === 'superacao'
+            ? (config.superacaoTitle || 'Superação')
             : (config.melhoresTitle || 'Melhores do Ano');
         const sectionDesc =
           subSection === 'redacao'
             ? 'Selecione os vencedores do Concurso de Redação, escolha a medalha (Bronze, Prata, Ouro ou Diamante) — o slide já inclui o Certificado Oficial.'
             : subSection === 'adventure'
             ? 'Selecione os alunos que se destacaram no Projeto Adventure School e escolha a medalha de cada um.'
+            : subSection === 'superacao'
+            ? 'Selecione os alunos homenageados pela dedicação, esforço e evolução ao longo do ano, envie a Foto Gala e escolha a medalha de cada um.'
             : 'Marque os alunos que se destacaram, informe opcionalmente a média final, envie a Foto Gala e escolha a medalha de cada um.';
         const activeMap = config[awardKey] || {};
         const getMedalKey = (label?: string): 'diamante' | 'ouro' | 'prata' | 'bronze' => {
