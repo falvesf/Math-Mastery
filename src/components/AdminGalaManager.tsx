@@ -96,7 +96,16 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   const [dragBlockId, setDragBlockId] = useState<GalaProgramBlockId | null>(null);
 
   // Filtros
-  const [selectedClassFilter, setSelectedClassFilter] = useState<string>('all');
+  const [selectedClassFilter, setSelectedClassFilter] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('gala_admin_class_filter') || 'all';
+    } catch {
+      return 'all';
+    }
+  });
+  useEffect(() => {
+    try { sessionStorage.setItem('gala_admin_class_filter', selectedClassFilter); } catch {}
+  }, [selectedClassFilter]);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Form Medalha Especial
@@ -324,7 +333,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const maxSide = 320;
+        const maxSide = 280;
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(img.width * scale);
@@ -332,21 +341,20 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
           if (awardGridRef.current) {
             savedGridScrollRef.current = awardGridRef.current.scrollTop;
           }
+          const next: GalaConfig = {
+            ...latestConfigRef.current,
+            customPhotos: { ...latestConfigRef.current.customPhotos, [studentId]: dataUrl },
+          };
+          latestConfigRef.current = next;
+          setConfig(next);
           setSaveStatus('saving');
-          setConfig(prev => {
-            const next = {
-              ...prev,
-              customPhotos: { ...prev.customPhotos, [studentId]: dataUrl },
-            };
-            saveGalaConfig(latestTenantRef.current, next)
-              .then(ok => setSaveStatus(ok ? 'saved' : 'local'))
-              .catch(() => setSaveStatus('local'));
-            return next;
-          });
+          saveGalaConfig(latestTenantRef.current, next)
+            .then(ok => setSaveStatus(ok ? 'saved' : 'local'))
+            .catch(() => setSaveStatus('local'));
         }
       };
       img.src = String(reader.result);

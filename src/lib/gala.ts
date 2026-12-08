@@ -173,11 +173,67 @@ export interface GalaSlide {
 
 const LOCAL_STORAGE_KEY_PREFIX = 'math_mastery_gala_config_';
 
+const GALA_CONFIG_IDB_NAME = 'math_mastery_gala_config_db';
+const GALA_CONFIG_IDB_STORE = 'configs';
+
+function openConfigDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(GALA_CONFIG_IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(GALA_CONFIG_IDB_STORE)) {
+        req.result.createObjectStore(GALA_CONFIG_IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveGalaConfigToIdb(tenantId: string, payload: GalaConfig): Promise<void> {
+  try {
+    const db = await openConfigDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(GALA_CONFIG_IDB_STORE, 'readwrite');
+      tx.objectStore(GALA_CONFIG_IDB_STORE).put(payload, tenantId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {}
+}
+
+async function loadGalaConfigFromIdb(tenantId: string): Promise<Partial<GalaConfig> | null> {
+  try {
+    const db = await openConfigDb();
+    return await new Promise<Partial<GalaConfig> | null>((resolve, reject) => {
+      const tx = db.transaction(GALA_CONFIG_IDB_STORE, 'readonly');
+      const req = tx.objectStore(GALA_CONFIG_IDB_STORE).get(tenantId);
+      req.onsuccess = () => resolve((req.result as Partial<GalaConfig>) || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function loadGalaConfig(tenantId: string, defaultSchoolName?: string, defaultMinXp?: number): Promise<GalaConfig> {
   const fallback = createDefaultGalaConfig(defaultSchoolName || 'Escola Adventista de Ibiúna', defaultMinXp || 10000);
   if (!tenantId) return fallback;
 
   const docId = `gala_${tenantId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  const idbCached = await loadGalaConfigFromIdb(tenantId);
+  let lsCached: Partial<GalaConfig> | null = null;
+  try {
+    const raw = localStorage.getItem(`${LOCAL_STORAGE_KEY_PREFIX}${tenantId}`);
+    if (raw) lsCached = JSON.parse(raw) as Partial<GalaConfig>;
+  } catch {}
+
+  const pickNewestLocal = (): Partial<GalaConfig> | null => {
+    if (idbCached?.updatedAt && lsCached?.updatedAt) {
+      return idbCached.updatedAt >= lsCached.updatedAt ? idbCached : lsCached;
+    }
+    return idbCached || lsCached;
+  };
+
   try {
     const { data, error } = await supabase
       .from('system_collections')
@@ -189,14 +245,12 @@ export async function loadGalaConfig(tenantId: string, defaultSchoolName?: strin
 
     if (!error && data?.data) {
       const remote = { ...fallback, ...(data.data as Partial<GalaConfig>) };
+      const newestLocal = pickNewestLocal();
+      if (newestLocal?.updatedAt && (!remote.updatedAt || newestLocal.updatedAt > remote.updatedAt)) {
+        return { ...fallback, ...newestLocal };
+      }
+      await saveGalaConfigToIdb(tenantId, remote);
       try {
-        const cachedRaw = localStorage.getItem(`${LOCAL_STORAGE_KEY_PREFIX}${tenantId}`);
-        if (cachedRaw) {
-          const cached = JSON.parse(cachedRaw) as Partial<GalaConfig>;
-          if (cached.updatedAt && (!remote.updatedAt || cached.updatedAt > remote.updatedAt)) {
-            return { ...fallback, ...cached };
-          }
-        }
         localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${tenantId}`, JSON.stringify(remote));
       } catch {}
       return remote;
@@ -205,12 +259,10 @@ export async function loadGalaConfig(tenantId: string, defaultSchoolName?: strin
     console.warn('Erro ao carregar configuração da Gala do Supabase:', err);
   }
 
-  try {
-    const cached = localStorage.getItem(`${LOCAL_STORAGE_KEY_PREFIX}${tenantId}`);
-    if (cached) {
-      return { ...fallback, ...JSON.parse(cached) };
-    }
-  } catch {}
+  const newestLocal = pickNewestLocal();
+  if (newestLocal) {
+    return { ...fallback, ...newestLocal };
+  }
 
   return fallback;
 }
@@ -219,6 +271,7 @@ export async function saveGalaConfig(tenantId: string, config: GalaConfig): Prom
   if (!tenantId) return false;
   const payload: GalaConfig = { ...config, updatedAt: new Date().toISOString() };
 
+  await saveGalaConfigToIdb(tenantId, payload);
   try {
     localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${tenantId}`, JSON.stringify(payload));
   } catch {}
@@ -253,7 +306,7 @@ export async function saveGalaConfig(tenantId: string, config: GalaConfig): Prom
       return true;
     };
 
-    const timeout = new Promise<boolean>(resolve => window.setTimeout(() => resolve(false), 6000));
+    const timeout = new Promise<boolean>(resolve => window.setTimeout(() => resolve(false), 25000));
     return await Promise.race([syncToSupabase(), timeout]);
   } catch (err) {
     console.error('Erro ao salvar configuração da Gala no Supabase:', err);

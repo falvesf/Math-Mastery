@@ -531,7 +531,13 @@ export default function AdminDashboard() {
     : canView('approvals', 'view') ? 'approvals'
     : canView('entities', 'view') ? 'entities'
     : 'general';
-  const [activeTab, setActiveTab] = useState('general');
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      return sessionStorage.getItem('admin_active_tab') || 'general';
+    } catch {
+      return 'general';
+    }
+  });
   const [generalTab, setGeneralTab] = useState<'users' | 'classes' | 'config' | 'banks' | 'ranks' | 'gala' | 'roles' | 'tenants' | 'speeches' | 'gradebook'>(() => {
     try {
       const saved = sessionStorage.getItem('admin_return_general_tab');
@@ -539,9 +545,17 @@ export default function AdminDashboard() {
         sessionStorage.removeItem('admin_return_general_tab');
         return saved as any;
       }
+      const persisted = sessionStorage.getItem('admin_active_general_tab');
+      if (persisted) return persisted as any;
     } catch {}
     return 'users';
   });
+  useEffect(() => {
+    try { sessionStorage.setItem('admin_active_tab', activeTab); } catch {}
+  }, [activeTab]);
+  useEffect(() => {
+    try { sessionStorage.setItem('admin_active_general_tab', generalTab); } catch {}
+  }, [generalTab]);
   const [showAudioBank, setShowAudioBank] = useState(false);
   const [showAudioBankModal, setShowAudioBankModal] = useState(false);
   const [showItemBank, setShowItemBank] = useState(false);
