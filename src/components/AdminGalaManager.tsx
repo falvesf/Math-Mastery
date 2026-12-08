@@ -6,6 +6,7 @@ import {
   Award,
   Check,
   Crown,
+  Download,
   Film,
   GripVertical,
   Image as ImageIcon,
@@ -28,6 +29,7 @@ import { RANKS } from '../lib/ranks';
 import { loadPreAuthorizedStudentsAsUsers, loadHiddenStudentIds } from '../lib/gradebook';
 import { normalizeForComparison } from '../lib/nameValidation';
 import { applyRumoAoMeritoPreset, applyRedacaoPreset, RUMO_AO_MERITO_LIST } from '../lib/rumoAoMeritoPreset';
+import { exportGalaToPptx } from '../lib/galaPptxExport';
 import * as XLSX from 'xlsx';
 import {
   buildClassCodeDisplayMap,
@@ -84,6 +86,8 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [exportingPptx, setExportingPptx] = useState(false);
+  const [pptxProgress, setPptxProgress] = useState('');
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'local'>('saved');
   const hasLoadedRef = React.useRef(false);
   const latestConfigRef = React.useRef(config);
@@ -317,10 +321,10 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     }
   };
 
-  const handleStartPresentation = () => {
+  const handleStartPresentation = (onlyBlock?: GalaProgramBlockId) => {
     // Salva em segundo plano e abre a apresentação imediatamente sem travar
     void saveGalaConfig(tenantId || '', config);
-    navigate('/gala');
+    navigate(onlyBlock ? `/gala?block=${encodeURIComponent(onlyBlock)}` : '/gala');
   };
 
   const handleAudioUpload = async (key: GalaAudioStorageKey, file?: File | null) => {
@@ -805,7 +809,39 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
 
           <button
             className="login-btn"
-            onClick={handleStartPresentation}
+            type="button"
+            disabled={exportingPptx || slidesPreview.length === 0}
+            onClick={async () => {
+              setExportingPptx(true);
+              setPptxProgress(`0/${slidesPreview.length}`);
+              try {
+                await exportGalaToPptx(config, slidesPreview, (cur, tot) => setPptxProgress(`${cur}/${tot}`));
+              } catch (err: any) {
+                showAlert('Erro ao exportar PPTX: ' + (err?.message || 'falha inesperada.'));
+              } finally {
+                setExportingPptx(false);
+                setPptxProgress('');
+              }
+            }}
+            title="Baixar pacote ZIP completo para usar offline: PPTX + pasta midias (vídeo e músicas) + instruções passo a passo nas notas dos slides"
+            style={{
+              padding: '0.65rem 1.05rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              background: 'rgba(56, 189, 248, 0.16)',
+              border: '1px solid rgba(56, 189, 248, 0.45)',
+              color: '#7dd3fc',
+              fontWeight: 'bold',
+            }}
+          >
+            <Download size={16} />
+            {exportingPptx ? `Gerando Backup (${pptxProgress})...` : 'Exportar Backup PPTX + Mídias'}
+          </button>
+
+          <button
+            className="login-btn"
+            onClick={() => handleStartPresentation()}
             style={{
               padding: '0.7rem 1.4rem',
               display: 'flex',
@@ -1639,6 +1675,14 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                 Todo aluno com <strong>{formatXpPtBr(effectiveMinXp)} XP</strong> ou patente Lendário entra automaticamente. Você pode ajustar a inclusão ou enviar uma foto especial de gala aqui.
               </p>
             </div>
+            <button
+              type="button"
+              onClick={() => handleStartPresentation('lendarios')}
+              className="login-btn"
+              style={{ padding: '0.48rem 0.9rem', background: 'linear-gradient(135deg, #EFBD39, #B8862D)', color: '#000', fontWeight: 'bold', border: 'none', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+            >
+              <Play size={14} fill="currentColor" /> Visualizar só esta categoria
+            </button>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '0.75rem', maxHeight: '520px', overflowY: 'auto', paddingRight: '0.25rem' }}>
@@ -1710,11 +1754,21 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
       {/* SEÇÃO 3: MEDALHA ESPECIAL */}
       {subSection === 'especial' && (
         <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div>
-            <h3 style={{ margin: 0, color: '#EFBD39' }}>Medalha Especial — "Sempre no Topo"</h3>
-            <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-              Homenagem especial exibida logo após o Top Ranking (como no slide 110–111 do PowerPoint).
-            </p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div>
+              <h3 style={{ margin: 0, color: '#EFBD39' }}>Medalha Especial — "Sempre no Topo"</h3>
+              <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                Homenagem especial exibida logo após o Top Ranking (como no slide 110–111 do PowerPoint).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleStartPresentation('especial')}
+              className="login-btn"
+              style={{ padding: '0.48rem 0.9rem', background: 'linear-gradient(135deg, #EFBD39, #B8862D)', color: '#000', fontWeight: 'bold', border: 'none', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+            >
+              <Play size={14} fill="currentColor" /> Visualizar só esta categoria
+            </button>
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'flex-end' }}>
@@ -1862,6 +1916,15 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   {sectionDesc}
                 </p>
               </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => handleStartPresentation(subSection as GalaProgramBlockId)}
+                className="login-btn"
+                style={{ padding: '0.48rem 0.9rem', background: 'linear-gradient(135deg, #EFBD39, #B8862D)', color: '#000', fontWeight: 'bold', border: 'none', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', alignSelf: 'flex-end' }}
+              >
+                <Play size={14} fill="currentColor" /> Visualizar só esta categoria
+              </button>
               {subSection === 'melhores' && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', alignItems: 'center' }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
@@ -1923,6 +1986,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   Sincronizar Lista Concurso de Redação (27)
                 </button>
               )}
+              </div>
             </div>
 
             {/* Guias de filtro por medalha dentro da série selecionada */}
