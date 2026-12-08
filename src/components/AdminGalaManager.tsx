@@ -1444,14 +1444,26 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   style={{ width: '100%', padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.84rem' }}
                 />
                 <div style={{ display: 'flex', gap: '0.45rem' }}>
-                  <input
-                    type="text"
-                    list="gala-class-suggestions"
-                    value={extraClassInput}
-                    onChange={e => setExtraClassInput(e.target.value)}
-                    placeholder="Turma (ex: 4º ano, 5º ano A)"
-                    style={{ flex: 1, padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.84rem' }}
-                  />
+                  <select
+                    value={sortedClasses.some(c => c.name === extraClassInput) ? extraClassInput : '__custom__'}
+                    onChange={e => setExtraClassInput(e.target.value === '__custom__' ? '' : e.target.value)}
+                    style={{ flex: 1, padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.84rem' }}
+                  >
+                    {sortedClasses.map(c => (
+                      <option key={c.id} value={c.name}>{c.name}</option>
+                    ))}
+                    <option value="__custom__">+ Outra turma (digitar)...</option>
+                  </select>
+                  {!sortedClasses.some(c => c.name === extraClassInput) && (
+                    <input
+                      type="text"
+                      list="gala-class-suggestions"
+                      value={extraClassInput}
+                      onChange={e => setExtraClassInput(e.target.value)}
+                      placeholder="Nome da turma"
+                      style={{ flex: 1, padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.84rem' }}
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={addSingleExtraStudent}
@@ -1473,14 +1485,26 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   style={{ width: '100%', padding: '0.5rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.82rem', resize: 'vertical' }}
                 />
                 <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
-                  <input
-                    type="text"
-                    list="gala-class-suggestions"
-                    value={bulkDefaultClass}
-                    onChange={e => setBulkDefaultClass(e.target.value)}
-                    placeholder="Turma padrão se omitida"
-                    style={{ flex: 1, padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.8rem' }}
-                  />
+                  <select
+                    value={sortedClasses.some(c => c.name === bulkDefaultClass) ? bulkDefaultClass : '__custom__'}
+                    onChange={e => setBulkDefaultClass(e.target.value === '__custom__' ? '' : e.target.value)}
+                    style={{ flex: 1, padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: 'white', fontSize: '0.8rem' }}
+                  >
+                    {sortedClasses.map(c => (
+                      <option key={c.id} value={c.name}>{c.name}</option>
+                    ))}
+                    <option value="__custom__">+ Outra turma (digitar)...</option>
+                  </select>
+                  {!sortedClasses.some(c => c.name === bulkDefaultClass) && (
+                    <input
+                      type="text"
+                      list="gala-class-suggestions"
+                      value={bulkDefaultClass}
+                      onChange={e => setBulkDefaultClass(e.target.value)}
+                      placeholder="Turma padrão se omitida"
+                      style={{ flex: 1, padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white', fontSize: '0.8rem' }}
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={importBulkExtraStudents}
@@ -1494,8 +1518,19 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
             </div>
 
             <datalist id="gala-class-suggestions">
-              {['4º ano', '4º ano A', '4º ano B', '5º ano', '5º ano A', '5º ano B', '6º ano A', '6º ano B', '7º ano', '8º ano', '9º ano'].map(c => (
-                <option key={c} value={c} />
+              {sortClassesNaturally(
+                Array.from(
+                  new Set([
+                    ...sortedClasses.map(c => c.name),
+                    'Maternal', 'Pré I', 'Pré II A', 'Pré II B',
+                    '1º ano A', '1º ano B', '2º ano A', '2º ano B',
+                    '3º ano A', '3º ano B', '4º ano A', '4º ano B',
+                    '5º ano A', '5º ano B', '6º ano A', '6º ano B',
+                    '7º ano', '8º ano', '9º ano',
+                  ])
+                ).map(name => ({ name }))
+              ).map(c => (
+                <option key={c.name} value={c.name} />
               ))}
             </datalist>
 
