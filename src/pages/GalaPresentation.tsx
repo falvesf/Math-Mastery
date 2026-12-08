@@ -30,6 +30,7 @@ import {
   loadGalaLocalAudio,
   type GalaCategoryTextKey,
   type GalaConfig,
+  type GalaProgramBlockId,
   type GalaSlide,
 } from '../lib/gala';
 import { galaAudio } from '../lib/galaAudio';
@@ -288,6 +289,7 @@ export default function GalaPresentation() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isProjectorMode = searchParams.get('projector') === '1';
+  const onlyBlockParam = (searchParams.get('block') || '') as GalaProgramBlockId | '';
   const { userData } = useAuth();
   const { tenantId, tenant } = useTenant();
 
@@ -343,7 +345,7 @@ export default function GalaPresentation() {
         const hiddenSet = new Set(hiddenIds);
         const mergedUsersList = [...usersList, ...preAuthUsers].filter(u => !hiddenSet.has(u.uid));
 
-        const deck = buildGalaSlides(cfg, mergedUsersList, classesList, RANKS);
+        const deck = buildGalaSlides(cfg, mergedUsersList, classesList, RANKS, onlyBlockParam || undefined);
         setSlides(deck);
         setCurrentIdx(0);
         setRevealed(true);
@@ -516,7 +518,8 @@ export default function GalaPresentation() {
   }, [currentIdx, revealed, suspenseEnabled]);
 
   const openProjectorOnSecondScreen = useCallback(async () => {
-    const projUrl = `${window.location.origin}${window.location.pathname}?projector=1`;
+    const blockQuery = onlyBlockParam ? `&block=${encodeURIComponent(onlyBlockParam)}` : '';
+    const projUrl = `${window.location.origin}${window.location.pathname}?projector=1${blockQuery}`;
     let left = window.screen.availWidth || 1280;
     let top = 0;
     let width = window.screen.availWidth || 1280;

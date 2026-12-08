@@ -792,7 +792,8 @@ export function buildGalaSlides(
   config: GalaConfig,
   allUsers: UserData[],
   schoolClasses: { id: string; name: string; color?: string }[],
-  ranks: RankDef[]
+  ranks: RankDef[],
+  onlyBlock?: GalaProgramBlockId
 ): GalaSlide[] {
   const slides: GalaSlide[] = [];
   const minXp = resolveLegendaryMinXp(config, ranks);
@@ -1168,10 +1169,11 @@ export function buildGalaSlides(
 
   // Monta os blocos na ordem exata configurada pelo usuário (arrastável)
   const rawOrder = config.programOrder && config.programOrder.length > 0 ? config.programOrder : DEFAULT_GALA_PROGRAM_ORDER;
-  const order: GalaProgramBlockId[] = [...rawOrder];
+  const fullOrder: GalaProgramBlockId[] = [...rawOrder];
   DEFAULT_GALA_PROGRAM_ORDER.forEach(defId => {
-    if (!order.includes(defId)) order.push(defId);
+    if (!fullOrder.includes(defId)) fullOrder.push(defId);
   });
+  const order: GalaProgramBlockId[] = onlyBlock ? [onlyBlock] : fullOrder;
 
   const melhoresTitle = (config.melhoresTitle || 'Melhores do Ano').trim() || 'Melhores do Ano';
   const redacaoTitle = (config.redacaoTitle || 'Concurso de Redação').trim() || 'Concurso de Redação';
