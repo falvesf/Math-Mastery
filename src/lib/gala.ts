@@ -980,54 +980,24 @@ export function buildGalaSlides(
         : ['Medalha de Diamante', 'Medalha de Ouro', 'Medalha de Prata', 'Medalha de Bronze'];
       const classIndexMap = new Map(activeClasses.map((c, idx) => [c.id, idx]));
 
-      // Subcategoria Superação é chamada primeiro (por ordem de turma e alfabética)
+      // Pré-indexa os alunos de Superação por turma para intercalar dentro da 1ª faixa (antes dos premiados da mesma turma)
+      const superacaoByClassId = new Map<string, GalaStudentItem[]>();
       if (Object.keys(supEntries).length > 0) {
-        const supItems: Array<{ cls: { id: string; name: string }; student: GalaStudentItem }> = [];
         for (const cls of activeClasses) {
           const inCls = studentsOnly
             .filter(s => (s.classId === cls.id || s.classId === cls.name) && supEntries[s.uid])
             .map(s => {
               const entry = supEntries[s.uid];
               return {
-                cls,
-                student: {
-                  ...toItem(s, cls.name),
-                  medalLabel: entry.medalLabel || 'Medalha de Ouro',
-                  boletimAverage: entry.boletimAverage || '',
-                  subject: entry.subject || '',
-                },
+                ...toItem(s, cls.name),
+                medalLabel: entry.medalLabel || 'Medalha de Ouro',
+                boletimAverage: entry.boletimAverage || '',
+                subject: entry.subject || '',
               };
             })
-            .sort((a, b) => a.student.name.localeCompare(b.student.name, 'pt-BR'));
-          supItems.push(...inCls);
-        }
-        if (supItems.length > 0) {
-          slides.push({
-            id: `medal_${idPrefix}_superacao`,
-            index: 0,
-            type: classType,
-            moment: 2,
-            musicKey,
-            transition: 'morph',
-            classId: superacaoSectionTitle || 'Superação',
-            className: superacaoSectionTitle || 'Superação',
-            sectionTitle: superacaoSectionTitle || 'Superação',
-            hasCertificate: false,
-          });
-          for (const item of supItems) {
-            slides.push({
-              id: `${idPrefix}_sup_${item.cls.id}_${item.student.id}`,
-              index: 0,
-              type: 'student_superacao',
-              moment: 2,
-              musicKey,
-              transition: 'morph',
-              classId: item.cls.id,
-              className: item.cls.name,
-              sectionTitle: superacaoSectionTitle || 'Superação',
-              hasCertificate: false,
-              student: item.student,
-            });
+            .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+          if (inCls.length > 0) {
+            superacaoByClassId.set(cls.id, inCls);
           }
         }
       }
@@ -1054,6 +1024,8 @@ export function buildGalaSlides(
       }
 
       const assigned = new Set<string>();
+      let superacaoInterleaved = superacaoByClassId.size === 0;
+
       for (const tierLabel of medalTiers) {
         const tierWeight = getMedalWeight(tierLabel);
         const tierList = allAwardItems
@@ -1069,7 +1041,8 @@ export function buildGalaSlides(
             }
             return a.student.name.localeCompare(b.student.name, 'pt-BR');
           });
-        if (tierList.length === 0) continue;
+        if (tierList.length === 0 && superacaoInterleaved) continue;
+        if (tierList.length === 0 && !superacaoInterleaved) continue;
         tierList.forEach(item => assigned.add(item.student.id));
 
         slides.push({
@@ -1085,20 +1058,83 @@ export function buildGalaSlides(
           hasCertificate,
         });
 
-        for (const item of tierList) {
-          slides.push({
-            id: `${idPrefix}_${item.cls.id}_${item.student.id}`,
-            index: 0,
-            type: studentType,
-            moment: 2,
-            musicKey,
-            transition: 'morph',
-            classId: item.cls.id,
-            className: item.cls.name,
-            sectionTitle,
-            hasCertificate,
-            student: item.student,
-          });
+        if (!superacaoInterleaved) {
+          superacaoInterleaved = true;
+          for (const cls of activeClasses) {
+            const supInCls = superacaoByClassId.get(cls.id) || [];
+            const tierInCls = tierList.filter(item => item.cls.id === cls.id);
+            if (supInCls.length === 0 && tierInCls.length === 0) continue;
+
+            for (const st of supInCls) {
+              slides.push({
+                id: `${idPrefix}_sup_${cls.id}_${st.id}`,
+                index: 0,
+                type: 'student_superacao',
+                moment: 2,
+                musicKey,
+                transition: 'morph',
+                classId: cls.id,
+                className: cls.name,
+                sectionTitle: superacaoSectionTitle || 'Superação',
+                hasCertificate: false,
+                student: st,
+              });
+            }
+
+            for (const item of tierInCls) {
+              slides.push({
+                id: `${idPrefix}_${item.cls.id}_${item.student.id}`,
+                index: 0,
+                type: studentType,
+                moment: 2,
+                musicKey,
+                transition: 'morph',
+                classId: item.cls.id,
+                className: item.cls.name,
+                sectionTitle,
+                hasCertificate,
+                student: item.student,
+              });
+            }
+          }
+        } else {
+          for (const item of tierList) {
+            slides.push({
+              id: `${idPrefix}_${item.cls.id}_${item.student.id}`,
+              index: 0,
+              type: studentType,
+              moment: 2,
+              musicKey,
+              transition: 'morph',
+              classId: item.cls.id,
+              className: item.cls.name,
+              sectionTitle,
+              hasCertificate,
+              student: item.student,
+            });
+          }
+        }
+      }
+
+      // Caso não tenha havido nenhuma faixa de medalha em bestOfYear, garante que Superação ainda seja emitida por turma
+      if (!superacaoInterleaved) {
+        for (const cls of activeClasses) {
+          const supInCls = superacaoByClassId.get(cls.id) || [];
+          for (const st of supInCls) {
+            slides.push({
+              id: `${idPrefix}_sup_${cls.id}_${st.id}`,
+              index: 0,
+              type: 'student_superacao',
+              moment: 2,
+              musicKey,
+              transition: 'morph',
+              classId: cls.id,
+              className: cls.name,
+              sectionTitle: superacaoSectionTitle || 'Superação',
+              hasCertificate: false,
+              student: st,
+            });
+          }
         }
       }
 
