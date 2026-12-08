@@ -49,6 +49,7 @@ import {
   sortClassesNaturally,
   type GalaAudioStorageKey,
   type GalaBestOfYearOrderMode,
+  type GalaBestOfYearStudentSort,
   type GalaConfig,
   type GalaProgramBlockId,
 } from '../lib/gala';
@@ -1654,6 +1655,20 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                       <option value="class_asc">Por Turma: Bronze → Prata → Ouro → Diamante (Inverso)</option>
                       <option value="medal_asc">Por Medalha (Todas as Séries): Bronze → Prata → Ouro → Diamante</option>
                       <option value="medal_desc">Por Medalha (Todas as Séries): Diamante → Ouro → Prata → Bronze</option>
+                    </select>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                    <label style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 'bold' }}>
+                      Ordem dentro da Medalha
+                    </label>
+                    <select
+                      value={config.bestOfYearStudentSort || 'alpha'}
+                      onChange={e => setConfig(prev => ({ ...prev, bestOfYearStudentSort: e.target.value as GalaBestOfYearStudentSort }))}
+                      style={{ padding: '0.42rem 0.65rem', borderRadius: '8px', border: '1px solid rgba(239,189,57,0.45)', background: 'rgba(0,0,0,0.45)', color: '#FAC966', fontSize: '0.82rem', fontWeight: 'bold' }}
+                    >
+                      <option value="alpha">Ordem Alfabética (A → Z)</option>
+                      <option value="score_desc">Por Nota (Maior → Menor)</option>
+                      <option value="score_asc">Por Nota (Menor → Maior)</option>
                     </select>
                   </div>
                   <button

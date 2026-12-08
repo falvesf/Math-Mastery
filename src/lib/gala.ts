@@ -4,6 +4,7 @@ import type { RankDef } from './ranks';
 
 export type GalaOrderMode = 'alpha' | 'xp_desc';
 export type GalaBestOfYearOrderMode = 'class_desc' | 'class_asc' | 'medal_asc' | 'medal_desc';
+export type GalaBestOfYearStudentSort = 'alpha' | 'score_desc' | 'score_asc';
 export type GalaProgramBlockId = 'melhores' | 'redacao' | 'adventure' | 'lendarios' | 'top_ranking' | 'especial';
 export type GalaAudioStorageKey = 'moment1' | 'moment2' | 'redacao' | 'adventure' | 'especial';
 export type GalaMusicKey = 'lendarios' | 'melhores' | 'redacao' | 'adventure' | 'especial';
@@ -50,6 +51,7 @@ export interface GalaConfig {
   legendaryMinXp: number; // 0 = usar o minXp da patente "Lendário"
   orderMode: GalaOrderMode;
   bestOfYearOrderMode?: GalaBestOfYearOrderMode;
+  bestOfYearStudentSort?: GalaBestOfYearStudentSort;
   suspenseMode: boolean;
   includedClassIds: string[]; // vazio = todas as turmas
   excludedLegendaryIds: string[]; // alunos excluídos manualmente do momento 1
@@ -89,6 +91,7 @@ export function createDefaultGalaConfig(schoolName = 'Colégio Adventista de Ibi
     legendaryMinXp,
     orderMode: 'alpha',
     bestOfYearOrderMode: 'class_desc',
+    bestOfYearStudentSort: 'alpha',
     suspenseMode: true,
     includedClassIds: [],
     excludedLegendaryIds: [],
@@ -635,7 +638,8 @@ export function buildGalaSlides(
     idPrefix: string,
     musicKey: GalaMusicKey,
     hasCertificate = false,
-    awardOrderMode?: GalaBestOfYearOrderMode
+    awardOrderMode?: GalaBestOfYearOrderMode,
+    studentSortMode: GalaBestOfYearStudentSort = 'alpha'
   ): boolean => {
     const entries = awardsMap || {};
     if (Object.keys(entries).length === 0) return false;
@@ -688,9 +692,11 @@ export function buildGalaSlides(
             const ciA = classIndexMap.get(a.cls.id) ?? 999;
             const ciB = classIndexMap.get(b.cls.id) ?? 999;
             if (ciA !== ciB) return ciA - ciB;
-            const avgA = parseAvgNum(a.student.boletimAverage);
-            const avgB = parseAvgNum(b.student.boletimAverage);
-            if (avgA !== avgB) return mode === 'medal_asc' ? avgA - avgB : avgB - avgA;
+            if (studentSortMode !== 'alpha') {
+              const avgA = parseAvgNum(a.student.boletimAverage);
+              const avgB = parseAvgNum(b.student.boletimAverage);
+              if (avgA !== avgB) return studentSortMode === 'score_asc' ? avgA - avgB : avgB - avgA;
+            }
             return a.student.name.localeCompare(b.student.name, 'pt-BR');
           });
         if (tierList.length === 0) continue;
@@ -760,9 +766,11 @@ export function buildGalaSlides(
           const wA = getMedalWeight(a.medalLabel || '');
           const wB = getMedalWeight(b.medalLabel || '');
           if (wA !== wB) return mode === 'class_asc' ? wA - wB : wB - wA;
-          const avgA = parseAvgNum(a.boletimAverage);
-          const avgB = parseAvgNum(b.boletimAverage);
-          if (avgA !== avgB) return mode === 'class_asc' ? avgA - avgB : avgB - avgA;
+          if (studentSortMode !== 'alpha') {
+            const avgA = parseAvgNum(a.boletimAverage);
+            const avgB = parseAvgNum(b.boletimAverage);
+            if (avgA !== avgB) return studentSortMode === 'score_asc' ? avgA - avgB : avgB - avgA;
+          }
           return a.name.localeCompare(b.name, 'pt-BR');
         });
 
@@ -934,7 +942,7 @@ export function buildGalaSlides(
 
   for (const blockId of order) {
     if (blockId === 'melhores') {
-      const added = appendAwardSection(config.bestOfYear, melhoresTitle, 'intro_melhores', 'class_title_melhores', 'student_melhor', 'melhores', 'melhores', false, config.bestOfYearOrderMode || 'class_desc');
+      const added = appendAwardSection(config.bestOfYear, melhoresTitle, 'intro_melhores', 'class_title_melhores', 'student_melhor', 'melhores', 'melhores', false, config.bestOfYearOrderMode || 'class_desc', config.bestOfYearStudentSort || 'alpha');
       if (added) lastMusicKey = 'melhores';
     } else if (blockId === 'redacao') {
       const added = appendAwardSection(config.redacaoAwards, redacaoTitle, 'intro_redacao', 'class_title_redacao', 'student_redacao', 'redacao', 'redacao', true);
