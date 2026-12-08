@@ -1012,6 +1012,7 @@ export default function GalaPresentation() {
                       width: 'clamp(155px, 16vw, 225px)',
                       height: 'clamp(190px, 19.5vw, 270px)',
                       objectFit: 'cover',
+                      objectPosition: '50% 15%',
                       borderRadius: '4px',
                       boxShadow: '0 10px 28px rgba(0,0,0,0.18)',
                       border: '3px solid #ffffff',
@@ -1092,7 +1093,7 @@ export default function GalaPresentation() {
                       src={st.photoUrl}
                       alt={st.name}
                       onError={e => { e.currentTarget.src = createInitialsAvatarSvg(st.name); }}
-                      style={{ width: '140px', height: '172px', borderRadius: '4px', objectFit: 'cover', border: '2px solid #EFBD39', background: '#1e293b' }}
+                      style={{ width: '140px', height: '172px', borderRadius: '4px', objectFit: 'cover', objectPosition: '50% 15%', border: '2px solid #EFBD39', background: '#1e293b' }}
                     />
                     <div style={{ fontFamily: '"Great Vibes", cursive', fontSize: '1.5rem', color: '#2B2B2B', lineHeight: 1.15 }}>
                       {st.name}
@@ -1143,7 +1144,7 @@ export default function GalaPresentation() {
                         src={st.photoUrl}
                         alt={st.name}
                         onError={e => { e.currentTarget.src = createInitialsAvatarSvg(st.name); }}
-                        style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', border: '1px solid #A97B34', background: '#1e293b' }}
+                        style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', objectPosition: '50% 15%', border: '1px solid #A97B34', background: '#1e293b' }}
                       />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#2B2B2B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -1188,7 +1189,7 @@ export default function GalaPresentation() {
                       src={item.photoUrl}
                       alt={item.name}
                       onError={e => { e.currentTarget.src = createInitialsAvatarSvg(item.name); }}
-                      style={{ width: '50px', height: '50px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #A97B34' }}
+                      style={{ width: '50px', height: '50px', borderRadius: '50%', objectFit: 'cover', objectPosition: '50% 15%', border: '2px solid #A97B34' }}
                     />
                   ) : (
                     <div style={{ width: '50px', height: '50px', borderRadius: '50%', border: '2px solid #A97B34', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fbf7e3' }}>
@@ -1240,6 +1241,7 @@ export default function GalaPresentation() {
                       width: 'clamp(155px, 16vw, 225px)',
                       height: 'clamp(190px, 19.5vw, 270px)',
                       objectFit: 'cover',
+                      objectPosition: '50% 15%',
                       borderRadius: '4px',
                       boxShadow: '0 10px 28px rgba(0,0,0,0.6)',
                       border: '2px solid #A97B34',
