@@ -216,6 +216,28 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   );
 
   const studentsOnly = useMemo(() => mergedStudents.filter(u => u.role === 'student'), [mergedStudents]);
+
+  // Garante que fotos já salvas em customPhotos sejam indexadas também na base única por nome
+  useEffect(() => {
+    if (loading || studentsOnly.length === 0) return;
+    const existingPhotos = config.customPhotos || {};
+    const byName = config.customPhotosByName || {};
+    const missingEntries: Record<string, string> = {};
+    for (const st of studentsOnly) {
+      const photo = existingPhotos[st.uid];
+      if (!photo) continue;
+      const norm = normalizeForComparison(st.name || '');
+      if (norm && !byName[norm]) {
+        missingEntries[norm] = photo;
+      }
+    }
+    if (Object.keys(missingEntries).length > 0) {
+      setConfig(prev => ({
+        ...prev,
+        customPhotosByName: { ...(prev.customPhotosByName || {}), ...missingEntries },
+      }));
+    }
+  }, [loading, studentsOnly, config.customPhotos, config.customPhotosByName]);
   const effectiveMinXp = useMemo(() => resolveLegendaryMinXp(config, RANKS), [config]);
 
   const sortedClasses = useMemo(
@@ -361,9 +383,14 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
           if (awardGridRef.current) {
             savedGridScrollRef.current = awardGridRef.current.scrollTop;
           }
+          const studentObj = studentsOnly.find(s => s.uid === studentId);
+          const normName = studentObj ? normalizeForComparison(studentObj.name || '') : '';
+          const nextByName = { ...(latestConfigRef.current.customPhotosByName || {}) };
+          if (normName) nextByName[normName] = dataUrl;
           const next: GalaConfig = {
             ...latestConfigRef.current,
             customPhotos: { ...latestConfigRef.current.customPhotos, [studentId]: dataUrl },
+            customPhotosByName: nextByName,
           };
           latestConfigRef.current = next;
           setConfig(next);

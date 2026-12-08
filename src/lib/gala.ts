@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import type { UserData } from '../contexts/AuthContext';
 import type { RankDef } from './ranks';
+import { normalizeForComparison } from './nameValidation';
 
 export type GalaOrderMode = 'alpha' | 'xp_desc';
 export type GalaBestOfYearOrderMode = 'class_desc' | 'class_asc' | 'medal_asc' | 'medal_desc';
@@ -88,6 +89,7 @@ export interface GalaConfig {
   extraLegendaryIds: string[]; // alunos incluídos manualmente no momento 1
   extraStudents?: GalaExtraStudent[]; // alunos só da Gala (4º ao 9º ano, sem login)
   customPhotos: Record<string, string>; // studentId -> url/dataUrl customizada
+  customPhotosByName?: Record<string, string>; // base única por nome normalizado -> url/dataUrl
   specialMedals: GalaSpecialMedalEntry[];
   bestOfYear: Record<string, GalaBestStudentEntry>; // studentId -> entry
   redacaoAwards?: Record<string, GalaBestStudentEntry>; // Concurso de Redação
@@ -132,6 +134,7 @@ export function createDefaultGalaConfig(schoolName = 'Colégio Adventista de Ibi
     extraLegendaryIds: [],
     extraStudents: [],
     customPhotos: {},
+    customPhotosByName: {},
     specialMedals: [],
     bestOfYear: {},
     redacaoAwards: {},
@@ -578,6 +581,10 @@ export function createInitialsAvatarSvg(name: string): string {
 export function resolveStudentPhoto(student: UserData, config: GalaConfig): string {
   const custom = config.customPhotos?.[student.uid];
   if (custom) return custom;
+  const normName = normalizeForComparison(student.name || '');
+  if (normName && config.customPhotosByName?.[normName]) {
+    return config.customPhotosByName[normName];
+  }
   const bestCustom = config.bestOfYear?.[student.uid]?.customPhotoUrl;
   if (bestCustom) return bestCustom;
   if (student.photoURL) return student.photoURL;
