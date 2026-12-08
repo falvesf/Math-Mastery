@@ -339,13 +339,35 @@ export default function GradebookManager({
       baseXp: keepStudent.xp || 0,
     };
     const discRec = gradebook.grades[discardStudent.uid];
+    const hasVal = (v: any) => v !== undefined && v !== '' && v !== null;
+    const pickHigherGrade = (kVal: any, dVal: any) => {
+      if (hasVal(kVal) && hasVal(dVal)) {
+        const nk = parseGradeValue(kVal);
+        const nd = parseGradeValue(dVal);
+        return nk >= nd ? kVal : dVal;
+      }
+      return hasVal(kVal) ? kVal : dVal;
+    };
     const mergeBim = (k?: BimesterGrades, d?: BimesterGrades): BimesterGrades => ({
-      p1: k?.p1 !== undefined && k?.p1 !== '' && k?.p1 !== null ? k.p1 : d?.p1,
-      p2: k?.p2 !== undefined && k?.p2 !== '' && k?.p2 !== null ? k.p2 : d?.p2,
-      tb1: k?.tb1 !== undefined && k?.tb1 !== '' && k?.tb1 !== null ? k.tb1 : d?.tb1,
-      tb2: k?.tb2 !== undefined && k?.tb2 !== '' && k?.tb2 !== null ? k.tb2 : d?.tb2,
-      extra: k?.extra !== undefined && k?.extra !== '' && k?.extra !== null ? k.extra : d?.extra,
+      p1: pickHigherGrade(k?.p1, d?.p1),
+      p2: pickHigherGrade(k?.p2, d?.p2),
+      tb1: pickHigherGrade(k?.tb1, d?.tb1),
+      tb2: pickHigherGrade(k?.tb2, d?.tb2),
+      extra: pickHigherGrade(k?.extra, d?.extra),
     });
+
+    const hasAnyGrade = (r?: StudentGradeRecord) =>
+      !!r && ['b1', 'b2', 'b3', 'b4'].some(bk => {
+        const bim = (r as any)[bk];
+        return bim && ['p1', 'p2', 'tb1', 'tb2', 'extra'].some(f => hasVal(bim[f]));
+      });
+
+    // Nunca soma XP de missões da conta duplicada: se a conta principal já tem nota lançada pelo professor, prevalece o XP Base dela
+    const keepBase = Number(keepRec.baseXp || 0);
+    const discBase = Number(discRec?.baseXp || 0);
+    const resolvedBaseXp = hasAnyGrade(keepRec)
+      ? keepBase
+      : (keepBase > 0 ? keepBase : discBase);
 
     const mergedRec: StudentGradeRecord = {
       ...keepRec,
@@ -353,7 +375,7 @@ export default function GradebookManager({
       b2: mergeBim(keepRec.b2, discRec?.b2),
       b3: mergeBim(keepRec.b3, discRec?.b3),
       b4: mergeBim(keepRec.b4, discRec?.b4),
-      baseXp: Math.max(Number(keepRec.baseXp || 0), Number(discRec?.baseXp || 0), Number(keepStudent.xp || 0), Number(discardStudent.xp || 0)),
+      baseXp: resolvedBaseXp,
     };
 
     const updatedGb: ClassGradebook = {

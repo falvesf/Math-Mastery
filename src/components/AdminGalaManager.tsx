@@ -155,6 +155,8 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   const [preAuthStudents, setPreAuthStudents] = useState<UserData[]>([]);
   const [hiddenStudentIds, setHiddenStudentIds] = useState<string[]>([]);
   const rumoAutoSeededRef = React.useRef(false);
+  const awardGridRef = React.useRef<HTMLDivElement | null>(null);
+  const savedGridScrollRef = React.useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -331,12 +333,15 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
         if (ctx) {
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          if (awardGridRef.current) {
+            savedGridScrollRef.current = awardGridRef.current.scrollTop;
+          }
+          setSaveStatus('saving');
           setConfig(prev => {
             const next = {
               ...prev,
               customPhotos: { ...prev.customPhotos, [studentId]: dataUrl },
             };
-            setSaveStatus('saving');
             saveGalaConfig(latestTenantRef.current, next)
               .then(ok => setSaveStatus(ok ? 'saved' : 'local'))
               .catch(() => setSaveStatus('local'));
@@ -348,6 +353,17 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     };
     reader.readAsDataURL(file);
   };
+
+  React.useLayoutEffect(() => {
+    if (savedGridScrollRef.current !== null && awardGridRef.current) {
+      const top = savedGridScrollRef.current;
+      awardGridRef.current.scrollTop = top;
+      requestAnimationFrame(() => {
+        if (awardGridRef.current) awardGridRef.current.scrollTop = top;
+      });
+      savedGridScrollRef.current = null;
+    }
+  }, [config.customPhotos]);
 
   const toggleClassIncluded = (classId: string) => {
     setConfig(prev => {
@@ -1688,7 +1704,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '0.75rem', maxHeight: '540px', overflowY: 'auto', paddingRight: '0.25rem' }}>
+            <div ref={awardGridRef} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '0.75rem', maxHeight: '540px', overflowY: 'auto', paddingRight: '0.25rem' }}>
               {filteredStudents.map(st => {
                 const entry = activeMap[st.uid];
                 const isSelected = !!entry;
@@ -1728,7 +1744,13 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                         style={{ padding: '0.35rem 0.55rem', borderRadius: '8px', border: '1px solid var(--border-glass)', cursor: 'pointer', fontSize: '0.74rem', color: '#38bdf8', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', background: 'rgba(56,189,248,0.1)' }}
                       >
                         <ImageIcon size={12} /> Foto Gala
-                        <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => handleCustomPhotoUpload(st.uid, e.target.files?.[0])} />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onClick={e => { (e.currentTarget as HTMLInputElement).value = ''; }}
+                          onChange={e => handleCustomPhotoUpload(st.uid, e.target.files?.[0])}
+                        />
                       </label>
                       <button
                         type="button"
