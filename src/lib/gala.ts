@@ -1252,15 +1252,17 @@ export function buildGalaSlides(
     }
   }
 
-  // Encerramento com música do último bloco ativo
-  slides.push({
-    id: 'closing_thanks',
-    index: 0,
-    type: 'closing_thanks',
-    moment: 2,
-    musicKey: lastMusicKey,
-    transition: 'morph',
-  });
+  // Encerramento com música do último bloco ativo (apenas na apresentação completa)
+  if (!onlyBlock) {
+    slides.push({
+      id: 'closing_thanks',
+      index: 0,
+      type: 'closing_thanks',
+      moment: 2,
+      musicKey: lastMusicKey,
+      transition: 'morph',
+    });
+  }
 
   return slides.map((s, i) => ({ ...s, index: i }));
 }
