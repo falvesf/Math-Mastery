@@ -518,6 +518,35 @@ function openAudioDb(): Promise<IDBDatabase> {
   });
 }
 
+export async function uploadGalaAudioToSupabase(
+  tenantId: string,
+  key: GalaAudioStorageKey,
+  file: File
+): Promise<string | null> {
+  if (!tenantId || !file) return null;
+  try {
+    const safeTenant = tenantId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const ext = (file.name.split('.').pop() || 'mp3').replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'mp3';
+    const filePath = `gala-audio/${safeTenant}/${key}_${Date.now()}.${ext}`;
+    const { error } = await supabase.storage
+      .from('uploads')
+      .upload(filePath, file, {
+        cacheControl: '3600',
+        contentType: file.type || 'audio/mpeg',
+        upsert: true,
+      });
+    if (error) {
+      console.warn('Erro ao enviar trilha sonora para o Supabase Storage:', error);
+      return null;
+    }
+    const { data } = supabase.storage.from('uploads').getPublicUrl(filePath);
+    return data?.publicUrl || null;
+  } catch (err) {
+    console.warn('Erro ao enviar trilha sonora para o Supabase Storage:', err);
+    return null;
+  }
+}
+
 export async function saveGalaLocalAudio(key: GalaAudioStorageKey, file: File): Promise<string> {
   const db = await openAudioDb();
   const buffer = await file.arrayBuffer();
@@ -885,10 +914,13 @@ export function buildGalaSlides(
     hasCertificate = false,
     awardOrderMode?: GalaBestOfYearOrderMode,
     studentSortMode: GalaBestOfYearStudentSort = 'alpha',
-    layoutMode: 'individual' | 'grid' = 'individual'
+    layoutMode: 'individual' | 'grid' = 'individual',
+    superacaoMap?: Record<string, GalaBestStudentEntry>,
+    superacaoSectionTitle?: string
   ): boolean => {
     const entries = awardsMap || {};
-    if (Object.keys(entries).length === 0) return false;
+    const supEntries = superacaoMap || {};
+    if (Object.keys(entries).length === 0 && Object.keys(supEntries).length === 0) return false;
 
     slides.push({
       id: `intro_${idPrefix}`,
@@ -947,6 +979,58 @@ export function buildGalaSlides(
         ? ['Medalha de Bronze', 'Medalha de Prata', 'Medalha de Ouro', 'Medalha de Diamante']
         : ['Medalha de Diamante', 'Medalha de Ouro', 'Medalha de Prata', 'Medalha de Bronze'];
       const classIndexMap = new Map(activeClasses.map((c, idx) => [c.id, idx]));
+
+      // Subcategoria Superação é chamada primeiro (por ordem de turma e alfabética)
+      if (Object.keys(supEntries).length > 0) {
+        const supItems: Array<{ cls: { id: string; name: string }; student: GalaStudentItem }> = [];
+        for (const cls of activeClasses) {
+          const inCls = studentsOnly
+            .filter(s => (s.classId === cls.id || s.classId === cls.name) && supEntries[s.uid])
+            .map(s => {
+              const entry = supEntries[s.uid];
+              return {
+                cls,
+                student: {
+                  ...toItem(s, cls.name),
+                  medalLabel: entry.medalLabel || 'Medalha de Ouro',
+                  boletimAverage: entry.boletimAverage || '',
+                  subject: entry.subject || '',
+                },
+              };
+            })
+            .sort((a, b) => a.student.name.localeCompare(b.student.name, 'pt-BR'));
+          supItems.push(...inCls);
+        }
+        if (supItems.length > 0) {
+          slides.push({
+            id: `medal_${idPrefix}_superacao`,
+            index: 0,
+            type: classType,
+            moment: 2,
+            musicKey,
+            transition: 'morph',
+            classId: superacaoSectionTitle || 'Superação',
+            className: superacaoSectionTitle || 'Superação',
+            sectionTitle: superacaoSectionTitle || 'Superação',
+            hasCertificate: false,
+          });
+          for (const item of supItems) {
+            slides.push({
+              id: `${idPrefix}_sup_${item.cls.id}_${item.student.id}`,
+              index: 0,
+              type: 'student_superacao',
+              moment: 2,
+              musicKey,
+              transition: 'morph',
+              classId: item.cls.id,
+              className: item.cls.name,
+              sectionTitle: superacaoSectionTitle || 'Superação',
+              hasCertificate: false,
+              student: item.student,
+            });
+          }
+        }
+      }
 
       const allAwardItems: Array<{ cls: { id: string; name: string }; student: GalaStudentItem; weight: number }> = [];
       for (const cls of activeClasses) {
@@ -1038,6 +1122,21 @@ export function buildGalaSlides(
     }
 
     for (const cls of activeClasses) {
+      const superacaoInClass = Object.keys(supEntries).length > 0
+        ? studentsOnly
+            .filter(s => (s.classId === cls.id || s.classId === cls.name) && supEntries[s.uid])
+            .map(s => {
+              const entry = supEntries[s.uid];
+              return {
+                ...toItem(s, cls.name),
+                medalLabel: entry.medalLabel || 'Medalha de Ouro',
+                boletimAverage: entry.boletimAverage || '',
+                subject: entry.subject || '',
+              };
+            })
+            .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+        : [];
+
       const classAwardStudents = studentsOnly
         .filter(s => (s.classId === cls.id || s.classId === cls.name) && entries[s.uid])
         .map(s => {
@@ -1061,7 +1160,7 @@ export function buildGalaSlides(
           return a.name.localeCompare(b.name, 'pt-BR');
         });
 
-      if (classAwardStudents.length === 0) continue;
+      if (superacaoInClass.length === 0 && classAwardStudents.length === 0) continue;
 
       slides.push({
         id: `class_${idPrefix}_${cls.id}`,
@@ -1075,6 +1174,23 @@ export function buildGalaSlides(
         sectionTitle,
         hasCertificate,
       });
+
+      // Subcategoria Superação é sempre chamada primeiro dentro de cada turma
+      for (const st of superacaoInClass) {
+        slides.push({
+          id: `${idPrefix}_sup_${cls.id}_${st.id}`,
+          index: 0,
+          type: 'student_superacao',
+          moment: 2,
+          musicKey,
+          transition: 'morph',
+          classId: cls.id,
+          className: cls.name,
+          sectionTitle: superacaoSectionTitle || 'Superação',
+          hasCertificate: false,
+          student: st,
+        });
+      }
 
       for (const st of classAwardStudents) {
         slides.push({
@@ -1231,7 +1347,21 @@ export function buildGalaSlides(
 
   for (const blockId of order) {
     if (blockId === 'melhores') {
-      const added = appendAwardSection(config.bestOfYear, melhoresTitle, 'intro_melhores', 'class_title_melhores', 'student_melhor', 'melhores', 'melhores', false, config.bestOfYearOrderMode || 'class_desc', config.bestOfYearStudentSort || 'alpha');
+      const added = appendAwardSection(
+        config.bestOfYear,
+        melhoresTitle,
+        'intro_melhores',
+        'class_title_melhores',
+        'student_melhor',
+        'melhores',
+        'melhores',
+        false,
+        config.bestOfYearOrderMode || 'class_desc',
+        config.bestOfYearStudentSort || 'alpha',
+        'individual',
+        config.superacaoAwards,
+        superacaoTitle
+      );
       if (added) lastMusicKey = 'melhores';
     } else if (blockId === 'redacao') {
       const added = appendAwardSection(config.redacaoAwards, redacaoTitle, 'intro_redacao', 'class_title_redacao', 'student_redacao', 'redacao', 'redacao', true, undefined, 'alpha', config.awardLayoutModes?.redacao || 'individual');
@@ -1240,8 +1370,12 @@ export function buildGalaSlides(
       const added = appendAwardSection(config.adventureAwards, adventureTitle, 'intro_adventure', 'class_title_adventure', 'student_adventure', 'adventure', 'adventure', false, undefined, 'alpha', config.awardLayoutModes?.adventure || 'individual');
       if (added) lastMusicKey = 'adventure';
     } else if (blockId === 'superacao') {
-      const added = appendAwardSection(config.superacaoAwards, superacaoTitle, 'intro_superacao', 'class_title_superacao', 'student_superacao', 'superacao', 'superacao', false, undefined, 'alpha', config.awardLayoutModes?.superacao || 'individual');
-      if (added) lastMusicKey = 'superacao';
+      // Na apresentação completa, Superação já é chamada dentro de Melhores do Ano (1º de cada turma).
+      // Só gera bloco separado na visualização isolada (?block=superacao) ou se Melhores do Ano estiver vazio.
+      if (onlyBlock === 'superacao' || Object.keys(config.bestOfYear || {}).length === 0) {
+        const added = appendAwardSection(config.superacaoAwards, superacaoTitle, 'intro_superacao', 'class_title_superacao', 'student_superacao', 'superacao', 'superacao', false, undefined, 'alpha', config.awardLayoutModes?.superacao || 'individual');
+        if (added) lastMusicKey = 'superacao';
+      }
     } else if (blockId === 'lendarios') {
       appendLendarios();
       lastMusicKey = 'lendarios';

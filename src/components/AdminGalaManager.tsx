@@ -25,7 +25,7 @@ import {
 import type { UserData } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
 import { useDialog } from '../contexts/DialogContext';
-import { RANKS } from '../lib/ranks';
+import { RANKS, initRanks } from '../lib/ranks';
 import { loadPreAuthorizedStudentsAsUsers, loadHiddenStudentIds } from '../lib/gradebook';
 import { normalizeForComparison } from '../lib/nameValidation';
 import { applyRumoAoMeritoPreset, applyRedacaoPreset, RUMO_AO_MERITO_LIST } from '../lib/rumoAoMeritoPreset';
@@ -51,6 +51,7 @@ import {
   saveGalaLocalAudio,
   saveGalaStudentPhoto,
   sortClassesNaturally,
+  uploadGalaAudioToSupabase,
   type GalaAudioStorageKey,
   type GalaBestOfYearOrderMode,
   type GalaBestOfYearStudentSort,
@@ -102,6 +103,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   const [localAudioAdventureName, setLocalAudioAdventureName] = useState<string>('');
   const [localAudioSuperacaoName, setLocalAudioSuperacaoName] = useState<string>('');
   const [localAudioEspecialName, setLocalAudioEspecialName] = useState<string>('');
+  const [uploadingAudioKey, setUploadingAudioKey] = useState<GalaAudioStorageKey | null>(null);
   const [dragBlockId, setDragBlockId] = useState<GalaProgramBlockId | null>(null);
 
   // Filtros
@@ -136,41 +138,51 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   }> | null>(null);
   const [xlsxFileName, setXlsxFileName] = useState('');
 
+  const [ranksVersion, setRanksVersion] = useState(0);
+  const [preAuthLoaded, setPreAuthLoaded] = useState(false);
+  const dirtyRef = React.useRef(false);
+
   const defaultLegendaryXp = useMemo(() => {
     const r = RANKS.find(rk => rk.name.toLowerCase().includes('lend'));
     return r ? r.minXp : 10000;
-  }, []);
+  }, [ranksVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    Promise.all([
-      loadGalaConfig(tenantId || '', tenant?.name || 'Colégio Adventista de Ibiúna', defaultLegendaryXp),
-      loadGalaLocalAudio('moment1'),
-      loadGalaLocalAudio('moment2'),
-      loadGalaLocalAudio('redacao'),
-      loadGalaLocalAudio('adventure'),
-      loadGalaLocalAudio('superacao'),
-      loadGalaLocalAudio('especial'),
-    ])
-      .then(([loadedCfg, a1, a2, aRed, aAdv, aSup, aEsp]) => {
-        if (!active) return;
-        setConfig(loadedCfg);
-        setLocalAudio1Name(a1?.name || '');
-        setLocalAudio2Name(a2?.name || '');
-        setLocalAudioRedacaoName(aRed?.name || '');
-        setLocalAudioAdventureName(aAdv?.name || '');
-        setLocalAudioSuperacaoName(aSup?.name || '');
-        setLocalAudioEspecialName(aEsp?.name || '');
-        hasLoadedRef.current = true;
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    hasLoadedRef.current = false;
+    dirtyRef.current = false;
+    (async () => {
+      await initRanks(tenantId || undefined);
+      if (!active) return;
+      setRanksVersion(v => v + 1);
+      const legendRank = RANKS.find(rk => rk.name.toLowerCase().includes('lend'));
+      const rankMinXp = legendRank ? legendRank.minXp : 10000;
+      const [loadedCfg, a1, a2, aRed, aAdv, aSup, aEsp] = await Promise.all([
+        loadGalaConfig(tenantId || '', tenant?.name || 'Colégio Adventista de Ibiúna', rankMinXp),
+        loadGalaLocalAudio('moment1'),
+        loadGalaLocalAudio('moment2'),
+        loadGalaLocalAudio('redacao'),
+        loadGalaLocalAudio('adventure'),
+        loadGalaLocalAudio('superacao'),
+        loadGalaLocalAudio('especial'),
+      ]);
+      if (!active) return;
+      setConfig(loadedCfg);
+      setLocalAudio1Name(a1?.name || '');
+      setLocalAudio2Name(a2?.name || '');
+      setLocalAudioRedacaoName(aRed?.name || '');
+      setLocalAudioAdventureName(aAdv?.name || '');
+      setLocalAudioSuperacaoName(aSup?.name || '');
+      setLocalAudioEspecialName(aEsp?.name || '');
+      hasLoadedRef.current = true;
+    })().finally(() => {
+      if (active) setLoading(false);
+    });
     return () => {
       active = false;
     };
-  }, [tenantId, tenant?.name, defaultLegendaryXp]);
+  }, [tenantId, tenant?.name]);
 
   const [preAuthStudents, setPreAuthStudents] = useState<UserData[]>([]);
   const [hiddenStudentIds, setHiddenStudentIds] = useState<string[]>([]);
@@ -182,9 +194,11 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
 
   useEffect(() => {
     let active = true;
+    setPreAuthLoaded(false);
     if (!tenantId) {
       setPreAuthStudents([]);
       setHiddenStudentIds([]);
+      setPreAuthLoaded(true);
       return;
     }
     Promise.all([
@@ -194,13 +208,14 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
       if (active) {
         setPreAuthStudents(list);
         setHiddenStudentIds(hidden);
+        setPreAuthLoaded(true);
       }
     });
     return () => { active = false; };
   }, [tenantId, students]);
 
   useEffect(() => {
-    if (loading || rumoAutoSeededRef.current) return;
+    if (loading || !preAuthLoaded || rumoAutoSeededRef.current) return;
     rumoAutoSeededRef.current = true;
     let updated = config;
     let changed = false;
@@ -215,7 +230,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     if (changed) {
       setConfig(updated);
     }
-  }, [loading, config, students, preAuthStudents]);
+  }, [loading, preAuthLoaded, config, students, preAuthStudents]);
 
   const effectiveStudents = useMemo(() => {
     const hiddenSet = new Set(hiddenStudentIds);
@@ -250,7 +265,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
       }));
     }
   }, [loading, studentsOnly, config.customPhotos, config.customPhotosByName]);
-  const effectiveMinXp = useMemo(() => resolveLegendaryMinXp(config, RANKS), [config]);
+  const effectiveMinXp = useMemo(() => resolveLegendaryMinXp(config, RANKS), [config, ranksVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sortedClasses = useMemo(
     () => sortClassesNaturally(mergedClasses),
@@ -259,7 +274,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
 
   const slidesPreview = useMemo(
     () => buildGalaSlides(config, effectiveStudents, schoolClasses, RANKS),
-    [config, effectiveStudents, schoolClasses]
+    [config, effectiveStudents, schoolClasses, ranksVersion] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const legendaryCount = useMemo(
@@ -283,12 +298,19 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     [studentsOnly, config.superacaoAwards]
   );
 
-  // Salvamento automático (debounced) sempre que houver qualquer alteração
+  const initialMountConfigRef = React.useRef(true);
+  // Salvamento automático (debounced) sempre que houver qualquer alteração do usuário
   useEffect(() => {
     if (loading || !hasLoadedRef.current) return;
+    if (initialMountConfigRef.current) {
+      initialMountConfigRef.current = false;
+      return;
+    }
+    dirtyRef.current = true;
     setSaveStatus('saving');
     const timer = window.setTimeout(async () => {
       const ok = await saveGalaConfig(latestTenantRef.current, latestConfigRef.current);
+      dirtyRef.current = false;
       setSaveStatus(ok ? 'saved' : 'local');
     }, 500);
     return () => window.clearTimeout(timer);
@@ -297,7 +319,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   // Garante que qualquer alteração pendente seja salva ao trocar de aba no Painel
   useEffect(() => {
     return () => {
-      if (hasLoadedRef.current && latestTenantRef.current) {
+      if (hasLoadedRef.current && dirtyRef.current && latestTenantRef.current) {
         saveGalaConfig(latestTenantRef.current, latestConfigRef.current);
       }
     };
@@ -321,9 +343,9 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     }
   };
 
-  const handleStartPresentation = (onlyBlock?: GalaProgramBlockId) => {
-    // Salva em segundo plano e abre a apresentação imediatamente sem travar
-    void saveGalaConfig(tenantId || '', config);
+  const handleStartPresentation = async (onlyBlock?: GalaProgramBlockId) => {
+    await saveGalaConfig(tenantId || '', config);
+    dirtyRef.current = false;
     navigate(onlyBlock ? `/gala?block=${encodeURIComponent(onlyBlock)}` : '/gala');
   };
 
@@ -336,6 +358,32 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     else if (key === 'adventure') setLocalAudioAdventureName(name);
     else if (key === 'superacao') setLocalAudioSuperacaoName(name);
     else if (key === 'especial') setLocalAudioEspecialName(name);
+
+    if (tenantId) {
+      setUploadingAudioKey(key);
+      try {
+        const publicUrl = await uploadGalaAudioToSupabase(tenantId, key, file);
+        if (publicUrl) {
+          const urlFieldMap: Record<GalaAudioStorageKey, keyof GalaConfig> = {
+            moment1: 'musicMoment1Url',
+            moment2: 'musicMoment2Url',
+            redacao: 'musicRedacaoUrl',
+            adventure: 'musicAdventureUrl',
+            superacao: 'musicSuperacaoUrl',
+            especial: 'musicEspecialUrl',
+          };
+          const field = urlFieldMap[key];
+          setConfig(prev => ({ ...prev, [field]: publicUrl }));
+        } else {
+          await showAlert(
+            'Salvo apenas neste dispositivo',
+            'Não foi possível enviar o arquivo para o Supabase Storage (verifique o tamanho do arquivo ou conexão). A música ficou salva localmente neste navegador.'
+          );
+        }
+      } finally {
+        setUploadingAudioKey(null);
+      }
+    }
   };
 
   const handleClearAudio = async (key: GalaAudioStorageKey) => {
@@ -855,7 +903,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
             }}
           >
             <Play size={18} fill="#000" />
-            Iniciar Apresentação de Gala ({slidesPreview.length} slides)
+            Iniciar Apresentação de Gala ({loading || !preAuthLoaded ? '...' : `${slidesPreview.length} slides`})
           </button>
         </div>
       </div>
@@ -865,7 +913,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
         <div className="glass-panel" style={{ padding: '0.9rem 1.1rem' }}>
           <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Total de Slides</div>
           <div style={{ fontSize: '1.45rem', fontWeight: 'bold', color: '#EFBD39', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Film size={18} /> {slidesPreview.length}
+            <Film size={18} /> {loading || !preAuthLoaded ? '...' : slidesPreview.length}
           </div>
         </div>
         <div className="glass-panel" style={{ padding: '0.9rem 1.1rem' }}>
@@ -1192,18 +1240,21 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   {slot.title}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <label className="login-btn" style={{ padding: '0.38rem 0.75rem', fontSize: '0.8rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                    <Upload size={13} /> Escolher MP3
+                  <label className="login-btn" style={{ padding: '0.38rem 0.75rem', fontSize: '0.8rem', cursor: uploadingAudioKey === slot.key ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', opacity: uploadingAudioKey === slot.key ? 0.7 : 1 }}>
+                    <Upload size={13} /> {uploadingAudioKey === slot.key ? 'Enviando para nuvem...' : 'Escolher MP3'}
                     <input
                       type="file"
                       accept="audio/*"
+                      disabled={uploadingAudioKey === slot.key}
                       style={{ display: 'none' }}
                       onChange={e => handleAudioUpload(slot.key, e.target.files?.[0])}
                     />
                   </label>
-                  {slot.localName ? (
-                    <span style={{ fontSize: '0.8rem', color: '#22c55e' }}>✓ {slot.localName}</span>
-                  ) : !config[slot.urlField] && (
+                  {uploadingAudioKey === slot.key ? null : config[slot.urlField] ? (
+                    <span style={{ fontSize: '0.8rem', color: '#22c55e' }}>✓ Salvo na nuvem{slot.localName ? ` (${slot.localName})` : ''}</span>
+                  ) : slot.localName ? (
+                    <span style={{ fontSize: '0.8rem', color: '#facc15' }}>✓ {slot.localName} (apenas este dispositivo)</span>
+                  ) : (
                     <span style={{ fontSize: '0.78rem', color: '#38bdf8' }}>{slot.defaultMsg}</span>
                   )}
                   {(slot.localName || config[slot.urlField]) && (

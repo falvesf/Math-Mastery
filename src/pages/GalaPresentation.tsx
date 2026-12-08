@@ -321,6 +321,18 @@ export default function GalaPresentation() {
       try {
         await initRanks(tenantId || undefined);
         const legendRank = RANKS.find(r => r.name.toLowerCase().includes('lend'));
+        const { data: memberRows } = tenantId
+          ? await supabase.from('tenant_users').select('user_id').eq('tenant_id', tenantId)
+          : { data: [] as any[] };
+        const memberIds = (memberRows || []).map((r: any) => r.user_id).filter(Boolean);
+        let usersQuery = supabase.from('users').select('*');
+        if (tenantId) {
+          usersQuery = memberIds.length > 0
+            ? usersQuery.or(`tenant_id.eq.${tenantId},id.in.(${memberIds.join(',')})`)
+            : usersQuery.eq('tenant_id', tenantId);
+        } else {
+          usersQuery = usersQuery.eq('tenant_id', '');
+        }
         const [cfg, localA1, localA2, localRedacao, localAdventure, localSuperacao, localEspecial, classesRes, usersRes] = await Promise.all([
           loadGalaConfig(tenantId || '', tenant?.name || 'Colégio Adventista de Ibiúna', legendRank?.minXp || 10000),
           loadGalaLocalAudio('moment1'),
@@ -330,7 +342,7 @@ export default function GalaPresentation() {
           loadGalaLocalAudio('superacao'),
           loadGalaLocalAudio('especial'),
           supabase.from('classes').select('*').eq('tenant_id', tenantId || ''),
-          supabase.from('users').select('*').eq('tenant_id', tenantId || ''),
+          usersQuery,
         ]);
 
         if (!active) return;
@@ -351,12 +363,12 @@ export default function GalaPresentation() {
         setCurrentIdx(0);
         setRevealed(true);
 
-        const urlLendarios = localA1?.url || cfg.musicMoment1Url || '/gala/moment1.mp3';
-        const urlMelhores = localA2?.url || cfg.musicMoment2Url || '/gala/moment2.mp3';
-        const urlRedacao = localRedacao?.url || cfg.musicRedacaoUrl || urlMelhores;
-        const urlAdventure = localAdventure?.url || cfg.musicAdventureUrl || urlMelhores;
-        const urlSuperacao = localSuperacao?.url || cfg.musicSuperacaoUrl || urlMelhores;
-        const urlEspecial = localEspecial?.url || cfg.musicEspecialUrl || urlLendarios;
+        const urlLendarios = cfg.musicMoment1Url || localA1?.url || '/gala/moment1.mp3';
+        const urlMelhores = cfg.musicMoment2Url || localA2?.url || '/gala/moment2.mp3';
+        const urlRedacao = cfg.musicRedacaoUrl || localRedacao?.url || urlMelhores;
+        const urlAdventure = cfg.musicAdventureUrl || localAdventure?.url || urlMelhores;
+        const urlSuperacao = cfg.musicSuperacaoUrl || localSuperacao?.url || urlMelhores;
+        const urlEspecial = cfg.musicEspecialUrl || localEspecial?.url || urlLendarios;
 
         galaAudio.configureTracks({
           lendarios: urlLendarios,
@@ -376,7 +388,7 @@ export default function GalaPresentation() {
     loadAll();
     return () => {
       active = false;
-      galaAudio.stopMusic();
+      galaAudio.fadeOutMusic();
     };
   }, [tenantId, tenant?.name]);
 
@@ -414,6 +426,9 @@ export default function GalaPresentation() {
     }
     if (currentIdx < slides.length - 1) {
       setCurrentIdx(i => i + 1);
+    } else if (currentIdx === slides.length - 1) {
+      galaAudio.fadeOutMusic();
+      setMusicActive(false);
     }
   }, [currentSlide, revealed, currentIdx, slides.length]);
 
@@ -462,6 +477,11 @@ export default function GalaPresentation() {
         ch.postMessage({ type: 'sync', ...st });
       } else if (msg.type === 'projector_bye' && !isProjectorMode) {
         setProjectorConnected(false);
+      } else if (msg.type === 'close_projector' && isProjectorMode) {
+        if (document.fullscreenElement) {
+          document.exitFullscreen?.().catch(() => {});
+        }
+        window.close();
       } else if (msg.type === 'sync') {
         const st = latestSyncStateRef.current;
         if (
@@ -500,7 +520,15 @@ export default function GalaPresentation() {
       };
     }
 
+    const closeProjOnExit = () => {
+      ch.postMessage({ type: 'close_projector' });
+      try { projectorWinRef.current?.close(); } catch {}
+    };
+    window.addEventListener('beforeunload', closeProjOnExit);
+
     return () => {
+      window.removeEventListener('beforeunload', closeProjOnExit);
+      closeProjOnExit();
       ch.close();
       galaSyncChannelRef.current = null;
     };
@@ -784,7 +812,9 @@ export default function GalaPresentation() {
       {(currentSlide.type === 'class_title_lendarios' || isMoment1ContentSlide) && (
         <>
           <LeftColoredWave color={activeClassColor} visible={isMoment1ContentSlide} />
-          <LeftRibbonWithShadow centered={currentSlide.type === 'class_title_lendarios'} showShadow={isMoment1ContentSlide} />
+          <div style={{ animation: 'galaFadeIn 0.85s ease-out both' }}>
+            <LeftRibbonWithShadow centered={currentSlide.type === 'class_title_lendarios'} showShadow={isMoment1ContentSlide} />
+          </div>
           {(currentSlide.type === 'class_title_lendarios' || currentSlide.type === 'student_lendario' || currentSlide.type === 'class_highlights') && (
             <>
               <div
@@ -800,6 +830,7 @@ export default function GalaPresentation() {
                   alignItems: 'center',
                   textAlign: 'center',
                   pointerEvents: 'none',
+                  animation: 'galaZoomIn 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both',
                   transition: 'left 1.25s cubic-bezier(0.22, 1, 0.36, 1), top 1.25s cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
               >
@@ -833,6 +864,7 @@ export default function GalaPresentation() {
                   color: '#F7E99C',
                   textShadow: '0 2px 10px rgba(0,0,0,0.4)',
                   pointerEvents: 'none',
+                  animation: 'galaFadeIn 0.85s ease-out 0.6s both',
                   transition: 'all 1.25s cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
               >
@@ -846,7 +878,9 @@ export default function GalaPresentation() {
       {(isMoment2ClassSlide || isMoment2StudentSlide) && (
         <>
           <LeftColoredWave color="#050506" visible={isMoment2StudentSlide} />
-          <LeftRibbonWithShadow centered={isMoment2ClassSlide} showShadow={isMoment2StudentSlide} />
+          <div style={{ animation: 'galaFadeIn 0.85s ease-out both' }}>
+            <LeftRibbonWithShadow centered={isMoment2ClassSlide} showShadow={isMoment2StudentSlide} />
+          </div>
           <div
             style={{
               position: 'fixed',
@@ -860,6 +894,7 @@ export default function GalaPresentation() {
               alignItems: 'center',
               textAlign: 'center',
               pointerEvents: 'none',
+              animation: 'galaZoomIn 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both',
               transition: 'left 1.25s cubic-bezier(0.22, 1, 0.36, 1), top 1.25s cubic-bezier(0.22, 1, 0.36, 1)',
             }}
           >
@@ -895,6 +930,7 @@ export default function GalaPresentation() {
               fontSize: isMoment2ClassSlide ? 'clamp(2.1rem, 3.6vw, 3.1rem)' : 'clamp(1.6rem, 4.2vh, 2.7rem)',
               color: '#F7E99C',
               pointerEvents: 'none',
+              animation: 'galaFadeIn 0.85s ease-out 0.6s both',
               transition: 'all 1.25s cubic-bezier(0.22, 1, 0.36, 1)',
             }}
           >
@@ -999,18 +1035,50 @@ export default function GalaPresentation() {
         {/* SLIDE 4: ALUNO LENDÁRIO (TEXTOS CERIMONIAIS + MORPH NA ESQUERDA) */}
         {currentSlide.type === 'student_lendario' && currentSlide.student && (
           <div style={{ width: '100%', height: '100%', position: 'relative', display: 'flex', alignItems: 'center' }}>
-            {/* Área Central/Direita (Fundo Branco) */}
-            <div style={{ marginLeft: '48vh', marginRight: '4vw', flex: 1, height: '100%', position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
-              {/* Foto no canto superior direito, como no vídeo */}
+            {/* Área Central/Direita (Fundo Branco) — 2 colunas flex para nunca sobrepor a foto em nenhuma resolução */}
+            <div style={{ marginLeft: 'clamp(220px, 44vh, 48vh)', marginRight: '2.5vw', flex: 1, minWidth: 0, height: '100%', display: 'flex', alignItems: 'center', gap: 'clamp(1rem, 2.5vw, 2.5rem)' }}>
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
+                {/* Parabéns! em Cinzel (sério/editorial) */}
+                <div style={{ fontFamily: 'Cinzel, serif', fontSize: 'clamp(2.4rem, 4.8vw, 5.0rem)', color: '#2B2B2B', fontWeight: 500, letterSpacing: '0.02em', animation: 'galaFadeIn 0.95s ease-out 0.2s both' }}>
+                  Parabéns!
+                </div>
+
+                {revealed ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.9rem', marginTop: '0.5rem', maxWidth: '100%' }}>
+                    {/* Nome do Aluno em Great Vibes cursiva */}
+                    <h2 style={{ margin: 0, fontFamily: '"Great Vibes", cursive', fontSize: 'clamp(2.1rem, 4.2vw, 4.5rem)', fontWeight: 400, color: '#2B2B2B', lineHeight: 1.15, animation: 'galaFadeIn 1.05s ease-out 0.75s both', maxWidth: '100%' }}>
+                      {currentSlide.student.name}
+                    </h2>
+
+                    <div style={{ fontSize: 'clamp(1.15rem, 1.9vw, 1.85rem)', color: '#A97B34', fontWeight: 600, letterSpacing: '0.05em', marginTop: '0.2rem', animation: 'galaFadeIn 0.95s ease-out 1.45s both' }}>
+                      {config.categoryTexts?.lendarios?.subtitle?.trim() || DEFAULT_GALA_CATEGORY_TEXTS.lendarios.subtitle}
+                    </div>
+
+                    <p style={{ margin: 0, fontSize: 'clamp(0.95rem, 1.35vw, 1.3rem)', color: '#64748b', fontWeight: 500, lineHeight: 1.5, maxWidth: '640px', animation: 'galaFadeIn 0.95s ease-out 2.1s both' }}>
+                      {config.categoryTexts?.lendarios?.body?.trim() || DEFAULT_GALA_CATEGORY_TEXTS.lendarios.body}
+                    </p>
+
+                    <div style={{ marginTop: '0.5rem', fontSize: 'clamp(2.0rem, 3.6vw, 3.4rem)', fontWeight: 800, color: '#1e293b', animation: 'galaZoomIn 0.9s cubic-bezier(0.22, 1, 0.36, 1) 2.85s both' }}>
+                      {formatXpPtBr(currentSlide.student.xp)} XP
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ marginTop: '1.5rem', color: '#A97B34', fontSize: '1.25rem', fontWeight: 500, letterSpacing: '0.08em' }}>
+                    Aguardando revelação...
+                  </div>
+                )}
+              </div>
+
+              {/* Foto em coluna dedicada à direita para nunca colidir com os textos */}
               {revealed && (
-                <div style={{ position: 'absolute', top: '5vh', right: '2vw', animation: 'galaFadeIn 1.0s ease-out 0.75s both' }}>
+                <div style={{ flexShrink: 0, alignSelf: 'flex-start', paddingTop: '5vh', animation: 'galaFadeIn 1.0s ease-out 0.75s both' }}>
                   <img
                     src={currentSlide.student.photoUrl}
                     alt={currentSlide.student.name}
                     onError={e => { e.currentTarget.src = createInitialsAvatarSvg(currentSlide.student!.name); }}
                     style={{
-                      width: 'clamp(155px, 16vw, 225px)',
-                      height: 'clamp(190px, 19.5vw, 270px)',
+                      width: 'clamp(130px, 15vw, 225px)',
+                      height: 'clamp(160px, 18.5vw, 270px)',
                       objectFit: 'cover',
                       objectPosition: '50% 15%',
                       borderRadius: '4px',
@@ -1019,36 +1087,6 @@ export default function GalaPresentation() {
                       background: '#1e293b',
                     }}
                   />
-                </div>
-              )}
-
-              {/* Parabéns! em Cinzel (sério/editorial) */}
-              <div style={{ fontFamily: 'Cinzel, serif', fontSize: 'clamp(3.2rem, 5.8vw, 5.2rem)', color: '#2B2B2B', fontWeight: 500, letterSpacing: '0.02em', animation: 'galaFadeIn 0.95s ease-out 0.2s both' }}>
-                Parabéns!
-              </div>
-
-              {revealed ? (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem', marginTop: '0.6rem', maxWidth: '720px' }}>
-                  {/* Nome do Aluno em Great Vibes cursiva */}
-                  <h2 style={{ margin: 0, fontFamily: '"Great Vibes", cursive', fontSize: 'clamp(3.0rem, 5.4vw, 4.8rem)', fontWeight: 400, color: '#2B2B2B', lineHeight: 1.15, animation: 'galaFadeIn 1.05s ease-out 0.75s both' }}>
-                    {currentSlide.student.name}
-                  </h2>
-
-                  <div style={{ fontSize: 'clamp(1.35rem, 2.2vw, 1.95rem)', color: '#A97B34', fontWeight: 600, letterSpacing: '0.05em', marginTop: '0.25rem', animation: 'galaFadeIn 0.95s ease-out 1.45s both' }}>
-                    {config.categoryTexts?.lendarios?.subtitle?.trim() || DEFAULT_GALA_CATEGORY_TEXTS.lendarios.subtitle}
-                  </div>
-
-                  <p style={{ margin: 0, fontSize: 'clamp(1.05rem, 1.55vw, 1.38rem)', color: '#64748b', fontWeight: 500, lineHeight: 1.55, animation: 'galaFadeIn 0.95s ease-out 2.1s both' }}>
-                    {config.categoryTexts?.lendarios?.body?.trim() || DEFAULT_GALA_CATEGORY_TEXTS.lendarios.body}
-                  </p>
-
-                  <div style={{ marginTop: '0.6rem', fontSize: 'clamp(2.4rem, 4.2vw, 3.6rem)', fontWeight: 800, color: '#1e293b', animation: 'galaZoomIn 0.9s cubic-bezier(0.22, 1, 0.36, 1) 2.85s both' }}>
-                    {formatXpPtBr(currentSlide.student.xp)} XP
-                  </div>
-                </div>
-              ) : (
-                <div style={{ marginTop: '1.5rem', color: '#A97B34', fontSize: '1.25rem', fontWeight: 500, letterSpacing: '0.08em' }}>
-                  Aguardando revelação...
                 </div>
               )}
             </div>
@@ -1225,21 +1263,92 @@ export default function GalaPresentation() {
           <div style={{ width: '100%', height: '100%' }} />
         )}
 
-        {/* ALUNO PREMIADO (MELHORES/DESTAQUES, CONCURSO DE REDAÇÃO, ADVENTURE SCHOOL) */}
+        {/* ALUNO PREMIADO (MELHORES/DESTAQUES, CONCURSO DE REDAÇÃO, ADVENTURE SCHOOL, SUPERAÇÃO) */}
         {isMoment2StudentSlide && currentSlide.student && (
           <div style={{ width: '100%', height: '100%', position: 'relative', display: 'flex', alignItems: 'center' }}>
-            {/* Área Central/Direita (Fundo Preto Texturizado) */}
-            <div style={{ marginLeft: '48vh', marginRight: '4vw', flex: 1, height: '100%', position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
-              {/* Foto no canto superior direito */}
+            {/* Área Central/Direita (Fundo Preto Texturizado) — 2 colunas flex para nunca sobrepor a foto em nenhuma resolução */}
+            <div style={{ marginLeft: 'clamp(220px, 44vh, 48vh)', marginRight: '2.5vw', flex: 1, minWidth: 0, height: '100%', display: 'flex', alignItems: 'center', gap: 'clamp(1rem, 2.5vw, 2.5rem)' }}>
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
+                {/* PARABÉNS! em Cinzel dourado claro */}
+                <div style={{ fontFamily: 'Cinzel, serif', fontSize: 'clamp(2.4rem, 4.8vw, 5.0rem)', color: '#F7E99C', fontWeight: 600, letterSpacing: '0.03em', animation: 'galaFadeIn 0.6s ease-out both' }}>
+                  PARABÉNS!
+                </div>
+
+                {revealed ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.85rem', marginTop: '0.5rem', maxWidth: '100%' }}>
+                    {/* Nome em Great Vibes cursiva branco */}
+                    <h2 style={{ margin: 0, fontFamily: '"Great Vibes", cursive', fontSize: 'clamp(2.1rem, 4.2vw, 4.5rem)', fontWeight: 400, color: '#FFFFFF', lineHeight: 1.15, animation: 'galaFadeIn 0.7s ease-out 0.35s both', maxWidth: '100%' }}>
+                      {currentSlide.student.name}
+                    </h2>
+
+                    {(() => {
+                      const catKey: GalaCategoryTextKey =
+                        currentSlide.type === 'student_redacao'
+                          ? 'redacao'
+                          : currentSlide.type === 'student_adventure'
+                          ? 'adventure'
+                          : currentSlide.type === 'student_superacao'
+                          ? 'superacao'
+                          : 'melhores';
+                      const customSub = config.categoryTexts?.[catKey]?.subtitle?.trim();
+                      const customBody = config.categoryTexts?.[catKey]?.body?.trim();
+                      const def = DEFAULT_GALA_CATEGORY_TEXTS[catKey];
+                      return (
+                        <>
+                          <div style={{ fontSize: 'clamp(1.15rem, 1.9vw, 1.85rem)', color: '#A97B34', fontWeight: 600, letterSpacing: '0.05em', marginTop: '0.15rem', animation: 'galaFadeIn 0.7s ease-out 0.75s both' }}>
+                            {customSub || def.subtitle}
+                          </div>
+
+                          <p style={{ margin: 0, fontSize: 'clamp(0.95rem, 1.35vw, 1.3rem)', color: '#cbd5e1', fontWeight: 500, lineHeight: 1.5, maxWidth: '640px', animation: 'galaFadeIn 0.7s ease-out 1.05s both' }}>
+                            {customBody || def.body}
+                          </p>
+                        </>
+                      );
+                    })()}
+
+                    {/* Medalha Bronze / Prata / Ouro / Diamante + Certificado se Redação */}
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem', marginTop: '0.4rem', animation: 'galaFadeIn 0.7s ease-out 1.45s both' }}>
+                      <BestOfYearMedalBadge
+                        medalLabel={currentSlide.student.medalLabel}
+                        schoolName={config.schoolName}
+                        medalTitle={currentSlide.sectionTitle || config.melhoresTitle || 'Melhores do Ano'}
+                      />
+                      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                        {currentSlide.hasCertificate && (
+                          <div style={{ padding: '0.35rem 1rem', borderRadius: '999px', border: '1px solid rgba(250, 204, 21, 0.55)', background: 'rgba(234, 179, 8, 0.16)', color: '#fef08a', fontWeight: 700, fontSize: '0.9rem' }}>
+                            📜 + Certificado Oficial
+                          </div>
+                        )}
+                        {currentSlide.student.subject && (
+                          <div style={{ padding: '0.35rem 1rem', borderRadius: '999px', border: '1px solid rgba(56, 189, 248, 0.55)', background: 'rgba(56, 189, 248, 0.16)', color: '#bae6fd', fontWeight: 700, fontSize: '0.92rem' }}>
+                            Disciplina: {currentSlide.student.subject}
+                          </div>
+                        )}
+                        {currentSlide.student.boletimAverage && (
+                          <div style={{ padding: '0.35rem 1rem', borderRadius: '999px', border: '1px solid rgba(255,255,255,0.25)', color: '#e2e8f0', fontWeight: 600, fontSize: '0.95rem' }}>
+                            {currentSlide.type === 'student_redacao' ? 'Nota' : 'Média'}: {currentSlide.student.boletimAverage}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ marginTop: '1.5rem', color: '#A97B34', fontSize: '1.15rem', fontWeight: 500, letterSpacing: '0.08em' }}>
+                    Aguardando revelação...
+                  </div>
+                )}
+              </div>
+
+              {/* Foto em coluna dedicada à direita para nunca colidir com os textos */}
               {revealed && (
-                <div style={{ position: 'absolute', top: '5vh', right: '2vw', animation: 'galaFadeIn 1.0s ease-out 0.75s both' }}>
+                <div style={{ flexShrink: 0, alignSelf: 'flex-start', paddingTop: '5vh', animation: 'galaFadeIn 1.0s ease-out 0.75s both' }}>
                   <img
                     src={currentSlide.student.photoUrl}
                     alt={currentSlide.student.name}
                     onError={e => { e.currentTarget.src = createInitialsAvatarSvg(currentSlide.student!.name); }}
                     style={{
-                      width: 'clamp(155px, 16vw, 225px)',
-                      height: 'clamp(190px, 19.5vw, 270px)',
+                      width: 'clamp(130px, 15vw, 225px)',
+                      height: 'clamp(160px, 18.5vw, 270px)',
                       objectFit: 'cover',
                       objectPosition: '50% 15%',
                       borderRadius: '4px',
@@ -1248,75 +1357,6 @@ export default function GalaPresentation() {
                       background: '#1e293b',
                     }}
                   />
-                </div>
-              )}
-
-              {/* PARABÉNS! em Cinzel dourado claro */}
-              <div style={{ fontFamily: 'Cinzel, serif', fontSize: 'clamp(3.2rem, 5.8vw, 5.2rem)', color: '#F7E99C', fontWeight: 600, letterSpacing: '0.03em', animation: 'galaFadeIn 0.6s ease-out both' }}>
-                PARABÉNS!
-              </div>
-
-              {revealed ? (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.95rem', marginTop: '0.6rem', maxWidth: '720px' }}>
-                  {/* Nome em Great Vibes cursiva branco */}
-                  <h2 style={{ margin: 0, fontFamily: '"Great Vibes", cursive', fontSize: 'clamp(3.0rem, 5.4vw, 4.8rem)', fontWeight: 400, color: '#FFFFFF', lineHeight: 1.15, animation: 'galaFadeIn 0.7s ease-out 0.35s both' }}>
-                    {currentSlide.student.name}
-                  </h2>
-
-                  {(() => {
-                    const catKey: GalaCategoryTextKey =
-                      currentSlide.type === 'student_redacao'
-                        ? 'redacao'
-                        : currentSlide.type === 'student_adventure'
-                        ? 'adventure'
-                        : currentSlide.type === 'student_superacao'
-                        ? 'superacao'
-                        : 'melhores';
-                    const customSub = config.categoryTexts?.[catKey]?.subtitle?.trim();
-                    const customBody = config.categoryTexts?.[catKey]?.body?.trim();
-                    const def = DEFAULT_GALA_CATEGORY_TEXTS[catKey];
-                    return (
-                      <>
-                        <div style={{ fontSize: 'clamp(1.35rem, 2.2vw, 1.95rem)', color: '#A97B34', fontWeight: 600, letterSpacing: '0.05em', marginTop: '0.2rem', animation: 'galaFadeIn 0.7s ease-out 0.75s both' }}>
-                          {customSub || def.subtitle}
-                        </div>
-
-                        <p style={{ margin: 0, fontSize: 'clamp(1.05rem, 1.55vw, 1.38rem)', color: '#cbd5e1', fontWeight: 500, lineHeight: 1.55, animation: 'galaFadeIn 0.7s ease-out 1.05s both' }}>
-                          {customBody || def.body}
-                        </p>
-                      </>
-                    );
-                  })()}
-
-                  {/* Medalha Bronze / Prata / Ouro / Diamante + Certificado se Redação */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem', marginTop: '0.5rem', animation: 'galaFadeIn 0.7s ease-out 1.45s both' }}>
-                    <BestOfYearMedalBadge
-                      medalLabel={currentSlide.student.medalLabel}
-                      schoolName={config.schoolName}
-                      medalTitle={currentSlide.sectionTitle || config.melhoresTitle || 'Melhores do Ano'}
-                    />
-                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
-                      {currentSlide.hasCertificate && (
-                        <div style={{ padding: '0.35rem 1rem', borderRadius: '999px', border: '1px solid rgba(250, 204, 21, 0.55)', background: 'rgba(234, 179, 8, 0.16)', color: '#fef08a', fontWeight: 700, fontSize: '0.9rem' }}>
-                          📜 + Certificado Oficial
-                        </div>
-                      )}
-                      {currentSlide.student.subject && (
-                        <div style={{ padding: '0.35rem 1rem', borderRadius: '999px', border: '1px solid rgba(56, 189, 248, 0.55)', background: 'rgba(56, 189, 248, 0.16)', color: '#bae6fd', fontWeight: 700, fontSize: '0.92rem' }}>
-                          Disciplina: {currentSlide.student.subject}
-                        </div>
-                      )}
-                      {currentSlide.student.boletimAverage && (
-                        <div style={{ padding: '0.35rem 1rem', borderRadius: '999px', border: '1px solid rgba(255,255,255,0.25)', color: '#e2e8f0', fontWeight: 600, fontSize: '0.95rem' }}>
-                          {currentSlide.type === 'student_redacao' ? 'Nota' : 'Média'}: {currentSlide.student.boletimAverage}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div style={{ marginTop: '1.5rem', color: '#A97B34', fontSize: '1.15rem', fontWeight: 500, letterSpacing: '0.08em' }}>
-                  Aguardando revelação...
                 </div>
               )}
             </div>
@@ -1330,19 +1370,41 @@ export default function GalaPresentation() {
           const isHero = count <= 4;
           const isMedium = count > 4 && count <= 8;
           const isStandard = count > 8 && count <= 15;
+          const isFourRows = count > 15 && count <= 20;
           const cols =
             count <= 4 ? Math.max(1, count)
             : count <= 8 ? Math.min(4, count)
-            : count <= 15 ? 5
+            : count <= 20 ? 5
+            : count <= 24 ? 6
             : 7;
-          const photoSize = isHero ? 168 : isMedium ? 124 : isStandard ? 92 : 66;
+          const photoSizeCss = isHero
+            ? '168px'
+            : isMedium
+            ? '128px'
+            : isStandard
+            ? 'clamp(82px, 11vh, 118px)'
+            : isFourRows
+            ? 'clamp(72px, 9.6vh, 110px)'
+            : 'clamp(64px, 8.2vh, 92px)';
           const showMedalArt = count <= 12;
           const medalScale = isHero ? 0.92 : isMedium ? 0.78 : 0.68;
+          const gapPx = isHero ? 22 : isMedium ? 16 : isFourRows ? 14 : 11;
+          const topAnchored = count > 8;
 
           return (
-            <div style={{ width: '100%', height: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '1.6rem 2.4rem 2.6rem', boxSizing: 'border-box', zIndex: 5 }}>
-              <div style={{ textAlign: 'center', marginBottom: isHero ? '1.6rem' : isMedium ? '1.15rem' : '0.85rem', animation: 'galaFadeIn 0.6s ease-out both' }}>
-                <div style={{ fontFamily: 'Cinzel, serif', fontSize: isHero ? 'clamp(2.2rem, 3.8vw, 3.2rem)' : 'clamp(1.7rem, 3vw, 2.5rem)', fontWeight: 700, color: '#F7E99C', letterSpacing: '0.07em', textShadow: '0 4px 16px rgba(0,0,0,0.65)' }}>
+            <div style={{
+              width: '100%',
+              height: '100vh',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: topAnchored ? 'flex-start' : 'center',
+              padding: topAnchored ? '1.1rem 2.2rem 3.8rem' : '1.4rem 2.2rem 2.4rem',
+              boxSizing: 'border-box',
+              zIndex: 5,
+            }}>
+              <div style={{ textAlign: 'center', marginBottom: isHero ? '1.5rem' : isMedium ? '1.1rem' : '0.65rem', animation: 'galaFadeIn 0.6s ease-out both', flexShrink: 0 }}>
+                <div style={{ fontFamily: 'Cinzel, serif', fontSize: isHero ? 'clamp(2.2rem, 3.8vw, 3.2rem)' : 'clamp(1.85rem, 3.1vw, 2.6rem)', fontWeight: 700, color: '#F7E99C', letterSpacing: '0.07em', textShadow: '0 4px 16px rgba(0,0,0,0.65)' }}>
                   {(currentSlide.sectionTitle || 'PREMIAÇÃO').toUpperCase()}
                 </div>
                 {currentSlide.gridTotalPages && currentSlide.gridTotalPages > 1 && (
@@ -1355,12 +1417,13 @@ export default function GalaPresentation() {
               <div
                 style={{
                   width: '100%',
-                  maxWidth: isHero ? `${Math.min(1380, count * 330)}px` : '1480px',
-                  display: 'grid',
-                  gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-                  gap: isHero ? '1.4rem' : isMedium ? '1rem 1.15rem' : '0.6rem 0.7rem',
-                  alignContent: 'center',
-                  justifyItems: 'center',
+                  maxWidth: isHero ? `${Math.min(1380, count * 330)}px` : '1500px',
+                  margin: topAnchored ? 'auto 0' : undefined,
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  justifyContent: 'center',
+                  alignItems: 'stretch',
+                  gap: `${gapPx}px`,
                 }}
               >
                 {list.map((st, idx) => {
@@ -1377,16 +1440,17 @@ export default function GalaPresentation() {
                     <div
                       key={st.id}
                       style={{
-                        width: '100%',
+                        width: `calc((100% - ${(cols - 1) * gapPx}px) / ${cols})`,
+                        boxSizing: 'border-box',
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'center',
                         textAlign: 'center',
-                        padding: isHero ? '1.35rem 1rem' : isMedium ? '0.9rem 0.65rem' : '0.5rem 0.38rem',
-                        borderRadius: isHero ? '18px' : '12px',
-                        background: 'linear-gradient(180deg, rgba(15, 23, 42, 0.84) 0%, rgba(10, 15, 28, 0.92) 100%)',
-                        border: isHero ? `1.5px solid ${medalColor}99` : '1px solid rgba(212, 175, 55, 0.38)',
-                        boxShadow: isHero ? `0 14px 36px rgba(0,0,0,0.55), 0 0 24px ${medalColor}22` : '0 6px 18px rgba(0,0,0,0.4)',
+                        padding: isHero ? '1.35rem 1rem' : isMedium ? '0.95rem 0.65rem' : isFourRows ? 'clamp(0.55rem, 1vh, 0.85rem) 0.55rem' : '0.6rem 0.45rem',
+                        borderRadius: isHero ? '18px' : '14px',
+                        background: 'linear-gradient(180deg, rgba(15, 23, 42, 0.86) 0%, rgba(10, 15, 28, 0.94) 100%)',
+                        border: isHero ? `1.5px solid ${medalColor}99` : `1px solid ${medalColor}66`,
+                        boxShadow: isHero ? `0 14px 36px rgba(0,0,0,0.55), 0 0 24px ${medalColor}22` : `0 8px 20px rgba(0,0,0,0.45), 0 0 12px ${medalColor}18`,
                         animation: `galaFadeIn 0.45s ease-out ${Math.min(0.8, idx * 0.03)}s both`,
                       }}
                     >
@@ -1395,20 +1459,20 @@ export default function GalaPresentation() {
                         alt={shortName}
                         onError={e => { e.currentTarget.src = createInitialsAvatarSvg(st.name || 'Aluno'); }}
                         style={{
-                          width: `${photoSize}px`,
-                          height: `${photoSize}px`,
+                          width: photoSizeCss,
+                          height: photoSizeCss,
                           borderRadius: '50%',
                           objectFit: 'cover',
                           objectPosition: '50% 15%',
-                          border: `${isHero ? 4 : 2.5}px solid ${medalColor}`,
+                          border: `${isHero ? 4 : 3}px solid ${medalColor}`,
                           boxShadow: `0 6px 20px rgba(0,0,0,0.5), 0 0 14px ${medalColor}44`,
-                          marginBottom: isHero ? '0.75rem' : '0.4rem',
+                          marginBottom: isHero ? '0.75rem' : '0.45rem',
                         }}
                       />
                       <div style={{
                         fontFamily: isHero ? '"Great Vibes", cursive' : 'Montserrat, sans-serif',
                         fontWeight: isHero ? 400 : 700,
-                        fontSize: isHero ? 'clamp(1.75rem, 2.3vw, 2.25rem)' : isMedium ? '1.08rem' : isStandard ? '0.92rem' : '0.78rem',
+                        fontSize: isHero ? 'clamp(1.75rem, 2.3vw, 2.25rem)' : isMedium ? '1.1rem' : isStandard ? 'clamp(0.95rem, 1.15vw, 1.12rem)' : isFourRows ? 'clamp(0.88rem, 1.1vw, 1.05rem)' : '0.86rem',
                         color: '#FFFFFF',
                         lineHeight: 1.15,
                         whiteSpace: 'nowrap',
@@ -1419,7 +1483,7 @@ export default function GalaPresentation() {
                       }}>
                         {shortName}
                       </div>
-                      <div style={{ fontSize: isHero ? '0.95rem' : isMedium ? '0.82rem' : '0.7rem', color: '#cbd5e1', fontWeight: 600, marginTop: '0.18rem' }}>
+                      <div style={{ fontSize: isHero ? '0.95rem' : isMedium ? '0.82rem' : isFourRows ? 'clamp(0.72rem, 0.85vw, 0.84rem)' : '0.72rem', color: '#cbd5e1', fontWeight: 600, marginTop: '0.18rem' }}>
                         {st.className}{st.subject ? ` • ${st.subject}` : ''}
                       </div>
                       {showMedalArt ? (
@@ -1431,7 +1495,20 @@ export default function GalaPresentation() {
                           />
                         </div>
                       ) : (
-                        <div style={{ fontSize: '0.68rem', fontWeight: 700, color: medalColor, marginTop: '0.18rem' }}>
+                        <div style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.3rem',
+                          marginTop: '0.36rem',
+                          padding: '0.2rem 0.62rem',
+                          borderRadius: '999px',
+                          border: `1px solid ${medalColor}88`,
+                          background: `${medalColor}1f`,
+                          color: medalColor,
+                          fontSize: isFourRows ? 'clamp(0.72rem, 0.85vw, 0.82rem)' : '0.74rem',
+                          fontWeight: 700,
+                        }}>
+                          <Award size={14} />
                           {(st.medalLabel || 'Ouro').replace('Medalha de ', '')}
                         </div>
                       )}
@@ -1509,6 +1586,8 @@ export default function GalaPresentation() {
       >
         <button
           onClick={() => {
+            galaSyncChannelRef.current?.postMessage({ type: 'close_projector' });
+            try { projectorWinRef.current?.close(); } catch {}
             if (userData?.role !== 'student') {
               try { sessionStorage.setItem('admin_return_general_tab', 'gala'); } catch {}
               navigate('/admin');

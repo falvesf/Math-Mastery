@@ -141,6 +141,29 @@ class GalaSoundEngine {
     return this.musicPlaying;
   }
 
+  public fadeOutMusic(steps = 28, intervalMs = 65): Promise<void> {
+    this.switchToken++;
+    this.musicPlaying = false;
+    this.activeKey = null;
+    const promises: Promise<void>[] = [];
+    const seen = new Set<HTMLAudioElement>();
+    this.tracks.forEach(a => {
+      if (seen.has(a)) return;
+      seen.add(a);
+      if (!a.paused) {
+        promises.push(
+          this.fadeOutAndPause(a, steps, intervalMs).then(() => {
+            a.currentTime = 0;
+          })
+        );
+      } else {
+        this.clearFade(a);
+        a.currentTime = 0;
+      }
+    });
+    return Promise.all(promises).then(() => {});
+  }
+
   public stopMusic() {
     this.switchToken++;
     this.musicPlaying = false;
@@ -174,7 +197,7 @@ class GalaSoundEngine {
     this.fadeTimers.set(audio, timer);
   }
 
-  private fadeOutAndPause(audio: HTMLAudioElement): Promise<void> {
+  private fadeOutAndPause(audio: HTMLAudioElement, steps = 20, intervalMs = 50): Promise<void> {
     this.clearFade(audio);
     return new Promise(resolve => {
       const startVol = audio.volume;
@@ -185,7 +208,6 @@ class GalaSoundEngine {
         return;
       }
       let step = 0;
-      const steps = 20;
       const timer = window.setInterval(() => {
         step++;
         audio.volume = Math.max(0, startVol * (1 - step / steps));
@@ -195,7 +217,7 @@ class GalaSoundEngine {
           audio.pause();
           resolve();
         }
-      }, 50);
+      }, intervalMs);
       this.fadeTimers.set(audio, timer);
     });
   }
