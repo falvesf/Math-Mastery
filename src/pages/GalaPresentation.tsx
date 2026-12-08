@@ -438,6 +438,12 @@ export default function GalaPresentation() {
 
   const galaSyncChannelRef = useRef<BroadcastChannel | null>(null);
   const applyingRemoteSyncRef = useRef(false);
+  const lastSyncSigRef = useRef('');
+  const latestSyncStateRef = useRef({ currentIdx: 0, revealed: true, suspenseEnabled: true });
+  latestSyncStateRef.current = { currentIdx, revealed, suspenseEnabled };
+  const [projectorConnected, setProjectorConnected] = useState(false);
+  const [projectorFullscreenPrompt, setProjectorFullscreenPrompt] = useState(false);
+  const projectorWinRef = useRef<Window | null>(null);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -448,18 +454,47 @@ export default function GalaPresentation() {
       const msg = ev.data;
       if (!msg) return;
       if (msg.type === 'request_sync' && !isProjectorMode) {
-        ch.postMessage({ type: 'sync', currentIdx, revealed, suspenseEnabled });
+        setProjectorConnected(true);
+        const st = latestSyncStateRef.current;
+        ch.postMessage({ type: 'sync', ...st });
+      } else if (msg.type === 'projector_bye' && !isProjectorMode) {
+        setProjectorConnected(false);
       } else if (msg.type === 'sync') {
+        const st = latestSyncStateRef.current;
+        if (
+          msg.currentIdx === st.currentIdx &&
+          msg.revealed === st.revealed &&
+          msg.suspenseEnabled === st.suspenseEnabled
+        ) {
+          return;
+        }
         applyingRemoteSyncRef.current = true;
+        lastSyncSigRef.current = `${msg.currentIdx}|${msg.revealed}|${msg.suspenseEnabled}`;
         if (typeof msg.suspenseEnabled === 'boolean') setSuspenseEnabled(msg.suspenseEnabled);
         if (typeof msg.currentIdx === 'number') setCurrentIdx(msg.currentIdx);
         if (typeof msg.revealed === 'boolean') setRevealed(msg.revealed);
-        window.setTimeout(() => { applyingRemoteSyncRef.current = false; }, 60);
+        window.setTimeout(() => { applyingRemoteSyncRef.current = false; }, 40);
       }
     };
 
     if (isProjectorMode) {
       ch.postMessage({ type: 'request_sync' });
+      const onUnload = () => ch.postMessage({ type: 'projector_bye' });
+      window.addEventListener('beforeunload', onUnload);
+      // Tenta entrar automaticamente em tela cheia no monitor/projetor secundário
+      window.setTimeout(() => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {
+            setProjectorFullscreenPrompt(true);
+          });
+        }
+      }, 250);
+      return () => {
+        window.removeEventListener('beforeunload', onUnload);
+        ch.postMessage({ type: 'projector_bye' });
+        ch.close();
+        galaSyncChannelRef.current = null;
+      };
     }
 
     return () => {
@@ -469,7 +504,9 @@ export default function GalaPresentation() {
   }, [isProjectorMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (applyingRemoteSyncRef.current || !galaSyncChannelRef.current) return;
+    const sig = `${currentIdx}|${revealed}|${suspenseEnabled}`;
+    if (applyingRemoteSyncRef.current || !galaSyncChannelRef.current || sig === lastSyncSigRef.current) return;
+    lastSyncSigRef.current = sig;
     galaSyncChannelRef.current.postMessage({
       type: 'sync',
       currentIdx,
@@ -477,6 +514,42 @@ export default function GalaPresentation() {
       suspenseEnabled,
     });
   }, [currentIdx, revealed, suspenseEnabled]);
+
+  const openProjectorOnSecondScreen = useCallback(async () => {
+    const projUrl = `${window.location.origin}${window.location.pathname}?projector=1`;
+    let left = window.screen.availWidth || 1280;
+    let top = 0;
+    let width = window.screen.availWidth || 1280;
+    let height = window.screen.availHeight || 720;
+
+    try {
+      const winAny = window as any;
+      if (typeof winAny.getScreenDetails === 'function') {
+        const details = await winAny.getScreenDetails();
+        const screens: any[] = details?.screens || [];
+        const secondary = screens.find((s: any) => !s.isPrimary) || screens[0];
+        if (secondary) {
+          left = secondary.availLeft ?? secondary.left ?? left;
+          top = secondary.availTop ?? secondary.top ?? 0;
+          width = secondary.availWidth ?? secondary.width ?? width;
+          height = secondary.availHeight ?? secondary.height ?? height;
+        }
+      }
+    } catch {
+      // Fallback para extensão lateral padrão caso a permissão de telas não seja concedida
+    }
+
+    const features = `popup=yes,left=${left},top=${top},width=${width},height=${height},menubar=no,toolbar=no,location=no,status=no`;
+    const win = window.open(projUrl, 'GalaProjectorWindow', features);
+    if (win) {
+      projectorWinRef.current = win;
+      setProjectorConnected(true);
+      try {
+        win.moveTo(left, top);
+        win.resizeTo(width, height);
+      } catch {}
+    }
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -625,24 +698,27 @@ export default function GalaPresentation() {
       }}
     >
       {/* FUNDOS EXATOS DO POWERPOINT (VÍDEO DE LUZES EM LOOP NA CAMADA DE TRÁS + ARTE COM TRANSPARÊNCIA ACIMA) */}
+      {/* Na tela do operador, pausa a decodificação de vídeo quando a 2ª tela está aberta para evitar lentidão */}
       {isStageDark && (
         <>
-          <video
-            src="/gala/intro-lights.mp4"
-            autoPlay
-            loop
-            muted
-            playsInline
-            style={{
-              position: 'fixed',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              zIndex: 0,
-              pointerEvents: 'none',
-            }}
-          />
+          {(isProjectorMode || !projectorConnected) && (
+            <video
+              src="/gala/intro-lights.mp4"
+              autoPlay
+              loop
+              muted
+              playsInline
+              style={{
+                position: 'fixed',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                zIndex: 0,
+                pointerEvents: 'none',
+              }}
+            />
+          )}
           <div
             style={{
               position: 'fixed',
@@ -1261,6 +1337,32 @@ export default function GalaPresentation() {
         )}
       </div>
 
+      {isProjectorMode && projectorFullscreenPrompt && !document.fullscreenElement && (
+        <button
+          type="button"
+          onClick={() => {
+            document.documentElement.requestFullscreen?.().catch(() => {});
+            setProjectorFullscreenPrompt(false);
+          }}
+          style={{
+            position: 'fixed',
+            bottom: '18px',
+            right: '18px',
+            zIndex: 60,
+            padding: '0.55rem 0.95rem',
+            borderRadius: '10px',
+            border: '1px solid rgba(250,204,21,0.65)',
+            background: 'rgba(15,15,15,0.88)',
+            color: '#F7E99C',
+            fontWeight: 700,
+            fontSize: '0.82rem',
+            cursor: 'pointer',
+          }}
+        >
+          Clique aqui (ou F) para Tela Cheia no Telão
+        </button>
+      )}
+
       {/* BARRA SUPERIOR DE CONTROLES (APENAS NA TELA DO OPERADOR — OCULTA NA 2ª TELA / TELÃO) */}
       {!isProjectorMode && (
       <div
@@ -1294,14 +1396,11 @@ export default function GalaPresentation() {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(15,15,15,0.82)', padding: '0.35rem 0.65rem', borderRadius: '12px', border: '1px solid rgba(169,123,52,0.45)' }}>
           <button
-            onClick={() => {
-              const projUrl = `${window.location.origin}${window.location.pathname}?projector=1`;
-              window.open(projUrl, 'GalaProjectorWindow', 'width=1280,height=720');
-            }}
-            title="Abrir Telão Limpo (2ª Tela sem controles para o espectador)"
-            style={{ background: 'rgba(56,189,248,0.18)', border: '1px solid rgba(56,189,248,0.45)', color: '#7dd3fc', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.78rem', fontWeight: 700, padding: '0.32rem 0.6rem', borderRadius: '8px' }}
+            onClick={openProjectorOnSecondScreen}
+            title="Detectar projetor/TV conectada e abrir Telão Limpo em tela cheia na 2ª tela"
+            style={{ background: projectorConnected ? 'rgba(34,197,94,0.2)' : 'rgba(56,189,248,0.18)', border: projectorConnected ? '1px solid rgba(34,197,94,0.55)' : '1px solid rgba(56,189,248,0.45)', color: projectorConnected ? '#86efac' : '#7dd3fc', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.78rem', fontWeight: 700, padding: '0.32rem 0.6rem', borderRadius: '8px' }}
           >
-            <Monitor size={14} /> 2ª Tela
+            <Monitor size={14} /> {projectorConnected ? '2ª Tela Ativa' : '2ª Tela'}
           </button>
 
           <button
