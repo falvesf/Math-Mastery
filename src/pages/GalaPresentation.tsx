@@ -35,6 +35,7 @@ import {
 } from '../lib/gala';
 import { galaAudio } from '../lib/galaAudio';
 import { loadPreAuthorizedStudentsAsUsers, loadHiddenStudentIds } from '../lib/gradebook';
+import { formatFirstAndLastName } from '../lib/nameValidation';
 
 function ensureGalaFonts() {
   if (typeof document === 'undefined') return;
@@ -384,7 +385,7 @@ export default function GalaPresentation() {
   useEffect(() => {
     if (!currentSlide) return;
 
-    if (!isProjectorMode && currentIdx > 0) {
+    if (!isProjectorMode && (currentIdx > 0 || Boolean(onlyBlockParam))) {
       const targetTrack = currentSlide.musicKey || (currentSlide.moment === 2 ? 'melhores' : 'lendarios');
       galaAudio.playTrack(targetTrack);
       setMusicActive(galaAudio.isMusicPlaying());
@@ -647,6 +648,7 @@ export default function GalaPresentation() {
     currentSlide.type === 'intro_superacao' ||
     currentSlide.type === 'class_title_superacao' ||
     currentSlide.type === 'student_superacao' ||
+    currentSlide.type === 'award_grid_summary' ||
     currentSlide.type === 'closing_title' ||
     currentSlide.type === 'closing_thanks';
 
@@ -1316,6 +1318,100 @@ export default function GalaPresentation() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* GRADE COMPACTA (TODOS OS PREMIADOS JUNTOS NA TELA) */}
+        {currentSlide.type === 'award_grid_summary' && (
+          <div style={{ width: '100%', height: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start', padding: '1.8rem 2.4rem 2.8rem', boxSizing: 'border-box', zIndex: 5 }}>
+            <div style={{ textAlign: 'center', marginBottom: '0.85rem', animation: 'galaFadeIn 0.6s ease-out both' }}>
+              <div style={{ fontFamily: 'Cinzel, serif', fontSize: 'clamp(1.7rem, 3vw, 2.6rem)', fontWeight: 700, color: '#F7E99C', letterSpacing: '0.06em' }}>
+                {(currentSlide.sectionTitle || 'PREMIAÇÃO').toUpperCase()}
+              </div>
+              {currentSlide.gridTotalPages && currentSlide.gridTotalPages > 1 && (
+                <div style={{ fontSize: '0.85rem', color: '#D4AF37', fontWeight: 600, marginTop: '0.15rem' }}>
+                  Parte {currentSlide.gridPageIndex} de {currentSlide.gridTotalPages}
+                </div>
+              )}
+            </div>
+
+            {(() => {
+              const list = currentSlide.gridStudents || [];
+              const cols =
+                list.length <= 6 ? Math.max(2, list.length)
+                : list.length <= 12 ? 4
+                : list.length <= 18 ? 6
+                : 7;
+              const compact = list.length > 18;
+              return (
+                <div
+                  style={{
+                    width: '100%',
+                    maxWidth: '1480px',
+                    flex: 1,
+                    display: 'grid',
+                    gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                    gap: compact ? '0.55rem 0.65rem' : '0.85rem 1rem',
+                    alignContent: 'start',
+                    justifyItems: 'center',
+                  }}
+                >
+                  {list.map((st, idx) => {
+                    const medalLow = (st.medalLabel || '').toLowerCase();
+                    const medalColor = medalLow.includes('diamante')
+                      ? '#38bdf8'
+                      : medalLow.includes('prata')
+                      ? '#e2e8f0'
+                      : medalLow.includes('bronze')
+                      ? '#fb923c'
+                      : '#facc15';
+                    const shortName = formatFirstAndLastName(st.name);
+                    return (
+                      <div
+                        key={st.id}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          textAlign: 'center',
+                          padding: compact ? '0.45rem 0.35rem' : '0.65rem 0.5rem',
+                          borderRadius: '12px',
+                          background: 'rgba(15, 23, 42, 0.72)',
+                          border: '1px solid rgba(212, 175, 55, 0.38)',
+                          boxShadow: '0 6px 18px rgba(0,0,0,0.4)',
+                          animation: `galaFadeIn 0.45s ease-out ${Math.min(0.8, idx * 0.025)}s both`,
+                        }}
+                      >
+                        <img
+                          src={st.photoUrl}
+                          alt={shortName}
+                          onError={e => { e.currentTarget.src = createInitialsAvatarSvg(st.name || 'Aluno'); }}
+                          style={{
+                            width: compact ? '60px' : '78px',
+                            height: compact ? '60px' : '78px',
+                            borderRadius: '50%',
+                            objectFit: 'cover',
+                            border: `2px solid ${medalColor}`,
+                            marginBottom: '0.35rem',
+                          }}
+                        />
+                        <div style={{ fontWeight: 700, fontSize: compact ? '0.78rem' : '0.9rem', color: '#FFFFFF', lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
+                          {shortName}
+                        </div>
+                        <div style={{ fontSize: compact ? '0.68rem' : '0.75rem', color: '#94a3b8', marginTop: '0.12rem' }}>
+                          {st.className}
+                        </div>
+                        <div style={{ fontSize: compact ? '0.66rem' : '0.72rem', fontWeight: 700, color: medalColor, marginTop: '0.15rem' }}>
+                          {(st.medalLabel || 'Ouro').replace('Medalha de ', '')}
+                          {st.subject ? ` • ${st.subject}` : ''}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
         )}
 

@@ -10,6 +10,7 @@ import {
   type GalaMusicKey,
   type GalaSlide,
 } from './gala';
+import { formatFirstAndLastName } from './nameValidation';
 
 async function toRasterDataUrl(src?: string): Promise<string | null> {
   if (!src) return null;
@@ -385,6 +386,43 @@ export async function exportGalaToPptx(
           fontFace: 'Montserrat', fontSize: 11.5, color: 'E2E8F0', valign: 'top',
         });
       });
+      continue;
+    }
+
+    if (s.type === 'award_grid_summary') {
+      slide.background = { color: '0B101D' };
+      const titleText = `${(s.sectionTitle || 'PREMIAÇÃO').toUpperCase()}${s.gridTotalPages && s.gridTotalPages > 1 ? ` (${s.gridPageIndex}/${s.gridTotalPages})` : ''}`;
+      slide.addText(titleText, {
+        x: 0.5, y: 0.25, w: 12.33, h: 0.55,
+        align: 'center', fontFace: 'Montserrat', fontSize: 22, bold: true, color: 'F7E99C',
+      });
+      const list = s.gridStudents || [];
+      const cols = list.length <= 12 ? 4 : list.length <= 18 ? 6 : 7;
+      const cellW = 12.3 / cols;
+      const rows = Math.ceil(list.length / cols);
+      const cellH = Math.min(2.2, 6.2 / Math.max(1, rows));
+      for (let gIdx = 0; gIdx < list.length; gIdx++) {
+        const st = list[gIdx];
+        const col = gIdx % cols;
+        const row = Math.floor(gIdx / cols);
+        const x = 0.5 + col * cellW;
+        const y = 0.9 + row * cellH;
+        const photo = await getPhoto(st.photoUrl);
+        if (photo) {
+          const imgSize = Math.min(0.85, cellH * 0.48);
+          slide.addImage({ data: photo, x: x + (cellW - imgSize) / 2, y: y + 0.05, w: imgSize, h: imgSize });
+        }
+        const shortName = formatFirstAndLastName(st.name);
+        const subLine = `${st.className} • ${(st.medalLabel || 'Ouro').replace('Medalha de ', '')}${st.subject ? ` (${st.subject})` : ''}`;
+        slide.addText(shortName, {
+          x: x + 0.04, y: y + Math.min(0.92, cellH * 0.54), w: cellW - 0.08, h: 0.28,
+          align: 'center', fontFace: 'Montserrat', fontSize: 9.5, bold: true, color: 'FFFFFF',
+        });
+        slide.addText(subLine, {
+          x: x + 0.04, y: y + Math.min(1.18, cellH * 0.72), w: cellW - 0.08, h: 0.25,
+          align: 'center', fontFace: 'Montserrat', fontSize: 8, color: 'FDE68A',
+        });
+      }
       continue;
     }
 

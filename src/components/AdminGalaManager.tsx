@@ -1917,6 +1917,29 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                 </p>
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', alignItems: 'center' }}>
+              {(subSection === 'redacao' || subSection === 'adventure' || subSection === 'superacao') && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                  <label style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 'bold' }}>
+                    Modo de Exibição nos Slides
+                  </label>
+                  <select
+                    value={config.awardLayoutModes?.[subSection] || 'individual'}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        awardLayoutModes: {
+                          ...(prev.awardLayoutModes || {}),
+                          [subSection]: e.target.value as 'individual' | 'grid',
+                        },
+                      }))
+                    }
+                    style={{ padding: '0.42rem 0.65rem', borderRadius: '8px', border: '1px solid rgba(56,189,248,0.45)', background: 'rgba(0,0,0,0.45)', color: '#7dd3fc', fontSize: '0.8rem', fontWeight: 'bold' }}
+                  >
+                    <option value="individual">1 Aluno por Slide (Detalhado)</option>
+                    <option value="grid">Todos Juntos na Tela (Grade Compacta)</option>
+                  </select>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => handleStartPresentation(subSection as GalaProgramBlockId)}

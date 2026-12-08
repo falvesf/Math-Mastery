@@ -96,6 +96,7 @@ export interface GalaConfig {
   redacaoAwards?: Record<string, GalaBestStudentEntry>; // Concurso de Redação
   adventureAwards?: Record<string, GalaBestStudentEntry>; // Adventure School
   superacaoAwards?: Record<string, GalaBestStudentEntry>; // Superação
+  awardLayoutModes?: Partial<Record<'redacao' | 'adventure' | 'superacao', 'individual' | 'grid'>>;
   categoryTexts?: Partial<Record<GalaCategoryTextKey, GalaCategoryTextConfig>>;
   programOrder?: GalaProgramBlockId[];
   musicMoment1Url?: string;
@@ -173,6 +174,7 @@ export type GalaSlideType =
   | 'intro_superacao'
   | 'class_title_superacao'
   | 'student_superacao'
+  | 'award_grid_summary'
   | 'closing_title'
   | 'closing_thanks';
 
@@ -213,6 +215,9 @@ export interface GalaSlide {
   topStudents?: GalaStudentItem[];
   classTops?: GalaClassTopItem[];
   specialMedals?: GalaSpecialMedalEntry[];
+  gridStudents?: GalaStudentItem[];
+  gridPageIndex?: number;
+  gridTotalPages?: number;
 }
 
 const LOCAL_STORAGE_KEY_PREFIX = 'math_mastery_gala_config_';
@@ -823,16 +828,18 @@ export function buildGalaSlides(
     return [...list].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   };
 
-  // 1. Abertura Institucional
-  slides.push({
-    id: 'intro_school',
-    index: 0,
-    type: 'intro_school',
-    moment: 1,
-    transition: 'fade',
-    schoolName: config.schoolName || 'Escola Adventista de Ibiúna',
-    subtitle: 'Apresenta',
-  });
+  // 1. Abertura Institucional (exibida apenas na apresentação completa, pulada na visualização isolada por categoria)
+  if (!onlyBlock) {
+    slides.push({
+      id: 'intro_school',
+      index: 0,
+      type: 'intro_school',
+      moment: 1,
+      transition: 'fade',
+      schoolName: config.schoolName || 'Escola Adventista de Ibiúna',
+      subtitle: 'Apresenta',
+    });
+  }
 
   // Pré-computa Top Ranking de cada turma para que o bloco "top_ranking" funcione em qualquer posição da ordem
   const classTops: GalaClassTopItem[] = [];
@@ -877,7 +884,8 @@ export function buildGalaSlides(
     musicKey: GalaMusicKey,
     hasCertificate = false,
     awardOrderMode?: GalaBestOfYearOrderMode,
-    studentSortMode: GalaBestOfYearStudentSort = 'alpha'
+    studentSortMode: GalaBestOfYearStudentSort = 'alpha',
+    layoutMode: 'individual' | 'grid' = 'individual'
   ): boolean => {
     const entries = awardsMap || {};
     if (Object.keys(entries).length === 0) return false;
@@ -892,6 +900,45 @@ export function buildGalaSlides(
       sectionTitle,
       hasCertificate,
     });
+
+    if (layoutMode === 'grid') {
+      const gridItems: GalaStudentItem[] = [];
+      for (const cls of activeClasses) {
+        const inCls = studentsOnly
+          .filter(s => (s.classId === cls.id || s.classId === cls.name) && entries[s.uid])
+          .map(s => {
+            const entry = entries[s.uid];
+            return {
+              ...toItem(s, cls.name),
+              medalLabel: entry.medalLabel || 'Medalha de Ouro',
+              boletimAverage: entry.boletimAverage || '',
+              subject: entry.subject || '',
+            };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+        gridItems.push(...inCls);
+      }
+      if (gridItems.length === 0) return false;
+
+      const maxPerSlide = 28;
+      const totalPages = Math.max(1, Math.ceil(gridItems.length / maxPerSlide));
+      for (let p = 0; p < totalPages; p++) {
+        slides.push({
+          id: `grid_${idPrefix}_${p + 1}`,
+          index: 0,
+          type: 'award_grid_summary',
+          moment: 2,
+          musicKey,
+          transition: 'morph',
+          sectionTitle,
+          hasCertificate,
+          gridStudents: gridItems.slice(p * maxPerSlide, (p + 1) * maxPerSlide),
+          gridPageIndex: p + 1,
+          gridTotalPages: totalPages,
+        });
+      }
+      return true;
+    }
 
     const mode = awardOrderMode || 'class_desc';
 
@@ -1187,13 +1234,13 @@ export function buildGalaSlides(
       const added = appendAwardSection(config.bestOfYear, melhoresTitle, 'intro_melhores', 'class_title_melhores', 'student_melhor', 'melhores', 'melhores', false, config.bestOfYearOrderMode || 'class_desc', config.bestOfYearStudentSort || 'alpha');
       if (added) lastMusicKey = 'melhores';
     } else if (blockId === 'redacao') {
-      const added = appendAwardSection(config.redacaoAwards, redacaoTitle, 'intro_redacao', 'class_title_redacao', 'student_redacao', 'redacao', 'redacao', true);
+      const added = appendAwardSection(config.redacaoAwards, redacaoTitle, 'intro_redacao', 'class_title_redacao', 'student_redacao', 'redacao', 'redacao', true, undefined, 'alpha', config.awardLayoutModes?.redacao || 'individual');
       if (added) lastMusicKey = 'redacao';
     } else if (blockId === 'adventure') {
-      const added = appendAwardSection(config.adventureAwards, adventureTitle, 'intro_adventure', 'class_title_adventure', 'student_adventure', 'adventure', 'adventure', false);
+      const added = appendAwardSection(config.adventureAwards, adventureTitle, 'intro_adventure', 'class_title_adventure', 'student_adventure', 'adventure', 'adventure', false, undefined, 'alpha', config.awardLayoutModes?.adventure || 'individual');
       if (added) lastMusicKey = 'adventure';
     } else if (blockId === 'superacao') {
-      const added = appendAwardSection(config.superacaoAwards, superacaoTitle, 'intro_superacao', 'class_title_superacao', 'student_superacao', 'superacao', 'superacao', false);
+      const added = appendAwardSection(config.superacaoAwards, superacaoTitle, 'intro_superacao', 'class_title_superacao', 'student_superacao', 'superacao', 'superacao', false, undefined, 'alpha', config.awardLayoutModes?.superacao || 'individual');
       if (added) lastMusicKey = 'superacao';
     } else if (blockId === 'lendarios') {
       appendLendarios();
