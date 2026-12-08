@@ -47,6 +47,7 @@ import {
   resolveStudentPhoto,
   saveGalaConfig,
   saveGalaLocalAudio,
+  saveGalaStudentPhoto,
   sortClassesNaturally,
   type GalaAudioStorageKey,
   type GalaBestOfYearOrderMode,
@@ -384,7 +385,8 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
             savedGridScrollRef.current = awardGridRef.current.scrollTop;
           }
           const studentObj = studentsOnly.find(s => s.uid === studentId);
-          const normName = studentObj ? normalizeForComparison(studentObj.name || '') : '';
+          const studentName = studentObj?.name || studentId;
+          const normName = normalizeForComparison(studentName);
           const nextByName = { ...(latestConfigRef.current.customPhotosByName || {}) };
           if (normName) nextByName[normName] = dataUrl;
           const next: GalaConfig = {
@@ -395,7 +397,8 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
           latestConfigRef.current = next;
           setConfig(next);
           setSaveStatus('saving');
-          saveGalaConfig(latestTenantRef.current, next)
+          // Salva imediatamente no cofre individual de fotos (rápido e sem risco de sobrescrever)
+          saveGalaStudentPhoto(latestTenantRef.current, studentName, studentId, dataUrl)
             .then(ok => setSaveStatus(ok ? 'saved' : 'local'))
             .catch(() => setSaveStatus('local'));
         }

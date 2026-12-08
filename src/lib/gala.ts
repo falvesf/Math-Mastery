@@ -257,12 +257,140 @@ async function loadGalaConfigFromIdb(tenantId: string): Promise<Partial<GalaConf
   }
 }
 
+const GALA_PHOTOS_IDB_NAME = 'math_mastery_gala_photos_db';
+const GALA_PHOTOS_IDB_STORE = 'photos';
+
+function openPhotosDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(GALA_PHOTOS_IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(GALA_PHOTOS_IDB_STORE)) {
+        req.result.createObjectStore(GALA_PHOTOS_IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function savePhotoToIdb(tenantId: string, normName: string, dataUrl: string): Promise<void> {
+  try {
+    const db = await openPhotosDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(GALA_PHOTOS_IDB_STORE, 'readwrite');
+      tx.objectStore(GALA_PHOTOS_IDB_STORE).put(dataUrl, `${tenantId}::${normName}`);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {}
+}
+
+async function loadAllPhotosFromIdb(tenantId: string): Promise<Record<string, string>> {
+  try {
+    const db = await openPhotosDb();
+    return await new Promise<Record<string, string>>((resolve) => {
+      const result: Record<string, string> = {};
+      const prefix = `${tenantId}::`;
+      const tx = db.transaction(GALA_PHOTOS_IDB_STORE, 'readonly');
+      const req = tx.objectStore(GALA_PHOTOS_IDB_STORE).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve(result);
+          return;
+        }
+        const k = String(cursor.key || '');
+        if (k.startsWith(prefix) && typeof cursor.value === 'string') {
+          result[k.slice(prefix.length)] = cursor.value;
+        }
+        cursor.continue();
+      };
+      req.onerror = () => resolve(result);
+    });
+  } catch {
+    return {};
+  }
+}
+
+export async function saveGalaStudentPhoto(
+  tenantId: string,
+  studentName: string,
+  studentId: string,
+  dataUrl: string
+): Promise<boolean> {
+  if (!tenantId || !dataUrl) return false;
+  const normName = normalizeForComparison(studentName || '') || studentId;
+  await savePhotoToIdb(tenantId, normName, dataUrl);
+
+  const safeSlug = normName.replace(/[^a-z0-9]+/g, '_').slice(0, 60);
+  const docId = `photo_${tenantId.replace(/[^a-zA-Z0-9_-]/g, '_')}_${safeSlug}`;
+  try {
+    const { data: existing } = await supabase
+      .from('system_collections')
+      .select('id')
+      .eq('collection_name', 'gala_student_photos')
+      .eq('doc_id', docId)
+      .maybeSingle();
+
+    const payload = { normName, studentId, studentName, dataUrl, updatedAt: new Date().toISOString() };
+    if (existing?.id) {
+      const { error } = await supabase
+        .from('system_collections')
+        .update({ data: payload, tenant_id: tenantId })
+        .eq('id', existing.id);
+      if (error) throw error;
+    } else {
+      const { error } = await supabase
+        .from('system_collections')
+        .insert({
+          collection_name: 'gala_student_photos',
+          doc_id: docId,
+          tenant_id: tenantId,
+          data: payload,
+        });
+      if (error) throw error;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Erro ao salvar foto individual no Supabase:', err);
+    return false;
+  }
+}
+
+export async function loadGalaStudentPhotos(tenantId: string): Promise<Record<string, string>> {
+  if (!tenantId) return {};
+  const idbPhotos = await loadAllPhotosFromIdb(tenantId);
+  const merged: Record<string, string> = { ...idbPhotos };
+  try {
+    const { data, error } = await supabase
+      .from('system_collections')
+      .select('data')
+      .eq('collection_name', 'gala_student_photos')
+      .eq('tenant_id', tenantId);
+    if (!error && Array.isArray(data)) {
+      for (const row of data) {
+        const d = row.data as any;
+        if (d?.normName && d?.dataUrl) {
+          merged[d.normName] = d.dataUrl;
+          savePhotoToIdb(tenantId, d.normName, d.dataUrl);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Erro ao carregar fotos individuais da Gala:', err);
+  }
+  return merged;
+}
+
 export async function loadGalaConfig(tenantId: string, defaultSchoolName?: string, defaultMinXp?: number): Promise<GalaConfig> {
   const fallback = createDefaultGalaConfig(defaultSchoolName || 'Escola Adventista de Ibiúna', defaultMinXp || 10000);
   if (!tenantId) return fallback;
 
   const docId = `gala_${tenantId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-  const idbCached = await loadGalaConfigFromIdb(tenantId);
+  const [idbCached, individualPhotos] = await Promise.all([
+    loadGalaConfigFromIdb(tenantId),
+    loadGalaStudentPhotos(tenantId),
+  ]);
   let lsCached: Partial<GalaConfig> | null = null;
   try {
     const raw = localStorage.getItem(`${LOCAL_STORAGE_KEY_PREFIX}${tenantId}`);
@@ -275,6 +403,14 @@ export async function loadGalaConfig(tenantId: string, defaultSchoolName?: strin
     }
     return idbCached || lsCached;
   };
+
+  const attachPhotos = (cfg: GalaConfig): GalaConfig => ({
+    ...cfg,
+    customPhotosByName: {
+      ...(cfg.customPhotosByName || {}),
+      ...individualPhotos,
+    },
+  });
 
   try {
     const { data, error } = await supabase
@@ -289,13 +425,13 @@ export async function loadGalaConfig(tenantId: string, defaultSchoolName?: strin
       const remote = { ...fallback, ...(data.data as Partial<GalaConfig>) };
       const newestLocal = pickNewestLocal();
       if (newestLocal?.updatedAt && (!remote.updatedAt || newestLocal.updatedAt > remote.updatedAt)) {
-        return { ...fallback, ...newestLocal };
+        return attachPhotos({ ...fallback, ...newestLocal });
       }
       await saveGalaConfigToIdb(tenantId, remote);
       try {
         localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${tenantId}`, JSON.stringify(remote));
       } catch {}
-      return remote;
+      return attachPhotos(remote);
     }
   } catch (err) {
     console.warn('Erro ao carregar configuração da Gala do Supabase:', err);
@@ -303,10 +439,10 @@ export async function loadGalaConfig(tenantId: string, defaultSchoolName?: strin
 
   const newestLocal = pickNewestLocal();
   if (newestLocal) {
-    return { ...fallback, ...newestLocal };
+    return attachPhotos({ ...fallback, ...newestLocal });
   }
 
-  return fallback;
+  return attachPhotos(fallback);
 }
 
 export async function saveGalaConfig(tenantId: string, config: GalaConfig): Promise<boolean> {
