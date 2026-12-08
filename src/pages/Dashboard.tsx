@@ -33,7 +33,7 @@ import SchoolSelectorModal from '../components/SchoolSelectorModal';
 import ClassSelectorModal from '../components/ClassSelectorModal';
 import CustomThemeModal, { type CustomTheme } from '../components/CustomThemeModal';
 import { applyCustomTheme, applyFontPreset, applyFontScale } from '../lib/theme';
-import { loadPreAuthorizedStudentsAsUsers } from '../lib/gradebook';
+import { loadPreAuthorizedStudentsAsUsers, loadHiddenStudentIds } from '../lib/gradebook';
 import { validateCharacterName, normalizeForComparison, normalizeNameForMatch, formatFirstAndLastName } from '../lib/nameValidation';
 import { fetchModel3DById } from '../lib/model3d';
 import { fetchAiQuestFlavor } from '../lib/questAi';
@@ -1067,8 +1067,12 @@ export default function Dashboard() {
       const { data } = await usersQuery;
       if (data) {
         const loaded = data.map(d => mapUserToClient(d));
-        const preAuthUsers = await loadPreAuthorizedStudentsAsUsers(tenantId || '', loaded);
-        const merged = [...loaded, ...preAuthUsers];
+        const [preAuthUsers, hiddenIds] = await Promise.all([
+          loadPreAuthorizedStudentsAsUsers(tenantId || '', loaded),
+          loadHiddenStudentIds(tenantId || ''),
+        ]);
+        const hiddenSet = new Set(hiddenIds);
+        const merged = [...loaded, ...preAuthUsers].filter(u => !hiddenSet.has(u.uid));
         merged.sort((a, b) => (b.xp || 0) - (a.xp || 0));
         setAllStudents(merged);
       }

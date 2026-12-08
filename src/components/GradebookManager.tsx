@@ -24,7 +24,9 @@ import {
   loadClassGradebook, saveClassGradebook, loadEvaluationWeights, 
   exportGradebookToExcel,
   loadUserGradebookColumnPreferences, saveUserGradebookColumnPreferences,
-  loadPreAuthorizedStudentsAsUsers
+  loadPreAuthorizedStudentsAsUsers,
+  loadHiddenStudentIds, saveHiddenStudentIds,
+  findPotentialDuplicatePairs, type DuplicatePair
 } from '../lib/gradebook';
 // @ts-ignore
 import { DEFAULT_WEIGHTS, parseGradeValue } from '../lib/gradebook';
@@ -101,22 +103,39 @@ export default function GradebookManager({
   // Estado da planilha da turma atual
   const [gradebook, setGradebook] = useState<ClassGradebook | null>(null);
   const [preAuthStudents, setPreAuthStudents] = useState<UserData[]>([]);
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [duplicatesModalOpen, setDuplicatesModalOpen] = useState(false);
+  const [hiddenModalOpen, setHiddenModalOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const refreshPreAuthStudents = useCallback(async () => {
     if (!tenantId) {
       setPreAuthStudents([]);
+      setHiddenIds([]);
       return;
     }
-    const preList = await loadPreAuthorizedStudentsAsUsers(tenantId, students);
+    const [preList, hiddenList] = await Promise.all([
+      loadPreAuthorizedStudentsAsUsers(tenantId, students),
+      loadHiddenStudentIds(tenantId),
+    ]);
     setPreAuthStudents(preList);
+    setHiddenIds(hiddenList);
   }, [tenantId, students]);
 
   useEffect(() => {
     refreshPreAuthStudents();
   }, [refreshPreAuthStudents]);
 
-  const mergedStudents = useMemo(() => [...students, ...preAuthStudents], [students, preAuthStudents]);
+  const allCombinedStudents = useMemo(() => [...students, ...preAuthStudents], [students, preAuthStudents]);
+  const hiddenIdSet = useMemo(() => new Set(hiddenIds), [hiddenIds]);
+  const mergedStudents = useMemo(
+    () => allCombinedStudents.filter(s => !hiddenIdSet.has(s.uid)),
+    [allCombinedStudents, hiddenIdSet]
+  );
+  const hiddenStudentsList = useMemo(
+    () => allCombinedStudents.filter(s => hiddenIdSet.has(s.uid)).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    [allCombinedStudents, hiddenIdSet]
+  );
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved');
   const [weightsPanelOpen, setWeightsPanelOpen] = useState(false);
 
@@ -281,6 +300,77 @@ export default function GradebookManager({
       .filter(s => s.role === 'student' && s.classId === selectedClass)
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [mergedStudents, selectedClass]);
+
+  const duplicatePairs = useMemo<DuplicatePair[]>(
+    () => findPotentialDuplicatePairs(classStudents),
+    [classStudents]
+  );
+
+  const handleHideStudent = async (student: UserData) => {
+    if (!tenantId) return;
+    const ok = await showConfirm(
+      'Omitir aluno?',
+      `Deseja ocultar "${student.name}" da Planilha de Notas, Rankings e Premiação/Gala? (Você poderá restaurar depois em "Ocultos").`
+    );
+    if (!ok) return;
+    const next = Array.from(new Set([...hiddenIds, student.uid]));
+    setHiddenIds(next);
+    await saveHiddenStudentIds(tenantId, next);
+    showToast?.(`"${student.name}" ocultado da planilha e da premiação.`);
+  };
+
+  const handleRestoreStudent = async (uid: string) => {
+    if (!tenantId) return;
+    const next = hiddenIds.filter(id => id !== uid);
+    setHiddenIds(next);
+    await saveHiddenStudentIds(tenantId, next);
+    showToast?.('Aluno restaurado com sucesso.');
+  };
+
+  const handleConsolidatePair = async (keepStudent: UserData, discardStudent: UserData) => {
+    if (!tenantId || !selectedClass || !gradebook) return;
+    const keepRec: StudentGradeRecord = gradebook.grades[keepStudent.uid] || {
+      studentId: keepStudent.uid,
+      studentName: keepStudent.name,
+      b1: {},
+      b2: {},
+      b3: {},
+      b4: {},
+      baseXp: keepStudent.xp || 0,
+    };
+    const discRec = gradebook.grades[discardStudent.uid];
+    const mergeBim = (k?: BimesterGrades, d?: BimesterGrades): BimesterGrades => ({
+      p1: k?.p1 !== undefined && k?.p1 !== '' && k?.p1 !== null ? k.p1 : d?.p1,
+      p2: k?.p2 !== undefined && k?.p2 !== '' && k?.p2 !== null ? k.p2 : d?.p2,
+      tb1: k?.tb1 !== undefined && k?.tb1 !== '' && k?.tb1 !== null ? k.tb1 : d?.tb1,
+      tb2: k?.tb2 !== undefined && k?.tb2 !== '' && k?.tb2 !== null ? k.tb2 : d?.tb2,
+      extra: k?.extra !== undefined && k?.extra !== '' && k?.extra !== null ? k.extra : d?.extra,
+    });
+
+    const mergedRec: StudentGradeRecord = {
+      ...keepRec,
+      b1: mergeBim(keepRec.b1, discRec?.b1),
+      b2: mergeBim(keepRec.b2, discRec?.b2),
+      b3: mergeBim(keepRec.b3, discRec?.b3),
+      b4: mergeBim(keepRec.b4, discRec?.b4),
+      baseXp: Math.max(Number(keepRec.baseXp || 0), Number(discRec?.baseXp || 0), Number(keepStudent.xp || 0), Number(discardStudent.xp || 0)),
+    };
+
+    const updatedGb: ClassGradebook = {
+      ...gradebook,
+      grades: {
+        ...gradebook.grades,
+        [keepStudent.uid]: mergedRec,
+      },
+    };
+    setGradebook(updatedGb);
+    await saveClassGradebook(tenantId, selectedClass, updatedGb);
+
+    const nextHidden = Array.from(new Set([...hiddenIds, discardStudent.uid]));
+    setHiddenIds(nextHidden);
+    await saveHiddenStudentIds(tenantId, nextHidden);
+    showToast?.(`Notas consolidadas em "${keepStudent.name}" e duplicata ocultada!`);
+  };
 
   // Alunos filtrados por busca — aceita VÁRIAS palavras (todas precisam bater), sem acento.
   const filteredStudents = useMemo(() => {
@@ -865,6 +955,56 @@ export default function GradebookManager({
               <span className="hide-on-mobile">Ajustar XP Base</span>
             </button>
           )}
+
+          <button
+            onClick={() => setDuplicatesModalOpen(true)}
+            className="login-btn"
+            style={{
+              padding: '0.25rem 0.65rem',
+              fontSize: '0.75rem',
+              background: duplicatePairs.length > 0 ? 'rgba(245, 158, 11, 0.16)' : 'rgba(255,255,255,0.04)',
+              border: duplicatePairs.length > 0 ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid var(--border-glass)',
+              color: duplicatePairs.length > 0 ? '#fbbf24' : 'var(--text-secondary)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              cursor: 'pointer'
+            }}
+            title="Detectar e mesclar contas duplicadas do mesmo aluno nesta turma"
+          >
+            <Users size={13} />
+            <span className="hide-on-mobile">Duplicados</span>
+            {duplicatePairs.length > 0 && (
+              <span style={{ fontSize: '0.68rem', padding: '0.05rem 0.35rem', borderRadius: '999px', background: 'rgba(245,158,11,0.3)', color: '#fde68a', fontWeight: 'bold' }}>
+                {duplicatePairs.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setHiddenModalOpen(true)}
+            className="login-btn"
+            style={{
+              padding: '0.25rem 0.65rem',
+              fontSize: '0.75rem',
+              background: hiddenIds.length > 0 ? 'rgba(148, 163, 184, 0.15)' : 'rgba(255,255,255,0.04)',
+              border: '1px solid var(--border-glass)',
+              color: 'var(--text-secondary)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              cursor: 'pointer'
+            }}
+            title="Ver e restaurar alunos ocultados (que saíram da escola ou duplicados)"
+          >
+            <EyeOff size={13} />
+            <span className="hide-on-mobile">Ocultos</span>
+            {hiddenIds.length > 0 && (
+              <span style={{ fontSize: '0.68rem', padding: '0.05rem 0.35rem', borderRadius: '999px', background: 'rgba(255,255,255,0.12)', fontWeight: 'bold' }}>
+                {hiddenIds.length}
+              </span>
+            )}
+          </button>
 
           <button
             onClick={() => setColumnModalOpen(true)}
@@ -1564,6 +1704,27 @@ export default function GradebookManager({
                             Pré-aut.
                           </span>
                         )}
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => handleHideStudent(student)}
+                            title="Ocultar aluno (saiu da escola ou conta duplicada)"
+                            style={{
+                              background: 'transparent',
+                              border: 'none',
+                              color: 'var(--text-secondary)',
+                              opacity: 0.45,
+                              cursor: 'pointer',
+                              padding: '0.1rem',
+                              marginLeft: 'auto',
+                              flexShrink: 0,
+                              display: 'flex',
+                              alignItems: 'center',
+                            }}
+                          >
+                            <EyeOff size={12} />
+                          </button>
+                        )}
                       </div>
                     </td>
 
@@ -1831,6 +1992,119 @@ export default function GradebookManager({
         showAlert={showAlert}
         showConfirm={showConfirm}
       />
+
+      {duplicatesModalOpen && createPortal(
+        <div className="modal-overlay" style={{ zIndex: 115, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(8px)' }}>
+          <div className="glass-panel" style={{ maxWidth: '720px', width: '100%', maxHeight: '85vh', display: 'flex', flexDirection: 'column', padding: '1.35rem', borderRadius: '14px', border: '1px solid var(--border-glass)', background: 'var(--bg-card)', gap: '0.9rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 style={{ margin: 0, color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <Users size={18} /> Consolidar Duplicados — {selectedClass}
+                </h3>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  Mescla notas lançadas na planilha e oculta a conta redundante da planilha, rankings e premiação.
+                </p>
+              </div>
+              <button type="button" onClick={() => setDuplicatesModalOpen(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              {duplicatePairs.length === 0 ? (
+                <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                  Nenhum par duplicado detectado nesta turma!
+                </div>
+              ) : (
+                duplicatePairs.map((pair, idx) => {
+                  const aScore = (pair.a.xp || 0) + ((pair.a as any).isPreAuthorizedOnly ? 0 : 100000);
+                  const bScore = (pair.b.xp || 0) + ((pair.b as any).isPreAuthorizedOnly ? 0 : 100000);
+                  const defaultKeep = aScore >= bScore ? pair.a : pair.b;
+                  const defaultDiscard = defaultKeep.uid === pair.a.uid ? pair.b : pair.a;
+                  return (
+                    <div key={`${pair.a.uid}_${pair.b.uid}_${idx}`} style={{ padding: '0.85rem', borderRadius: '10px', border: '1px solid rgba(245,158,11,0.35)', background: 'rgba(245,158,11,0.06)', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                      <div style={{ fontSize: '0.74rem', color: '#fde68a', fontWeight: 'bold' }}>{pair.reason}</div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.55rem' }}>
+                        {[pair.a, pair.b].map(item => (
+                          <div key={item.uid} style={{ padding: '0.5rem 0.65rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: item.uid === defaultKeep.uid ? '1px solid #22c55e' : '1px solid var(--border-glass)' }}>
+                            <div style={{ fontWeight: 'bold', fontSize: '0.85rem' }}>{item.name}</div>
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                              {item.xp || 0} XP {(item as any).isPreAuthorizedOnly ? '• Pré-autorizado' : '• Conta ativa'}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleConsolidatePair(defaultKeep, defaultDiscard)}
+                          className="login-btn"
+                          style={{ padding: '0.4rem 0.8rem', fontSize: '0.78rem', background: '#22c55e', color: '#000', fontWeight: 'bold', border: 'none' }}
+                        >
+                          Manter "{defaultKeep.name.split(' ').slice(0, 2).join(' ')}" e Ocultar Duplicata
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleConsolidatePair(defaultDiscard, defaultKeep)}
+                          className="login-btn"
+                          style={{ padding: '0.4rem 0.8rem', fontSize: '0.78rem', background: 'rgba(255,255,255,0.08)', color: 'white', border: '1px solid var(--border-glass)' }}
+                        >
+                          Manter "{defaultDiscard.name.split(' ').slice(0, 2).join(' ')}"
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {hiddenModalOpen && createPortal(
+        <div className="modal-overlay" style={{ zIndex: 115, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(8px)' }}>
+          <div className="glass-panel" style={{ maxWidth: '580px', width: '100%', maxHeight: '80vh', display: 'flex', flexDirection: 'column', padding: '1.35rem', borderRadius: '14px', border: '1px solid var(--border-glass)', background: 'var(--bg-card)', gap: '0.85rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 style={{ margin: 0, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <EyeOff size={18} /> Alunos Ocultados ({hiddenStudentsList.length})
+                </h3>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                  Omitidos da Planilha de Notas, Rankings e Premiação/Gala.
+                </p>
+              </div>
+              <button type="button" onClick={() => setHiddenModalOpen(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+              {hiddenStudentsList.length === 0 ? (
+                <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                  Nenhum aluno ocultado no momento.
+                </div>
+              ) : (
+                hiddenStudentsList.map(st => (
+                  <div key={st.uid} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.55rem 0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid var(--border-glass)' }}>
+                    <div>
+                      <div style={{ fontWeight: 'bold', fontSize: '0.85rem' }}>{st.name}</div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{st.classId || 'Sem turma'} • {st.xp || 0} XP</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreStudent(st.uid)}
+                      className="login-btn"
+                      style={{ padding: '0.32rem 0.7rem', fontSize: '0.76rem', background: 'rgba(56,189,248,0.16)', color: '#7dd3fc', border: '1px solid rgba(56,189,248,0.4)' }}
+                    >
+                      Restaurar
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       <GradebookColumnModal
         isOpen={columnModalOpen}

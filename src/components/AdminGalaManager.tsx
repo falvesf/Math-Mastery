@@ -25,8 +25,12 @@ import type { UserData } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
 import { useDialog } from '../contexts/DialogContext';
 import { RANKS } from '../lib/ranks';
-import { loadPreAuthorizedStudentsAsUsers } from '../lib/gradebook';
+import { loadPreAuthorizedStudentsAsUsers, loadHiddenStudentIds } from '../lib/gradebook';
+import { normalizeForComparison } from '../lib/nameValidation';
+import { applyRumoAoMeritoPreset } from '../lib/rumoAoMeritoPreset';
+import * as XLSX from 'xlsx';
 import {
+  buildClassCodeDisplayMap,
   buildGalaSlides,
   createDefaultGalaConfig,
   createInitialsAvatarSvg,
@@ -42,7 +46,9 @@ import {
   resolveStudentPhoto,
   saveGalaConfig,
   saveGalaLocalAudio,
+  sortClassesNaturally,
   type GalaAudioStorageKey,
+  type GalaBestOfYearOrderMode,
   type GalaConfig,
   type GalaProgramBlockId,
 } from '../lib/gala';
@@ -97,11 +103,19 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   const [specialCustomName, setSpecialCustomName] = useState<string>('');
   const [specialSubtitle, setSpecialSubtitle] = useState<string>('');
 
-  // Form Importar / Cadastrar Alunos da Gala (4º ao 9º ano, sem login)
+  // Form Importar / Cadastrar Alunos da Gala (Educação Infantil ao EM, sem login)
   const [extraNameInput, setExtraNameInput] = useState('');
   const [extraClassInput, setExtraClassInput] = useState('4º ano');
   const [bulkImportText, setBulkImportText] = useState('');
   const [bulkDefaultClass, setBulkDefaultClass] = useState('4º ano');
+  const [xlsxPreviewGroups, setXlsxPreviewGroups] = useState<Array<{
+    rawCode: string;
+    displayName: string;
+    students: { name: string; className: string }[];
+    selected: boolean;
+    alreadyInSystemCount: number;
+  }> | null>(null);
+  const [xlsxFileName, setXlsxFileName] = useState('');
 
   const defaultLegendaryXp = useMemo(() => {
     const r = RANKS.find(rk => rk.name.toLowerCase().includes('lend'));
@@ -138,20 +152,43 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   }, [tenantId, tenant?.name, defaultLegendaryXp]);
 
   const [preAuthStudents, setPreAuthStudents] = useState<UserData[]>([]);
+  const [hiddenStudentIds, setHiddenStudentIds] = useState<string[]>([]);
+  const rumoAutoSeededRef = React.useRef(false);
 
   useEffect(() => {
     let active = true;
     if (!tenantId) {
       setPreAuthStudents([]);
+      setHiddenStudentIds([]);
       return;
     }
-    loadPreAuthorizedStudentsAsUsers(tenantId, students).then(list => {
-      if (active) setPreAuthStudents(list);
+    Promise.all([
+      loadPreAuthorizedStudentsAsUsers(tenantId, students),
+      loadHiddenStudentIds(tenantId),
+    ]).then(([list, hidden]) => {
+      if (active) {
+        setPreAuthStudents(list);
+        setHiddenStudentIds(hidden);
+      }
     });
     return () => { active = false; };
   }, [tenantId, students]);
 
-  const effectiveStudents = useMemo(() => [...students, ...preAuthStudents], [students, preAuthStudents]);
+  useEffect(() => {
+    if (loading || rumoAutoSeededRef.current) return;
+    if (Object.keys(config.bestOfYear || {}).length === 0) {
+      rumoAutoSeededRef.current = true;
+      const res = applyRumoAoMeritoPreset(config, [...students, ...preAuthStudents]);
+      setConfig(res.nextConfig);
+    } else {
+      rumoAutoSeededRef.current = true;
+    }
+  }, [loading, config, students, preAuthStudents]);
+
+  const effectiveStudents = useMemo(() => {
+    const hiddenSet = new Set(hiddenStudentIds);
+    return [...students, ...preAuthStudents].filter(s => !hiddenSet.has(s.uid));
+  }, [students, preAuthStudents, hiddenStudentIds]);
 
   const { mergedStudents, mergedClasses } = useMemo(
     () => mergeGalaClassesAndStudents(config, effectiveStudents, schoolClasses),
@@ -162,7 +199,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   const effectiveMinXp = useMemo(() => resolveLegendaryMinXp(config, RANKS), [config]);
 
   const sortedClasses = useMemo(
-    () => [...mergedClasses].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' })),
+    () => sortClassesNaturally(mergedClasses),
     [mergedClasses]
   );
 
@@ -416,6 +453,101 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     }));
     setBulkImportText('');
     showAlert(`${created.length} aluno(s) importado(s) para a Gala! Você já pode enviar a foto e selecioná-los nas abas de premiação.`);
+  };
+
+  const handleXlsxFileSelect = async (file?: File) => {
+    if (!file) return;
+    try {
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: 'array' });
+      const firstSheet = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<Record<string, any>>(firstSheet, { defval: '' });
+      if (!rows.length) {
+        showAlert('Planilha vazia', 'Não foram encontradas linhas na planilha selecionada.');
+        return;
+      }
+
+      const keys = Object.keys(rows[0] || {});
+      const findKey = (patterns: RegExp[]) => keys.find(k => patterns.some(p => p.test(normalizeForComparison(k))));
+      const codeKey = findKey([/^codigo da turma$/, /^codigo.*turma/, /^turma$/]) || keys[1] || '';
+      const nameKey = findKey([/^nome completo$/, /^nome do aluno$/, /^nome$/]) || keys[keys.length - 1] || '';
+
+      const rawCodes = rows.map(r => String(r[codeKey] || '').trim()).filter(Boolean);
+      const codeMap = buildClassCodeDisplayMap(rawCodes);
+
+      const existingStudentNames = new Set(
+        studentsOnly.map(s => `${normalizeForComparison(s.name)}|${normalizeForComparison(s.classId || '')}`)
+      );
+      const existingClassNames = new Set(
+        sortedClasses.map(c => normalizeForComparison(c.name))
+      );
+
+      const grouped = new Map<string, { rawCode: string; displayName: string; students: { name: string; className: string }[]; alreadyInSystemCount: number }>();
+
+      for (const r of rows) {
+        const rawCode = String(r[codeKey] || '').trim();
+        const studentName = String(r[nameKey] || '').trim();
+        if (!rawCode || !studentName) continue;
+        const displayName = codeMap[rawCode] || rawCode;
+        if (!grouped.has(rawCode)) {
+          grouped.set(rawCode, { rawCode, displayName, students: [], alreadyInSystemCount: 0 });
+        }
+        const entry = grouped.get(rawCode)!;
+        const sig = `${normalizeForComparison(studentName)}|${normalizeForComparison(displayName)}`;
+        if (existingStudentNames.has(sig)) {
+          entry.alreadyInSystemCount++;
+        } else if (!entry.students.some(s => normalizeForComparison(s.name) === normalizeForComparison(studentName))) {
+          entry.students.push({ name: studentName, className: displayName });
+        }
+      }
+
+      const list = Array.from(grouped.values())
+        .map(g => ({
+          ...g,
+          selected: !existingClassNames.has(normalizeForComparison(g.displayName)) && g.students.length > 0,
+        }))
+        .sort((a, b) => sortClassesNaturally([{ name: a.displayName }, { name: b.displayName }])[0].name === a.displayName ? -1 : 1);
+
+      setXlsxFileName(file.name);
+      setXlsxPreviewGroups(list);
+    } catch (err: any) {
+      showAlert('Erro ao ler planilha', err?.message || 'Não foi possível ler o arquivo selecionado.');
+    }
+  };
+
+  const confirmXlsxImport = () => {
+    if (!xlsxPreviewGroups) return;
+    const selectedGroups = xlsxPreviewGroups.filter(g => g.selected && g.students.length > 0);
+    if (selectedGroups.length === 0) {
+      showAlert('Nenhuma turma selecionada', 'Marque ao menos uma turma com novos alunos para importar.');
+      return;
+    }
+
+    const existingSet = new Set(
+      (config.extraStudents || []).map(s => `${normalizeForComparison(s.name)}|${normalizeForComparison(s.className)}`)
+    );
+    const toAdd: Array<{ id: string; name: string; className: string }> = [];
+    selectedGroups.forEach((g, gIdx) => {
+      g.students.forEach((st, sIdx) => {
+        const sig = `${normalizeForComparison(st.name)}|${normalizeForComparison(st.className)}`;
+        if (!existingSet.has(sig)) {
+          existingSet.add(sig);
+          toAdd.push({
+            id: `gala_st_${Date.now()}_${gIdx}_${sIdx}_${Math.random().toString(36).slice(2, 5)}`,
+            name: st.name,
+            className: st.className,
+          });
+        }
+      });
+    });
+
+    setConfig(prev => ({
+      ...prev,
+      extraStudents: [...(prev.extraStudents || []), ...toAdd],
+    }));
+    setXlsxPreviewGroups(null);
+    setXlsxFileName('');
+    showAlert(`${toAdd.length} aluno(s) de ${selectedGroups.length} turma(s) importado(s)! As turmas já estão disponíveis nas abas de premiação. Lembre-se de clicar em Salvar Configuração.`);
   };
 
   const removeExtraStudent = (studentId: string) => {
@@ -1030,21 +1162,120 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
             </div>
           </div>
 
-          {/* PAINEL DE IMPORTAÇÃO / CADASTRO DE ALUNOS (4º AO 9º ANO, SEM CONTA/LOGIN) */}
+          {/* PAINEL DE IMPORTAÇÃO / CADASTRO DE ALUNOS (EDUCAÇÃO INFANTIL AO EM, SEM LOGIN) */}
           <div className="glass-panel" style={{ gridColumn: '1 / -1', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.08rem', color: '#EFBD39', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                  <Users size={19} /> Importar / Cadastrar Alunos da Gala (4º ao 9º ano — Sem Login)
+                  <Users size={19} /> Importar / Cadastrar Alunos da Gala (Educação Infantil ao EM — Sem Login)
                 </h3>
                 <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
-                  Adicione alunos que não possuem conta no sistema (ex: 4º e 5º ano ou alunos que nunca logaram). Eles aparecem em todas as abas de premiação com opção de enviar a <strong>Foto Gala</strong>.
+                  Importe turmas da planilha XLSX oficial (ex.: <code>Relatório_de_alunos_por_turma.xlsx</code>) escolhendo quais séries trazer, ou cadastre manualmente. As turmas importadas aparecem automaticamente nas guias de premiação.
                 </p>
               </div>
-              <span style={{ fontSize: '0.82rem', color: '#38bdf8', fontWeight: 'bold' }}>
-                {(config.extraStudents || []).length} aluno(s) extra(s) cadastrado(s)
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <label className="login-btn" style={{ padding: '0.45rem 0.85rem', background: 'rgba(56, 189, 248, 0.16)', border: '1px solid rgba(56, 189, 248, 0.45)', color: '#7dd3fc', fontWeight: 'bold', fontSize: '0.82rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <Upload size={14} /> Importar Planilha XLSX / CSV
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    style={{ display: 'none' }}
+                    onChange={e => {
+                      handleXlsxFileSelect(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <span style={{ fontSize: '0.82rem', color: '#38bdf8', fontWeight: 'bold' }}>
+                  {(config.extraStudents || []).length} aluno(s) extra(s) cadastrado(s)
+                </span>
+              </div>
             </div>
+
+            {xlsxPreviewGroups && (
+              <div style={{ padding: '0.95rem', borderRadius: '10px', border: '1px solid rgba(56, 189, 248, 0.45)', background: 'rgba(15, 23, 42, 0.75)', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div>
+                    <div style={{ fontWeight: 'bold', fontSize: '0.92rem', color: '#7dd3fc' }}>
+                      Selecionar Turmas para Importar ({xlsxFileName})
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      Turmas novas já vêm pré-marcadas. Marque ou desmarque exatamente as turmas que deseja trazer:
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => setXlsxPreviewGroups(prev => prev ? prev.map(g => ({ ...g, selected: g.students.length > 0 })) : prev)}
+                      style={{ padding: '0.3rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(255,255,255,0.06)', color: 'white', fontSize: '0.76rem', cursor: 'pointer' }}
+                    >
+                      Marcar Todas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setXlsxPreviewGroups(prev => prev ? prev.map(g => ({ ...g, selected: false })) : prev)}
+                      style={{ padding: '0.3rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(255,255,255,0.06)', color: 'white', fontSize: '0.76rem', cursor: 'pointer' }}
+                    >
+                      Desmarcar Todas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setXlsxPreviewGroups(null)}
+                      style={{ padding: '0.3rem 0.65rem', borderRadius: '6px', border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.12)', color: '#fca5a5', fontSize: '0.76rem', cursor: 'pointer' }}
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '0.45rem', maxHeight: '260px', overflowY: 'auto' }}>
+                  {xlsxPreviewGroups.map(g => (
+                    <label
+                      key={g.rawCode}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        padding: '0.48rem 0.65rem',
+                        borderRadius: '8px',
+                        border: g.selected ? '1px solid #38bdf8' : '1px solid var(--border-glass)',
+                        background: g.selected ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255,255,255,0.03)',
+                        cursor: 'pointer',
+                        fontSize: '0.8rem',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={g.selected}
+                        onChange={() => setXlsxPreviewGroups(prev => prev ? prev.map(x => x.rawCode === g.rawCode ? { ...x, selected: !x.selected } : x) : prev)}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 'bold', color: g.selected ? '#bae6fd' : 'var(--text-primary)' }}>
+                          {g.displayName}
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                          {g.rawCode} • {g.students.length} novo(s){g.alreadyInSystemCount > 0 ? ` (${g.alreadyInSystemCount} já na lista)` : ''}
+                        </div>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                    {xlsxPreviewGroups.filter(g => g.selected).reduce((acc, g) => acc + g.students.length, 0)} aluno(s) selecionado(s)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={confirmXlsxImport}
+                    className="login-btn"
+                    style={{ padding: '0.5rem 0.95rem', background: '#22c55e', color: '#000', fontWeight: 'bold', fontSize: '0.83rem' }}
+                  >
+                    Importar Turmas Selecionadas
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
               <div style={{ padding: '0.85rem', borderRadius: '10px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.2)', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
@@ -1401,11 +1632,45 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
 
         return (
           <div className="glass-panel" style={{ padding: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            <div>
-              <h3 style={{ margin: 0, color: '#EFBD39' }}>{sectionTitle}</h3>
-              <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-                {sectionDesc}
-              </p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <div>
+                <h3 style={{ margin: 0, color: '#EFBD39' }}>{sectionTitle}</h3>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                  {sectionDesc}
+                </p>
+              </div>
+              {subSection === 'melhores' && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                    <label style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 'bold' }}>
+                      Ordem de Chamada nos Slides
+                    </label>
+                    <select
+                      value={config.bestOfYearOrderMode || 'class_desc'}
+                      onChange={e => setConfig(prev => ({ ...prev, bestOfYearOrderMode: e.target.value as GalaBestOfYearOrderMode }))}
+                      style={{ padding: '0.42rem 0.65rem', borderRadius: '8px', border: '1px solid rgba(239,189,57,0.45)', background: 'rgba(0,0,0,0.45)', color: '#FAC966', fontSize: '0.82rem', fontWeight: 'bold' }}
+                    >
+                      <option value="class_desc">Por Turma: Diamante → Ouro → Prata → Bronze (PDF)</option>
+                      <option value="class_asc">Por Turma: Bronze → Prata → Ouro → Diamante (Inverso)</option>
+                      <option value="medal_asc">Por Medalha (Todas as Séries): Bronze → Prata → Ouro → Diamante</option>
+                      <option value="medal_desc">Por Medalha (Todas as Séries): Diamante → Ouro → Prata → Bronze</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = applyRumoAoMeritoPreset(config, [...students, ...preAuthStudents]);
+                      setConfig(res.nextConfig);
+                      showAlert(`Lista Rumo ao Mérito (PDF) aplicada! ${res.totalConfigured} aluno(s) configurado(s) (${res.matchedExisting} já existente(s) no sistema, ${res.createdExtras} novo(s) cadastrado(s) sem duplicar). Clique em Salvar Configuração para gravar.`);
+                    }}
+                    className="login-btn"
+                    style={{ padding: '0.48rem 0.85rem', background: 'rgba(56,189,248,0.16)', border: '1px solid rgba(56,189,248,0.45)', color: '#7dd3fc', fontWeight: 'bold', fontSize: '0.8rem', alignSelf: 'flex-end' }}
+                    title="Aplicar/sincronizar alunos e medalhas do arquivo Média 1º,2º e 3ºBimestre.pdf sem duplicar existentes"
+                  >
+                    Sincronizar Lista PDF (Rumo ao Mérito)
+                  </button>
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '0.75rem', maxHeight: '540px', overflowY: 'auto', paddingRight: '0.25rem' }}>

@@ -896,3 +896,100 @@ export async function loadPreAuthorizedStudentsAsUsers(
     return [];
   }
 }
+
+export async function loadHiddenStudentIds(tenantId: string): Promise<string[]> {
+  if (!tenantId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('system_collections')
+      .select('data')
+      .eq('collection_name', 'hidden_students')
+      .eq('doc_id', tenantId)
+      .limit(1);
+    if (error || !data || data.length === 0) return [];
+    const ids = (data[0].data as any)?.ids;
+    return Array.isArray(ids) ? ids : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveHiddenStudentIds(tenantId: string, ids: string[]): Promise<boolean> {
+  if (!tenantId) return false;
+  try {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    const { data: existing } = await supabase
+      .from('system_collections')
+      .select('id')
+      .eq('collection_name', 'hidden_students')
+      .eq('doc_id', tenantId)
+      .limit(1);
+
+    const payload = { ids: uniqueIds, updatedAt: new Date().toISOString() };
+    if (existing && existing.length > 0) {
+      const { error } = await supabase
+        .from('system_collections')
+        .update({ data: payload, tenant_id: tenantId })
+        .eq('id', existing[0].id);
+      return !error;
+    } else {
+      const { error } = await supabase
+        .from('system_collections')
+        .insert({
+          collection_name: 'hidden_students',
+          doc_id: tenantId,
+          tenant_id: tenantId,
+          data: payload,
+        });
+      return !error;
+    }
+  } catch (err) {
+    console.error('Erro ao salvar alunos ocultos:', err);
+    return false;
+  }
+}
+
+const STOP_WORDS = new Set(['de', 'da', 'do', 'dos', 'das', 'e']);
+const getNameTokens = (name: string): string[] =>
+  normalizeForComparison(name)
+    .split(/\s+/)
+    .filter(t => t.length > 1 && !STOP_WORDS.has(t));
+
+export interface DuplicatePair {
+  a: UserData;
+  b: UserData;
+  reason: string;
+}
+
+export function findPotentialDuplicatePairs(students: UserData[]): DuplicatePair[] {
+  const pairs: DuplicatePair[] = [];
+  for (let i = 0; i < students.length; i++) {
+    for (let j = i + 1; j < students.length; j++) {
+      const a = students[i];
+      const b = students[j];
+      if ((a.classId || '') !== (b.classId || '')) continue;
+
+      const normA = normalizeForComparison(a.name || '');
+      const normB = normalizeForComparison(b.name || '');
+      if (!normA || !normB) continue;
+
+      if (normA === normB || levenshteinDist(normA, normB) <= 2) {
+        pairs.push({ a, b, reason: 'Nome idêntico ou grafia quase igual' });
+        continue;
+      }
+
+      const tokA = getNameTokens(a.name || '');
+      const tokB = getNameTokens(b.name || '');
+      if (tokA.length >= 2 && tokB.length >= 2) {
+        const [smaller, larger] = tokA.length <= tokB.length ? [tokA, tokB] : [tokB, tokA];
+        const allInLarger = smaller.every(t =>
+          larger.some(lt => lt === t || levenshteinDist(t, lt) <= 1)
+        );
+        if (allInLarger) {
+          pairs.push({ a, b, reason: 'Nome abreviado vs nome completo' });
+        }
+      }
+    }
+  }
+  return pairs;
+}

@@ -3,6 +3,7 @@ import type { UserData } from '../contexts/AuthContext';
 import type { RankDef } from './ranks';
 
 export type GalaOrderMode = 'alpha' | 'xp_desc';
+export type GalaBestOfYearOrderMode = 'class_desc' | 'class_asc' | 'medal_asc' | 'medal_desc';
 export type GalaProgramBlockId = 'melhores' | 'redacao' | 'adventure' | 'lendarios' | 'top_ranking' | 'especial';
 export type GalaAudioStorageKey = 'moment1' | 'moment2' | 'redacao' | 'adventure' | 'especial';
 export type GalaMusicKey = 'lendarios' | 'melhores' | 'redacao' | 'adventure' | 'especial';
@@ -48,6 +49,7 @@ export interface GalaConfig {
   adventureTitle?: string;
   legendaryMinXp: number; // 0 = usar o minXp da patente "Lendário"
   orderMode: GalaOrderMode;
+  bestOfYearOrderMode?: GalaBestOfYearOrderMode;
   suspenseMode: boolean;
   includedClassIds: string[]; // vazio = todas as turmas
   excludedLegendaryIds: string[]; // alunos excluídos manualmente do momento 1
@@ -86,6 +88,7 @@ export function createDefaultGalaConfig(schoolName = 'Colégio Adventista de Ibi
     adventureTitle: 'Adventure School',
     legendaryMinXp,
     orderMode: 'alpha',
+    bestOfYearOrderMode: 'class_desc',
     suspenseMode: true,
     includedClassIds: [],
     excludedLegendaryIds: [],
@@ -330,8 +333,136 @@ export function formatXpPtBr(xp: number): string {
   return Math.round(xp).toLocaleString('pt-BR');
 }
 
-function sortClassesNaturally<T extends { name: string }>(classes: T[]): T[] {
-  return [...classes].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
+function getClassSortWeight(name: string): [number, number, string] {
+  const lower = (name || '').toLowerCase().trim();
+  if (lower.includes('maternal')) return [0, 0, lower];
+  if (lower.includes('pré i') && !lower.includes('pré ii')) return [0, 1, lower];
+  if (lower.includes('pré ii')) return [0, 2, lower];
+  if (lower.includes('infantil')) return [0, 3, lower];
+  const emMatch = lower.match(/^(\d+)\s*[º°]?\s*em\b/);
+  if (emMatch) return [2, parseInt(emMatch[1], 10), lower];
+  const anoMatch = lower.match(/^(\d+)\s*[º°]?\s*ano\b/);
+  if (anoMatch) return [1, parseInt(anoMatch[1], 10), lower];
+  return [3, 999, lower];
+}
+
+export function sortClassesNaturally<T extends { name: string }>(classes: T[]): T[] {
+  return [...classes].sort((a, b) => {
+    const [ga, na, sa] = getClassSortWeight(a.name);
+    const [gb, nb, sb] = getClassSortWeight(b.name);
+    if (ga !== gb) return ga - gb;
+    if (na !== nb) return na - nb;
+    return sa.localeCompare(sb, 'pt-BR', { numeric: true, sensitivity: 'base' });
+  });
+}
+
+export function buildClassCodeDisplayMap(rawCodes: string[]): Record<string, string> {
+  const uniqueCodes = Array.from(new Set(rawCodes.map(c => (c || '').trim()).filter(Boolean)));
+  const shiftOrder = (s: string) => (s === 'MA' ? 0 : s === 'TA' ? 1 : s === 'NA' || s === 'NO' ? 2 : 3);
+
+  interface ParsedCode {
+    raw: string;
+    groupKey: string;
+    baseName: string;
+    explicitLetter: string;
+    shift: string;
+    isEm: boolean;
+  }
+
+  const parsed: ParsedCode[] = [];
+  const groups = new Map<string, ParsedCode[]>();
+
+  for (const raw of uniqueCodes) {
+    const upper = raw.toUpperCase().replace(/\s+/g, '');
+    let item: ParsedCode | null = null;
+
+    const einfa = upper.match(/^EINFA(\d{2})([A-Z])?(MA|TA|NA|NO)?$/);
+    if (einfa) {
+      const num = einfa[1];
+      const baseName = num === '03' ? 'Maternal' : num === '04' ? 'Pré I' : num === '05' ? 'Pré II' : `Infantil ${parseInt(num, 10)}`;
+      item = {
+        raw,
+        groupKey: `EINFA_${num}`,
+        baseName,
+        explicitLetter: einfa[2] || '',
+        shift: einfa[3] || '',
+        isEm: false,
+      };
+    }
+
+    const efund = !item ? upper.match(/^EFUND(\d{2})([A-Z])?(MA|TA|NA|NO)?$/) : null;
+    if (efund) {
+      const num = efund[1];
+      const baseName = `${parseInt(num, 10)}º ano`;
+      item = {
+        raw,
+        groupKey: `EFUND_${num}`,
+        baseName,
+        explicitLetter: efund[2] || '',
+        shift: efund[3] || '',
+        isEm: false,
+      };
+    }
+
+    const em = !item ? upper.match(/^EM(\d{2})(.*?)(MA|TA|NA|NO)?$/) : null;
+    if (em) {
+      const num = em[1];
+      const middle = em[2] || '';
+      const shift = em[3] || '';
+      let track = '';
+      let explicitLetter = '';
+      if (middle.length === 1) {
+        explicitLetter = middle;
+      } else if (middle.length === 2) {
+        track = middle;
+      } else if (middle.length >= 3) {
+        track = middle.slice(0, 2);
+        explicitLetter = middle.slice(2, 3);
+      }
+      const baseName = `${parseInt(num, 10)}º EM${track ? ' ' + track : ''}`;
+      item = {
+        raw,
+        groupKey: `EM_${num}_${track}`,
+        baseName,
+        explicitLetter,
+        shift,
+        isEm: true,
+      };
+    }
+
+    if (item) {
+      parsed.push(item);
+      if (!groups.has(item.groupKey)) groups.set(item.groupKey, []);
+      groups.get(item.groupKey)!.push(item);
+    }
+  }
+
+  const map: Record<string, string> = {};
+  for (const raw of uniqueCodes) {
+    map[raw] = raw;
+  }
+
+  for (const [, items] of groups.entries()) {
+    const sorted = [...items].sort((a, b) => {
+      const sa = shiftOrder(a.shift);
+      const sb = shiftOrder(b.shift);
+      if (sa !== sb) return sa - sb;
+      return a.raw.localeCompare(b.raw);
+    });
+
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    sorted.forEach((item, idx) => {
+      if (item.explicitLetter) {
+        map[item.raw] = `${item.baseName} ${item.explicitLetter}`;
+      } else if (sorted.length === 1 && !item.isEm) {
+        map[item.raw] = item.baseName;
+      } else {
+        map[item.raw] = `${item.baseName} ${letters[idx] || String(idx + 1)}`;
+      }
+    });
+  }
+
+  return map;
 }
 
 export function isStudentLegendary(student: UserData, minXp: number, config: GalaConfig): boolean {
@@ -481,6 +612,20 @@ export function buildGalaSlides(
   }
 
   // Helper para gerar blocos de premiação (Melhores/Destaques, Concurso de Redação, Adventure School)
+  const getMedalWeight = (label: string): number => {
+    const l = (label || '').toLowerCase();
+    if (l.includes('diamante')) return 4;
+    if (l.includes('ouro')) return 3;
+    if (l.includes('prata')) return 2;
+    if (l.includes('bronze')) return 1;
+    return 0;
+  };
+  const parseAvgNum = (val?: string): number => {
+    if (!val) return 0;
+    const n = parseFloat(String(val).replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  };
+
   const appendAwardSection = (
     awardsMap: Record<string, GalaBestStudentEntry> | undefined,
     sectionTitle: string,
@@ -489,7 +634,8 @@ export function buildGalaSlides(
     studentType: GalaSlideType,
     idPrefix: string,
     musicKey: GalaMusicKey,
-    hasCertificate = false
+    hasCertificate = false,
+    awardOrderMode?: GalaBestOfYearOrderMode
   ): boolean => {
     const entries = awardsMap || {};
     if (Object.keys(entries).length === 0) return false;
@@ -505,6 +651,100 @@ export function buildGalaSlides(
       hasCertificate,
     });
 
+    const mode = awardOrderMode || 'class_desc';
+
+    if (mode === 'medal_asc' || mode === 'medal_desc') {
+      const medalTiers = mode === 'medal_asc'
+        ? ['Medalha de Bronze', 'Medalha de Prata', 'Medalha de Ouro', 'Medalha de Diamante']
+        : ['Medalha de Diamante', 'Medalha de Ouro', 'Medalha de Prata', 'Medalha de Bronze'];
+      const classIndexMap = new Map(activeClasses.map((c, idx) => [c.id, idx]));
+
+      const allAwardItems: Array<{ cls: { id: string; name: string }; student: GalaStudentItem; weight: number }> = [];
+      for (const cls of activeClasses) {
+        const inCls = studentsOnly
+          .filter(s => (s.classId === cls.id || s.classId === cls.name) && entries[s.uid])
+          .map(s => {
+            const entry = entries[s.uid];
+            const medalLabel = entry.medalLabel || 'Medalha de Ouro';
+            return {
+              cls,
+              weight: getMedalWeight(medalLabel),
+              student: {
+                ...toItem(s, cls.name),
+                medalLabel,
+                boletimAverage: entry.boletimAverage || '',
+              },
+            };
+          });
+        allAwardItems.push(...inCls);
+      }
+
+      const assigned = new Set<string>();
+      for (const tierLabel of medalTiers) {
+        const tierWeight = getMedalWeight(tierLabel);
+        const tierList = allAwardItems
+          .filter(item => item.weight === tierWeight && !assigned.has(item.student.id))
+          .sort((a, b) => {
+            const ciA = classIndexMap.get(a.cls.id) ?? 999;
+            const ciB = classIndexMap.get(b.cls.id) ?? 999;
+            if (ciA !== ciB) return ciA - ciB;
+            const avgA = parseAvgNum(a.student.boletimAverage);
+            const avgB = parseAvgNum(b.student.boletimAverage);
+            if (avgA !== avgB) return mode === 'medal_asc' ? avgA - avgB : avgB - avgA;
+            return a.student.name.localeCompare(b.student.name, 'pt-BR');
+          });
+        if (tierList.length === 0) continue;
+        tierList.forEach(item => assigned.add(item.student.id));
+
+        slides.push({
+          id: `medal_${idPrefix}_${tierWeight}`,
+          index: 0,
+          type: classType,
+          moment: 2,
+          musicKey,
+          transition: 'morph',
+          classId: tierLabel,
+          className: tierLabel,
+          sectionTitle,
+          hasCertificate,
+        });
+
+        for (const item of tierList) {
+          slides.push({
+            id: `${idPrefix}_${item.cls.id}_${item.student.id}`,
+            index: 0,
+            type: studentType,
+            moment: 2,
+            musicKey,
+            transition: 'morph',
+            classId: item.cls.id,
+            className: item.cls.name,
+            sectionTitle,
+            hasCertificate,
+            student: item.student,
+          });
+        }
+      }
+
+      const remaining = allAwardItems.filter(item => !assigned.has(item.student.id));
+      for (const item of remaining) {
+        slides.push({
+          id: `${idPrefix}_${item.cls.id}_${item.student.id}`,
+          index: 0,
+          type: studentType,
+          moment: 2,
+          musicKey,
+          transition: 'morph',
+          classId: item.cls.id,
+          className: item.cls.name,
+          sectionTitle,
+          hasCertificate,
+          student: item.student,
+        });
+      }
+      return true;
+    }
+
     for (const cls of activeClasses) {
       const classAwardStudents = studentsOnly
         .filter(s => (s.classId === cls.id || s.classId === cls.name) && entries[s.uid])
@@ -516,7 +756,15 @@ export function buildGalaSlides(
             boletimAverage: entry.boletimAverage || '',
           };
         })
-        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+        .sort((a, b) => {
+          const wA = getMedalWeight(a.medalLabel || '');
+          const wB = getMedalWeight(b.medalLabel || '');
+          if (wA !== wB) return mode === 'class_asc' ? wA - wB : wB - wA;
+          const avgA = parseAvgNum(a.boletimAverage);
+          const avgB = parseAvgNum(b.boletimAverage);
+          if (avgA !== avgB) return mode === 'class_asc' ? avgA - avgB : avgB - avgA;
+          return a.name.localeCompare(b.name, 'pt-BR');
+        });
 
       if (classAwardStudents.length === 0) continue;
 
@@ -686,7 +934,7 @@ export function buildGalaSlides(
 
   for (const blockId of order) {
     if (blockId === 'melhores') {
-      const added = appendAwardSection(config.bestOfYear, melhoresTitle, 'intro_melhores', 'class_title_melhores', 'student_melhor', 'melhores', 'melhores', false);
+      const added = appendAwardSection(config.bestOfYear, melhoresTitle, 'intro_melhores', 'class_title_melhores', 'student_melhor', 'melhores', 'melhores', false, config.bestOfYearOrderMode || 'class_desc');
       if (added) lastMusicKey = 'melhores';
     } else if (blockId === 'redacao') {
       const added = appendAwardSection(config.redacaoAwards, redacaoTitle, 'intro_redacao', 'class_title_redacao', 'student_redacao', 'redacao', 'redacao', true);

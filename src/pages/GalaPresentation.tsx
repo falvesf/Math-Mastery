@@ -31,7 +31,7 @@ import {
   type GalaSlide,
 } from '../lib/gala';
 import { galaAudio } from '../lib/galaAudio';
-import { loadPreAuthorizedStudentsAsUsers } from '../lib/gradebook';
+import { loadPreAuthorizedStudentsAsUsers, loadHiddenStudentIds } from '../lib/gradebook';
 
 function ensureGalaFonts() {
   if (typeof document === 'undefined') return;
@@ -333,8 +333,12 @@ export default function GalaPresentation() {
 
         const classesList = (classesRes.data || []).map((c: any) => ({ id: c.id, name: c.name, color: c.color }));
         const usersList: UserData[] = (usersRes.data || []).map(mapUserToClient);
-        const preAuthUsers = await loadPreAuthorizedStudentsAsUsers(tenantId || '', usersList);
-        const mergedUsersList = [...usersList, ...preAuthUsers];
+        const [preAuthUsers, hiddenIds] = await Promise.all([
+          loadPreAuthorizedStudentsAsUsers(tenantId || '', usersList),
+          loadHiddenStudentIds(tenantId || ''),
+        ]);
+        const hiddenSet = new Set(hiddenIds);
+        const mergedUsersList = [...usersList, ...preAuthUsers].filter(u => !hiddenSet.has(u.uid));
 
         const deck = buildGalaSlides(cfg, mergedUsersList, classesList, RANKS);
         setSlides(deck);
