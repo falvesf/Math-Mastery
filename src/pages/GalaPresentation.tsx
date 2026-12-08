@@ -11,6 +11,7 @@ import {
   Minimize2,
   Monitor,
   Music,
+  SkipForward,
   Trophy,
   Volume2,
   VolumeX,
@@ -438,6 +439,12 @@ export default function GalaPresentation() {
     }
   }, [currentIdx]);
 
+  const skipNextSlide = useCallback(() => {
+    if (currentIdx + 2 < slides.length) {
+      setCurrentIdx(i => Math.min(slides.length - 1, i + 2));
+    }
+  }, [currentIdx, slides.length]);
+
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
@@ -862,7 +869,7 @@ export default function GalaPresentation() {
                   fontFamily: CLASS_FONT,
                   fontSize: currentSlide.type === 'class_title_lendarios' ? 'clamp(2.4rem, 4.4vw, 3.8rem)' : 'clamp(1.6rem, 4.2vh, 2.7rem)',
                   color: '#F7E99C',
-                  textShadow: '0 2px 10px rgba(0,0,0,0.4)',
+                  textShadow: '0 2px 4px rgba(0,0,0,0.95), 0 4px 14px rgba(0,0,0,0.88), 0 0 22px rgba(0,0,0,0.72)',
                   pointerEvents: 'none',
                   animation: 'galaFadeIn 0.85s ease-out 0.6s both',
                   transition: 'all 1.25s cubic-bezier(0.22, 1, 0.36, 1)',
@@ -929,6 +936,8 @@ export default function GalaPresentation() {
               fontFamily: CLASS_FONT,
               fontSize: isMoment2ClassSlide ? 'clamp(2.1rem, 3.6vw, 3.1rem)' : 'clamp(1.6rem, 4.2vh, 2.7rem)',
               color: '#F7E99C',
+              textShadow: '0 2px 4px rgba(0,0,0,0.96), 0 4px 14px rgba(0,0,0,0.92), 0 0 24px rgba(0,0,0,0.78)',
+              WebkitTextStroke: '0.6px rgba(10,10,14,0.65)',
               pointerEvents: 'none',
               animation: 'galaFadeIn 0.85s ease-out 0.6s both',
               transition: 'all 1.25s cubic-bezier(0.22, 1, 0.36, 1)',
@@ -1647,39 +1656,119 @@ export default function GalaPresentation() {
       </div>
       )}
 
-      {/* CONTROLES INFERIORES (OCULTOS NA 2ª TELA / TELÃO) */}
-      {!isProjectorMode && (
-      <div
-        style={{
-          position: 'fixed',
-          bottom: '22px',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 20,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.75rem',
-          opacity: showHud ? 1 : 0,
-          transition: 'opacity 0.35s ease',
-          pointerEvents: showHud ? 'auto' : 'none',
-        }}
-      >
-        <button
-          onClick={goPrev}
-          disabled={currentIdx === 0}
-          style={{ padding: '0.55rem 0.9rem', borderRadius: '999px', border: '1px solid rgba(169,123,52,0.5)', background: 'rgba(15,15,15,0.82)', color: currentIdx === 0 ? '#666' : '#F7E99C', cursor: currentIdx === 0 ? 'default' : 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
-        >
-          <ChevronLeft size={18} /> Anterior
-        </button>
+      {/* CONTROLES INFERIORES + PRÉVIA DO PRÓXIMO SLIDE (OCULTOS NA 2ª TELA / TELÃO) */}
+      {!isProjectorMode && (() => {
+        const nextSlide = slides[currentIdx + 1];
+        const canSkipNext = currentIdx + 2 < slides.length;
+        const nextLabel = (() => {
+          if (!nextSlide) return '';
+          if (nextSlide.student) {
+            const medal = nextSlide.student.medalLabel ? ` • ${nextSlide.student.medalLabel.replace('Medalha de ', '')}` : '';
+            return `${nextSlide.student.name} (${nextSlide.className || ''}${medal})`;
+          }
+          if (nextSlide.type === 'intro_school') return 'Abertura da Escola';
+          if (nextSlide.type === 'intro_lendarios') return 'Abertura — Os Lendários';
+          if (nextSlide.type.startsWith('intro_')) return `Abertura — ${nextSlide.sectionTitle || 'Premiação'}`;
+          if (nextSlide.type.startsWith('class_title_')) return `Título — ${nextSlide.className || ''}`;
+          if (nextSlide.type === 'class_highlights') return `Destaques — ${nextSlide.className || ''}`;
+          if (nextSlide.type === 'top_ranking_title' || nextSlide.type === 'top_ranking_summary') return 'Top Ranking';
+          if (nextSlide.type === 'special_medal_title' || nextSlide.type === 'special_medal_list') return 'Medalha Especial';
+          if (nextSlide.type === 'award_grid_summary') return `Grade — ${nextSlide.sectionTitle || 'Premiação'}`;
+          if (nextSlide.type === 'closing_thanks' || nextSlide.type === 'closing_title') return 'Encerramento';
+          return `Slide ${currentIdx + 2}`;
+        })();
 
-        <button
-          onClick={goNext}
-          style={{ padding: '0.55rem 1.25rem', borderRadius: '999px', border: 'none', background: 'linear-gradient(135deg, #EFBD39, #A97B34)', color: '#000', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.35rem', boxShadow: '0 4px 16px rgba(0,0,0,0.35)' }}
-        >
-          {!revealed ? 'Revelar Aluno' : currentIdx === slides.length - 1 ? 'Fim' : 'Próximo'} <ChevronRight size={18} />
-        </button>
-      </div>
-      )}
+        return (
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              bottom: '18px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 20,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '0.45rem',
+              opacity: showHud ? 1 : 0,
+              transition: 'opacity 0.35s ease',
+              pointerEvents: showHud ? 'auto' : 'none',
+              maxWidth: '92vw',
+            }}
+          >
+            {nextSlide && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  padding: '0.32rem 0.78rem',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(169,123,52,0.42)',
+                  background: 'rgba(10,12,18,0.88)',
+                  backdropFilter: 'blur(6px)',
+                  color: '#e2e8f0',
+                  fontSize: '0.78rem',
+                  boxShadow: '0 4px 14px rgba(0,0,0,0.45)',
+                  maxWidth: '100%',
+                }}
+              >
+                {nextSlide.student && (
+                  <img
+                    src={nextSlide.student.photoUrl}
+                    alt={nextSlide.student.name}
+                    onError={e => { e.currentTarget.src = createInitialsAvatarSvg(nextSlide.student?.name || 'Aluno'); }}
+                    style={{ width: '24px', height: '24px', borderRadius: '50%', objectFit: 'cover', objectPosition: '50% 15%', border: '1.5px solid #EFBD39', flexShrink: 0 }}
+                  />
+                )}
+                <span style={{ color: '#EFBD39', fontWeight: 700, flexShrink: 0 }}>Próximo:</span>
+                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {nextLabel}
+                </span>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+              <button
+                onClick={goPrev}
+                disabled={currentIdx === 0}
+                style={{ padding: '0.55rem 0.9rem', borderRadius: '999px', border: '1px solid rgba(169,123,52,0.5)', background: 'rgba(15,15,15,0.82)', color: currentIdx === 0 ? '#666' : '#F7E99C', cursor: currentIdx === 0 ? 'default' : 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
+              >
+                <ChevronLeft size={18} /> Anterior
+              </button>
+
+              <button
+                onClick={goNext}
+                style={{ padding: '0.55rem 1.25rem', borderRadius: '999px', border: 'none', background: 'linear-gradient(135deg, #EFBD39, #A97B34)', color: '#000', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.35rem', boxShadow: '0 4px 16px rgba(0,0,0,0.35)' }}
+              >
+                {!revealed ? 'Revelar Aluno' : currentIdx === slides.length - 1 ? 'Fim' : 'Próximo'} <ChevronRight size={18} />
+              </button>
+
+              <button
+                onClick={skipNextSlide}
+                disabled={!canSkipNext}
+                title={nextSlide ? `Pular "${nextLabel}" e ir direto para o seguinte` : 'Não há próximo slide para pular'}
+                style={{
+                  padding: '0.55rem 0.95rem',
+                  borderRadius: '999px',
+                  border: canSkipNext ? '1px solid rgba(248,113,113,0.55)' : '1px solid rgba(100,116,139,0.3)',
+                  background: canSkipNext ? 'rgba(127,29,29,0.55)' : 'rgba(15,15,15,0.6)',
+                  color: canSkipNext ? '#fecaca' : '#64748b',
+                  cursor: canSkipNext ? 'pointer' : 'default',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  fontSize: '0.84rem',
+                  fontWeight: 600,
+                }}
+              >
+                <SkipForward size={16} /> Pular próximo
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* DRAWER NAVEGADOR DE SEÇÕES */}
       {!isProjectorMode && showNavigator && (
