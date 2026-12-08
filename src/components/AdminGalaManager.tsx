@@ -267,20 +267,20 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     [slidesPreview]
   );
   const bestCount = useMemo(
-    () => slidesPreview.filter(s => s.type === 'student_melhor').length,
-    [slidesPreview]
+    () => studentsOnly.filter(s => !!config.bestOfYear[s.uid]).length,
+    [studentsOnly, config.bestOfYear]
   );
   const redacaoCount = useMemo(
-    () => slidesPreview.filter(s => s.type === 'student_redacao').length,
-    [slidesPreview]
+    () => studentsOnly.filter(s => !!(config.redacaoAwards || {})[s.uid]).length,
+    [studentsOnly, config.redacaoAwards]
   );
   const adventureCount = useMemo(
-    () => slidesPreview.filter(s => s.type === 'student_adventure').length,
-    [slidesPreview]
+    () => studentsOnly.filter(s => !!(config.adventureAwards || {})[s.uid]).length,
+    [studentsOnly, config.adventureAwards]
   );
   const superacaoCount = useMemo(
-    () => slidesPreview.filter(s => s.type === 'student_superacao').length,
-    [slidesPreview]
+    () => studentsOnly.filter(s => !!(config.superacaoAwards || {})[s.uid]).length,
+    [studentsOnly, config.superacaoAwards]
   );
 
   // Salvamento automático (debounced) sempre que houver qualquer alteração
