@@ -27,7 +27,7 @@ import { useDialog } from '../contexts/DialogContext';
 import { RANKS } from '../lib/ranks';
 import { loadPreAuthorizedStudentsAsUsers, loadHiddenStudentIds } from '../lib/gradebook';
 import { normalizeForComparison } from '../lib/nameValidation';
-import { applyRumoAoMeritoPreset } from '../lib/rumoAoMeritoPreset';
+import { applyRumoAoMeritoPreset, RUMO_AO_MERITO_LIST } from '../lib/rumoAoMeritoPreset';
 import * as XLSX from 'xlsx';
 import {
   buildClassCodeDisplayMap,
@@ -50,6 +50,7 @@ import {
   type GalaAudioStorageKey,
   type GalaBestOfYearOrderMode,
   type GalaBestOfYearStudentSort,
+  type GalaBestStudentEntry,
   type GalaConfig,
   type GalaProgramBlockId,
 } from '../lib/gala';
@@ -166,6 +167,8 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
   const rumoAutoSeededRef = React.useRef(false);
   const awardGridRef = React.useRef<HTMLDivElement | null>(null);
   const savedGridScrollRef = React.useRef<number | null>(null);
+  const awardDraftsRef = React.useRef<Record<string, Record<string, GalaBestStudentEntry>>>({});
+  const [selectedMedalFilter, setSelectedMedalFilter] = useState<'all' | 'diamante' | 'ouro' | 'prata' | 'bronze' | 'unselected'>('all');
 
   useEffect(() => {
     let active = true;
@@ -412,13 +415,24 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
     setConfig(prev => {
       const next = { ...(prev[awardKey] || {}) };
       if (next[student.uid]) {
+        if (!awardDraftsRef.current[awardKey]) awardDraftsRef.current[awardKey] = {};
+        awardDraftsRef.current[awardKey][student.uid] = { ...next[student.uid] };
         delete next[student.uid];
       } else {
-        next[student.uid] = {
-          studentId: student.uid,
-          medalLabel: 'Medalha de Ouro',
-          boletimAverage: '',
-        };
+        const savedDraft = awardDraftsRef.current[awardKey]?.[student.uid];
+        if (savedDraft) {
+          next[student.uid] = { ...savedDraft, studentId: student.uid };
+        } else {
+          const normName = normalizeForComparison(student.name || '');
+          const rumoMatch = awardKey === 'bestOfYear'
+            ? RUMO_AO_MERITO_LIST.find(r => normalizeForComparison(r.name) === normName)
+            : undefined;
+          next[student.uid] = {
+            studentId: student.uid,
+            medalLabel: rumoMatch?.medalLabel || 'Medalha de Ouro',
+            boletimAverage: rumoMatch?.boletimAverage || '',
+          };
+        }
       }
       return { ...prev, [awardKey]: next };
     });
@@ -1654,6 +1668,26 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
             ? 'Selecione os alunos que se destacaram no Projeto Adventure School e escolha a medalha de cada um.'
             : 'Marque os alunos que se destacaram, informe opcionalmente a média final, envie a Foto Gala e escolha a medalha de cada um.';
         const activeMap = config[awardKey] || {};
+        const getMedalKey = (label?: string): 'diamante' | 'ouro' | 'prata' | 'bronze' => {
+          const l = (label || '').toLowerCase();
+          if (l.includes('diamante')) return 'diamante';
+          if (l.includes('prata')) return 'prata';
+          if (l.includes('bronze')) return 'bronze';
+          return 'ouro';
+        };
+        const medalCounts = {
+          all: filteredStudents.length,
+          diamante: filteredStudents.filter(s => activeMap[s.uid] && getMedalKey(activeMap[s.uid].medalLabel) === 'diamante').length,
+          ouro: filteredStudents.filter(s => activeMap[s.uid] && getMedalKey(activeMap[s.uid].medalLabel) === 'ouro').length,
+          prata: filteredStudents.filter(s => activeMap[s.uid] && getMedalKey(activeMap[s.uid].medalLabel) === 'prata').length,
+          bronze: filteredStudents.filter(s => activeMap[s.uid] && getMedalKey(activeMap[s.uid].medalLabel) === 'bronze').length,
+          unselected: filteredStudents.filter(s => !activeMap[s.uid]).length,
+        };
+        const medalDisplayedStudents = filteredStudents.filter(s => {
+          if (selectedMedalFilter === 'all') return true;
+          if (selectedMedalFilter === 'unselected') return !activeMap[s.uid];
+          return !!activeMap[s.uid] && getMedalKey(activeMap[s.uid].medalLabel) === selectedMedalFilter;
+        });
 
         return (
           <div className="glass-panel" style={{ padding: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -1712,8 +1746,41 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
               )}
             </div>
 
+            {/* Guias de filtro por medalha dentro da série selecionada */}
+            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              {[
+                { id: 'all' as const, label: `Todos (${medalCounts.all})`, color: '#EFBD39', bg: 'rgba(239,189,57,0.16)' },
+                { id: 'diamante' as const, label: `Diamante (${medalCounts.diamante})`, color: '#38bdf8', bg: 'rgba(56,189,248,0.16)' },
+                { id: 'ouro' as const, label: `Ouro (${medalCounts.ouro})`, color: '#fbbf24', bg: 'rgba(251,191,36,0.16)' },
+                { id: 'prata' as const, label: `Prata (${medalCounts.prata})`, color: '#cbd5e1', bg: 'rgba(203,213,225,0.16)' },
+                { id: 'bronze' as const, label: `Bronze (${medalCounts.bronze})`, color: '#f97316', bg: 'rgba(249,115,22,0.16)' },
+                { id: 'unselected' as const, label: `Não marcados (${medalCounts.unselected})`, color: '#94a3b8', bg: 'rgba(148,163,184,0.14)' },
+              ].map(tab => {
+                const active = selectedMedalFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSelectedMedalFilter(tab.id)}
+                    style={{
+                      padding: '0.35rem 0.75rem',
+                      borderRadius: '999px',
+                      border: active ? `1px solid ${tab.color}` : '1px solid var(--border-glass)',
+                      background: active ? tab.bg : 'rgba(255,255,255,0.03)',
+                      color: active ? tab.color : 'var(--text-secondary)',
+                      fontWeight: active ? 'bold' : 'normal',
+                      fontSize: '0.8rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <div ref={awardGridRef} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '0.75rem', maxHeight: '540px', overflowY: 'auto', paddingRight: '0.25rem' }}>
-              {filteredStudents.map(st => {
+              {medalDisplayedStudents.map(st => {
                 const entry = activeMap[st.uid];
                 const isSelected = !!entry;
                 const clsName = sortedClasses.find(c => c.id === st.classId || c.name === st.classId)?.name || st.classId || 'Sem turma';
