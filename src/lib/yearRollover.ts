@@ -2,6 +2,7 @@ import { supabase } from './supabase';
 import { fetchStudentAchievementHistory, type AchievementItem } from './achievementHistory';
 import { getMinRankIndex, getRankForXp, initRanks, RANKS, resolveMinRankName } from './ranks';
 import type { ClassGradebook, GradebookWeights, StudentGradeRecord } from './gradebook';
+import { depositYearRolloverCoins } from './bank';
 
 export interface MemoryChestItem {
   chestItemId: string;
@@ -430,6 +431,12 @@ export async function executeTenantYearRollover(params: {
         await supabase.from('user_items').delete().eq('student_id', st.id);
       }
 
+      // Deposita as moedas atuais do aluno no Banco (sem cobrar manutenção até ele acessar/movimentar na patente Ouro)
+      const currentCoins = Number(st.coins || 0);
+      if (currentCoins > 0) {
+        await depositYearRolloverCoins(st.id, tenantId, currentCoins, closingYear);
+      }
+
       // Determina próxima turma (ou null se última série)
       let nextClass: string | null = st.class_id || null;
       if (st.class_id && promoByName.has(st.class_id)) {
@@ -444,6 +451,7 @@ export async function executeTenantYearRollover(params: {
         .update({
           class_id: nextClass,
           xp: 0,
+          coins: 0,
           rank: baseRank.name,
           hp: 3,
           distributed_stats: {},

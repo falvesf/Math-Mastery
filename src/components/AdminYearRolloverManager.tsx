@@ -165,8 +165,8 @@ export default function AdminYearRolloverManager({
         <div className="glass-panel" style={{ padding: '1rem', display: 'flex', gap: '0.7rem', alignItems: 'flex-start' }}>
           <RotateCcw size={20} color="#a855f7" style={{ flexShrink: 0, marginTop: '2px' }} />
           <div style={{ fontSize: '0.84rem' }}>
-            <strong>Patentes, XP & Atributos</strong>
-            <div style={{ color: 'var(--text-secondary)' }}>Todos os {studentCount} alunos voltam para 0 XP, Sem Patente e atributos zerados.</div>
+            <strong>Patentes, XP, Moedas & Atributos</strong>
+            <div style={{ color: 'var(--text-secondary)' }}>Os {studentCount} alunos voltam para 0 XP, Sem Patente e atributos zerados; moedas vão para o Banco (liberado em Ouro).</div>
           </div>
         </div>
         <div className="glass-panel" style={{ padding: '1rem', display: 'flex', gap: '0.7rem', alignItems: 'flex-start' }}>

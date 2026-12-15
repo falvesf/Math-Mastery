@@ -370,8 +370,8 @@ export default function MemoryChestsModal({
                                 <Award size={18} color="#b45309" />
                                 <div>
                                   <div style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>{ach.title}</div>
-                                  {ach.description && (
-                                    <div style={{ fontSize: '0.78rem', color: '#78350f' }}>{ach.description}</div>
+                                  {ach.subtitle && (
+                                    <div style={{ fontSize: '0.78rem', color: '#78350f' }}>{ach.subtitle}</div>
                                   )}
                                 </div>
                               </div>

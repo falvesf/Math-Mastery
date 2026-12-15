@@ -26,7 +26,9 @@ import AvatarCustomizationModal from '../components/AvatarCustomizationModal';
 import RanchModal from '../components/RanchModal';
 import MonsterBestiaryModal from '../components/MonsterBestiaryModal';
 import { getProfileAvatarState, hasProfanity } from '../lib/avatarState';
-import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2 } from 'lucide-react';
+import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2, Landmark } from 'lucide-react';
+import { isBankUnlockedForStudent } from '../lib/bank';
+import StudentBankView from '../components/StudentBankView';
 import { sessionCache, CACHE_KEYS, CACHE_TTL } from '../lib/sessionCache';
 import OnboardingModal from '../components/OnboardingModal';
 import SchoolSelectorModal from '../components/SchoolSelectorModal';
@@ -3167,6 +3169,15 @@ export default function Dashboard() {
               >
                 {currentRankIndex >= 5 ? <Hammer size={18} /> : <Lock size={16} />} <span className="tab-text">A Forja</span>
               </button>
+              {isBankUnlockedForStudent(userData?.xp || 0, userData?.classId) && (
+                <button
+                  onClick={() => setActiveTab('bank')}
+                  title="Banco Central Math Mastery"
+                  style={{ borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', background: activeTab === 'bank' ? '#10b981' : 'var(--bg-card)', color: activeTab === 'bank' ? '#022c22' : 'var(--text-primary)', border: activeTab === 'bank' ? 'none' : '1px solid rgba(16, 185, 129, 0.35)', cursor: 'pointer', fontWeight: 'bold', transition: 'all 0.2s', padding: '0.75rem 1rem', whiteSpace: 'nowrap' }}
+                >
+                  <Landmark size={18} /> <span className="tab-text">Banco</span>
+                </button>
+              )}
             </>
           )}
 
@@ -4110,6 +4121,14 @@ export default function Dashboard() {
               }}
             />
           </div>
+        )}
+
+        {activeTab === 'bank' && userData && isBankUnlockedForStudent(userData.xp || 0, userData.classId) && (
+          <StudentBankView
+            userData={userData}
+            tenantId={tenantId || ''}
+            onWalletUpdated={(newCoins) => updateUserDataLocally({ coins: newCoins })}
+          />
         )}
 
       </main>
