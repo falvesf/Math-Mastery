@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Building2, Coins, Dices, Home, Sparkles, Trophy, Users } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
-import { buildSingleSceneAvatar, triggerAvatarState, updateAvatarRigAnimation, type ThreeAvatarRig } from '../lib/threeAvatarBuilder';
+import {
+  THREE,
+  OrbitControls,
+  buildSingleSceneAvatar,
+  fetchMissionOrRandomMonsters,
+  loadMonsterRig,
+  loadRealPlayerAvatarRig,
+  triggerAvatarState,
+  updateAvatarRigAnimation,
+  type ThreeAvatarRig,
+} from '../lib/threeAvatarBuilder';
 import { supabase } from '../lib/supabase';
 
 interface BoardMonopoly3DGameProps {
   userData: UserData;
+  questId?: string | null;
+  isPvp?: boolean;
   roomId?: string | null;
   playerCount?: number; // até 4 jogadores
   onExit: () => void;
@@ -81,8 +91,181 @@ function getTileWorldPos(index: number): THREE.Vector3 {
   return new THREE.Vector3(half, 0.1, -half + (index - 18) * step);
 }
 
+function getTileRotationY(index: number): number {
+  if (index <= 6) return 0;
+  if (index <= 12) return -Math.PI / 2;
+  if (index <= 18) return Math.PI;
+  return Math.PI / 2;
+}
+
+function createBoardTileTexture(tile: BoardTile): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  const bgMap: Record<BoardTile['type'], string> = {
+    start: '#dcfce7',
+    property: '#f8fafc',
+    chance: '#fef3c7',
+    tax: '#fee2e2',
+    jail: '#e2e8f0',
+    parking: '#d1fae5',
+  };
+  ctx.fillStyle = bgMap[tile.type] || '#f8fafc';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Borda externa
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 248, 248);
+
+  // Faixa superior colorida
+  ctx.fillStyle = tile.color;
+  ctx.fillRect(8, 8, 240, 56);
+
+  const badgeMap: Record<BoardTile['type'], string> = {
+    start: 'PARTIDA',
+    property: 'PROPRIEDADE',
+    chance: 'SORTE / REVÉS',
+    tax: 'IMPOSTO',
+    jail: 'PRISÃO',
+    parking: 'FÉRIAS',
+  };
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badgeMap[tile.type], 128, 37);
+
+  // Nome da casa (quebra em até 2 linhas)
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 24px sans-serif';
+  const words = tile.name.split(' ');
+  let line1 = '';
+  let line2 = '';
+  for (const w of words) {
+    if ((line1 + ' ' + w).trim().length <= 14) {
+      line1 = (line1 + ' ' + w).trim();
+    } else {
+      line2 = (line2 + ' ' + w).trim();
+    }
+  }
+  if (line2) {
+    ctx.fillText(line1, 128, 114);
+    ctx.fillText(line2.slice(0, 16), 128, 146);
+  } else {
+    ctx.fillText(line1, 128, 128);
+  }
+
+  // Valor ou efeito na base
+  ctx.font = 'bold 26px sans-serif';
+  if (tile.type === 'property' && tile.price) {
+    ctx.fillStyle = '#059669';
+    ctx.fillText(`$${tile.price}`, 128, 212);
+  } else if (tile.type === 'start') {
+    ctx.fillStyle = '#15803d';
+    ctx.fillText('+200 MOEDAS', 128, 212);
+  } else if (tile.type === 'tax') {
+    ctx.fillStyle = '#dc2626';
+    ctx.fillText('-120 MOEDAS', 128, 212);
+  } else if (tile.type === 'chance') {
+    ctx.fillStyle = '#b45309';
+    ctx.fillText('TIRE CARTA', 128, 212);
+  } else if (tile.index === 18) {
+    ctx.fillStyle = '#334155';
+    ctx.fillText('1 RODADA', 128, 212);
+  } else {
+    ctx.fillStyle = '#475569';
+    ctx.fillText('LIVRE', 128, 212);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createCenterBoardTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#064e3b';
+  ctx.fillRect(0, 0, 512, 512);
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(24, 24, 464, 464);
+
+  ctx.save();
+  ctx.translate(256, 256);
+  ctx.rotate(-Math.PI / 8);
+  ctx.fillStyle = 'rgba(251,191,36,0.16)';
+  ctx.fillRect(-195, -58, 390, 116);
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(-195, -58, 390, 116);
+  ctx.fillStyle = '#fef3c7';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BANCO IMOBILIÁRIO', 0, -14);
+  ctx.fillStyle = '#fbbf24';
+  ctx.font = 'bold 22px sans-serif';
+  ctx.fillText('MATH MASTERY 3D', 0, 26);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createDieFaceMaterial(value: number): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 120, 120);
+
+  const pips: Record<number, [number, number][]> = {
+    1: [[64, 64]],
+    2: [[34, 34], [94, 94]],
+    3: [[34, 34], [64, 64], [94, 94]],
+    4: [[34, 34], [94, 34], [34, 94], [94, 94]],
+    5: [[34, 34], [94, 34], [64, 64], [34, 94], [94, 94]],
+    6: [[34, 28], [94, 28], [34, 64], [94, 64], [34, 100], [94, 100]],
+  };
+  ctx.fillStyle = value === 1 ? '#dc2626' : '#0f172a';
+  for (const [px, py] of pips[value] || pips[1]) {
+    ctx.beginPath();
+    ctx.arc(px, py, 11, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.25 });
+}
+
+function getDieRotationForValue(value: number): [number, number, number] {
+  // Ordem dos materiais do BoxGeometry: [+X=3, -X=4, +Y=1, -Y=6, +Z=2, -Z=5]
+  switch (value) {
+    case 1: return [0, 0, 0];
+    case 6: return [Math.PI, 0, 0];
+    case 2: return [-Math.PI / 2, 0, 0];
+    case 5: return [Math.PI / 2, 0, 0];
+    case 3: return [0, 0, Math.PI / 2];
+    case 4: return [0, 0, -Math.PI / 2];
+    default: return [0, 0, 0];
+  }
+}
+
 export default function BoardMonopoly3DGame({
   userData,
+  questId,
+  isPvp: isPvpProp = false,
   roomId,
   playerCount = 4,
   onExit,
@@ -90,6 +273,7 @@ export default function BoardMonopoly3DGame({
 }: BoardMonopoly3DGameProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const clampedCount = Math.max(2, Math.min(4, playerCount));
+  const isPvp = !!isPvpProp && !!roomId;
 
   const [tiles, setTiles] = useState<BoardTile[]>(() => INITIAL_TILES.map(t => ({ ...t })));
   const [players, setPlayers] = useState<BoardPlayer[]>(() => {
@@ -109,8 +293,8 @@ export default function BoardMonopoly3DGame({
     for (let i = 1; i < clampedCount; i++) {
       list.push({
         id: `cpu_${i}`,
-        name: `Bot ${i}`,
-        isCpu: !roomId,
+        name: isPvp ? `Jogador ${i + 1}` : `Monstro ${i}`,
+        isCpu: !isPvp,
         money: 1500,
         position: 0,
         skipTurns: 0,
@@ -128,13 +312,19 @@ export default function BoardMonopoly3DGame({
   const [pendingBuyTile, setPendingBuyTile] = useState<BoardTile | null>(null);
   const [winner, setWinner] = useState<BoardPlayer | null>(null);
 
-  const rigsRef = useRef<ThreeAvatarRig[]>([]);
+  const rigsRef = useRef<(ThreeAvatarRig | null)[]>([]);
   const diceRefs = useRef<[THREE.Mesh | null, THREE.Mesh | null]>([null, null]);
+  const diceTargetRef = useRef<[number, number]>([1, 1]);
   const housesGroupRef = useRef<THREE.Group | null>(null);
   const diceAnimRef = useRef(0);
+  const hopQueuesRef = useRef<THREE.Vector3[][]>([[], [], [], []]);
+  const hopAnimRef = useRef<({ from: THREE.Vector3; to: THREE.Vector3; elapsed: number; duration: number } | null)[]>([
+    null,
+    null,
+    null,
+    null,
+  ]);
   const roomChannelRef = useRef<any>(null);
-
-  const isPvp = !!roomId;
 
   // Sincronização PvP
   useEffect(() => {
@@ -193,42 +383,45 @@ export default function BoardMonopoly3DGame({
     dir.castShadow = true;
     scene.add(dir);
 
-    // Base verde central do tabuleiro
+    // Base verde central do tabuleiro com logotipo
     const centerBoard = new THREE.Mesh(
       new THREE.BoxGeometry(11.6, 0.25, 11.6),
-      new THREE.MeshStandardMaterial({ color: '#064e3b', roughness: 0.7 })
+      new THREE.MeshStandardMaterial({ map: createCenterBoardTexture(), roughness: 0.7 })
     );
     centerBoard.position.y = -0.15;
     centerBoard.receiveShadow = true;
     scene.add(centerBoard);
 
-    // 24 Casas 3D no perímetro
+    // 24 Casas 3D no perímetro com CanvasTexture descritiva
     INITIAL_TILES.forEach(t => {
       const pos = getTileWorldPos(t.index);
       const tileMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(1.52, 0.16, 1.52),
-        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.5 })
+        new THREE.BoxGeometry(1.54, 0.16, 1.54),
+        new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.55 })
       );
       tileMesh.position.set(pos.x, 0, pos.z);
       tileMesh.receiveShadow = true;
       scene.add(tileMesh);
 
-      const band = new THREE.Mesh(
-        new THREE.BoxGeometry(1.48, 0.06, 0.35),
-        new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.4 })
+      const topPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.5, 1.5),
+        new THREE.MeshStandardMaterial({ map: createBoardTileTexture(t), roughness: 0.45 })
       );
-      band.position.set(pos.x, 0.09, pos.z - 0.52);
-      scene.add(band);
+      topPlane.rotation.x = -Math.PI / 2;
+      topPlane.rotation.z = getTileRotationY(t.index);
+      topPlane.position.set(pos.x, 0.085, pos.z);
+      topPlane.receiveShadow = true;
+      scene.add(topPlane);
     });
 
-    // 2 Dados 3D no centro do tabuleiro
-    const dieGeo = new THREE.BoxGeometry(0.72, 0.72, 0.72);
-    const dieMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.25 });
-    const d1 = new THREE.Mesh(dieGeo, dieMat);
-    d1.position.set(-0.65, 0.4, 0);
+    // 2 Dados 3D com números/pips reais (1 a 6) no centro do tabuleiro
+    const dieGeo = new THREE.BoxGeometry(0.76, 0.76, 0.76);
+    const dieMaterials = [3, 4, 1, 6, 2, 5].map(v => createDieFaceMaterial(v));
+    const d1 = new THREE.Mesh(dieGeo, dieMaterials);
+    d1.position.set(-0.68, 0.42, 0);
     d1.castShadow = true;
-    const d2 = new THREE.Mesh(dieGeo, dieMat);
-    d2.position.set(0.65, 0.4, 0);
+    const d2 = new THREE.Mesh(dieGeo, dieMaterials);
+    d2.position.set(0.68, 0.42, 0);
     d2.castShadow = true;
     scene.add(d1, d2);
     diceRefs.current = [d1, d2];
@@ -237,25 +430,52 @@ export default function BoardMonopoly3DGame({
     scene.add(housesGroup);
     housesGroupRef.current = housesGroup;
 
-    // Cria até 4 Avatares como Pinos no Tabuleiro
-    const rigs: ThreeAvatarRig[] = players.map((p, idx) => {
-      const rig = buildSingleSceneAvatar(
-        idx === 0 ? userData.avatarConfig : { shirtColor: p.shirtColor, hairColor: '#1e293b' },
-        0.58
-      );
-      const startPos = getTileWorldPos(0);
-      const offset = [
-        [-0.3, -0.3],
-        [0.3, -0.3],
-        [-0.3, 0.3],
-        [0.3, 0.3],
-      ][idx];
-      rig.basePosition.set(startPos.x + offset[0], 0.1, startPos.z + offset[1]);
+    // Cria até 4 Avatares reais / Monstros como Pinos no Tabuleiro
+    let disposed = false;
+    rigsRef.current = new Array(clampedCount).fill(null);
+    const pawnOffsets = [
+      [-0.32, -0.32],
+      [0.32, -0.32],
+      [-0.32, 0.32],
+      [0.32, 0.32],
+    ];
+    const startPos = getTileWorldPos(0);
+
+    loadRealPlayerAvatarRig(userData, 1.1).then(rig => {
+      if (disposed) return;
+      rig.basePosition.set(startPos.x + pawnOffsets[0][0], 0.1, startPos.z + pawnOffsets[0][1]);
       rig.group.position.copy(rig.basePosition);
       scene.add(rig.group);
-      return rig;
+      rigsRef.current[0] = rig;
     });
-    rigsRef.current = rigs;
+
+    if (isPvp) {
+      for (let idx = 1; idx < clampedCount; idx++) {
+        const rig = buildSingleSceneAvatar({ shirtColor: players[idx].shirtColor, hairColor: '#1e293b' }, 1.1);
+        rig.basePosition.set(startPos.x + pawnOffsets[idx][0], 0.1, startPos.z + pawnOffsets[idx][1]);
+        rig.group.position.copy(rig.basePosition);
+        scene.add(rig.group);
+        rigsRef.current[idx] = rig;
+      }
+    } else {
+      fetchMissionOrRandomMonsters(questId, clampedCount - 1).then(async monsters => {
+        if (disposed) return;
+        setPlayers(prev =>
+          prev.map((pl, idx) => (idx > 0 && monsters[idx - 1] ? { ...pl, name: monsters[idx - 1].name } : pl))
+        );
+        for (let idx = 1; idx < clampedCount; idx++) {
+          const m = monsters[idx - 1];
+          const rig = m
+            ? await loadMonsterRig(m, 1.1)
+            : buildSingleSceneAvatar({ shirtColor: players[idx].shirtColor, hairColor: '#1e293b' }, 1.1);
+          if (disposed) return;
+          rig.basePosition.set(startPos.x + pawnOffsets[idx][0], 0.1, startPos.z + pawnOffsets[idx][1]);
+          rig.group.position.copy(rig.basePosition);
+          scene.add(rig.group);
+          rigsRef.current[idx] = rig;
+        }
+      });
+    }
 
     const onResize = () => {
       if (!el) return;
@@ -274,22 +494,62 @@ export default function BoardMonopoly3DGame({
       if (diceAnimRef.current > 0) {
         diceAnimRef.current -= dt;
         if (diceRefs.current[0]) {
-          diceRefs.current[0].rotation.x += dt * 16;
-          diceRefs.current[0].rotation.y += dt * 13;
-          diceRefs.current[0].position.y = 0.45 + Math.abs(Math.sin(elapsed * 18)) * 0.8;
+          diceRefs.current[0].rotation.x += dt * 18;
+          diceRefs.current[0].rotation.y += dt * 14;
+          diceRefs.current[0].position.y = 0.45 + Math.abs(Math.sin(elapsed * 18)) * 0.85;
         }
         if (diceRefs.current[1]) {
-          diceRefs.current[1].rotation.x -= dt * 14;
-          diceRefs.current[1].rotation.z += dt * 15;
-          diceRefs.current[1].position.y = 0.45 + Math.abs(Math.cos(elapsed * 18)) * 0.8;
+          diceRefs.current[1].rotation.x -= dt * 15;
+          diceRefs.current[1].rotation.z += dt * 17;
+          diceRefs.current[1].position.y = 0.45 + Math.abs(Math.cos(elapsed * 18)) * 0.85;
         }
       } else {
-        if (diceRefs.current[0]) diceRefs.current[0].position.y = 0.4;
-        if (diceRefs.current[1]) diceRefs.current[1].position.y = 0.4;
+        if (diceRefs.current[0]) {
+          const [rx, ry, rz] = getDieRotationForValue(diceTargetRef.current[0]);
+          diceRefs.current[0].rotation.set(rx, ry, rz);
+          diceRefs.current[0].position.y = 0.42;
+        }
+        if (diceRefs.current[1]) {
+          const [rx, ry, rz] = getDieRotationForValue(diceTargetRef.current[1]);
+          diceRefs.current[1].rotation.set(rx, ry, rz);
+          diceRefs.current[1].position.y = 0.42;
+        }
       }
 
-      rigsRef.current.forEach(rig => {
-        rig.group.position.lerp(rig.basePosition, Math.min(1, dt * 8));
+      // Animação dos pinos pulando casa por casa
+      rigsRef.current.forEach((rig, idx) => {
+        if (!rig) return;
+        let hop = hopAnimRef.current[idx];
+        if (!hop && hopQueuesRef.current[idx] && hopQueuesRef.current[idx].length > 0) {
+          const nextTarget = hopQueuesRef.current[idx].shift()!;
+          hop = {
+            from: rig.group.position.clone(),
+            to: nextTarget,
+            elapsed: 0,
+            duration: 0.155,
+          };
+          hopAnimRef.current[idx] = hop;
+          // Orienta avatar para direção do pulo
+          const dx = nextTarget.x - hop.from.x;
+          const dz = nextTarget.z - hop.from.z;
+          if (Math.hypot(dx, dz) > 0.05) {
+            rig.group.rotation.y = Math.atan2(dx, dz);
+          }
+        }
+
+        if (hop) {
+          hop.elapsed += dt;
+          const t = Math.min(1, hop.elapsed / hop.duration);
+          rig.group.position.lerpVectors(hop.from, hop.to, t);
+          rig.group.position.y = hop.to.y + Math.sin(t * Math.PI) * 0.62;
+          if (t >= 1) {
+            rig.group.position.copy(hop.to);
+            rig.basePosition.copy(hop.to);
+            hopAnimRef.current[idx] = null;
+          }
+        } else {
+          rig.group.position.lerp(rig.basePosition, Math.min(1, dt * 8));
+        }
         updateAvatarRigAnimation(rig, dt, elapsed);
       });
 
@@ -300,13 +560,14 @@ export default function BoardMonopoly3DGame({
     animId = requestAnimationFrame(animate);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
       controls.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clampedCount, isPvp, questId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Atualiza posição 3D dos pinos e casas construídas
   useEffect(() => {
@@ -371,15 +632,34 @@ export default function BoardMonopoly3DGame({
     }
 
     setRolling(true);
-    diceAnimRef.current = 0.75;
+    diceAnimRef.current = 0.68;
     const d1 = 1 + Math.floor(Math.random() * 6);
     const d2 = 1 + Math.floor(Math.random() * 6);
     const total = d1 + d2;
+    diceTargetRef.current = [d1, d2];
     setDiceValues([d1, d2]);
+
+    const oldPos = activePlayer.position;
+    const pawnOffsets = [
+      [-0.32, -0.32],
+      [0.32, -0.32],
+      [-0.32, 0.32],
+      [0.32, 0.32],
+    ];
+
+    // Após os dados pousarem, enfileira pulos casa por casa
+    window.setTimeout(() => {
+      const steps: THREE.Vector3[] = [];
+      for (let s = 1; s <= total; s++) {
+        const tileIdx = (oldPos + s) % tiles.length;
+        const tp = getTileWorldPos(tileIdx);
+        steps.push(new THREE.Vector3(tp.x + pawnOffsets[turnIndex][0], 0.1, tp.z + pawnOffsets[turnIndex][1]));
+      }
+      hopQueuesRef.current[turnIndex].push(...steps);
+    }, 680);
 
     window.setTimeout(() => {
       setRolling(false);
-      const oldPos = activePlayer.position;
       const newPos = (oldPos + total) % tiles.length;
       const passedStart = oldPos + total >= tiles.length;
       let newMoney = activePlayer.money + (passedStart ? 200 : 0);
@@ -451,7 +731,7 @@ export default function BoardMonopoly3DGame({
       }
       setTiles(nextTiles);
       setPlayers(nextPlayers);
-    }, 780);
+    }, 680 + total * 165 + 120);
   };
 
   // Turno automático da CPU

@@ -73,6 +73,7 @@ export interface ArcadeBeatEmUpProps {
   userData: UserData;
   initialStage?: ArcadeStageId;
   onExit: () => void;
+  onCampaignComplete?: () => void;
 }
 
 interface BossTemplate {
@@ -454,7 +455,7 @@ function makeSportsCarMesh(): {
   return { group, bodyMesh, hoodMesh, applyDamageVisual };
 }
 
-export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_streets', onExit }: ArcadeBeatEmUpProps) {
+export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_streets', onExit, onCampaignComplete }: ArcadeBeatEmUpProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [stageId, setStageId] = useState<ArcadeStageId>(initialStage);
 
@@ -965,6 +966,9 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
   };
 
   const persistCurrentRunToRanking = (completedCampaign: boolean) => {
+    if (completedCampaign) {
+      onCampaignComplete?.();
+    }
     if (!userData?.uid || scoreRef.current <= 0) return;
     const stMeta = getStageMeta(stageId);
     saveArcadeScoreRecord({

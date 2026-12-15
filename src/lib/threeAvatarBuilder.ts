@@ -1,4 +1,16 @@
-import * as THREE from 'three';
+// @ts-ignore - Three do skinview3d (0.156) para compartilhar a mesma instância com PlayerObject
+import * as THREE from 'skinview3d/node_modules/three';
+// @ts-ignore
+import { OrbitControls } from 'skinview3d/node_modules/three/examples/jsm/controls/OrbitControls.js';
+// @ts-ignore
+import { GLTFLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
+import { generateMinecraftSkinUrl } from './SkinGenerator';
+import { fetchEquippedItems } from './equippedItems';
+import { attachEquippedItemsToPlayer } from '../components/VoxelArena3D';
+import { supabase } from './supabase';
+import type { UserData } from '../contexts/AuthContext';
+
+export { THREE, OrbitControls };
 
 export interface SimpleAvatarAppearance {
   skinColor?: string;
@@ -11,17 +23,49 @@ export interface SimpleAvatarAppearance {
 
 export interface ThreeAvatarRig {
   group: THREE.Group;
-  head: THREE.Group;
-  body: THREE.Mesh;
-  leftArm: THREE.Group;
-  rightArm: THREE.Group;
-  leftLeg: THREE.Group;
-  rightLeg: THREE.Group;
+  head?: THREE.Object3D;
+  leftArm?: THREE.Object3D;
+  rightArm?: THREE.Object3D;
+  leftLeg?: THREE.Object3D;
+  rightLeg?: THREE.Object3D;
   handAnchor: THREE.Group;
   stunStars: THREE.Group;
   state: 'idle' | 'celebrate' | 'stunned' | 'walk';
   stateTimer: number;
   basePosition: THREE.Vector3;
+}
+
+function attachStunStars(root: THREE.Object3D, yHeight: number): THREE.Group {
+  const stunStars = new THREE.Group();
+  stunStars.position.y = yHeight;
+  stunStars.visible = false;
+  const starMat = new THREE.MeshStandardMaterial({
+    color: '#facc15',
+    emissive: '#eab308',
+    emissiveIntensity: 0.8,
+  });
+  for (let i = 0; i < 4; i++) {
+    const angle = (i / 4) * Math.PI * 2;
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), starMat);
+    star.position.set(Math.cos(angle) * 0.55, 0, Math.sin(angle) * 0.55);
+    stunStars.add(star);
+  }
+  root.add(stunStars);
+  return stunStars;
+}
+
+function fitToTargetHeight(obj: THREE.Object3D, targetHeight: number) {
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  if (size.y > 0.001) {
+    const s = targetHeight / size.y;
+    obj.scale.multiplyScalar(s);
+  }
+  obj.updateMatrixWorld(true);
+  const box2 = new THREE.Box3().setFromObject(obj);
+  obj.position.y -= box2.min.y;
 }
 
 export function buildSingleSceneAvatar(appearance?: SimpleAvatarAppearance, scale = 1): ThreeAvatarRig {
@@ -36,12 +80,10 @@ export function buildSingleSceneAvatar(appearance?: SimpleAvatarAppearance, scal
   const group = new THREE.Group();
   group.scale.setScalar(scale);
 
-  // Pernas
   const leftLeg = new THREE.Group();
   leftLeg.position.set(-0.18, 0.75, 0);
   const lLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.75, 0.34), pants);
   lLegMesh.position.y = -0.375;
-  lLegMesh.castShadow = true;
   const lShoe = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 0.4), shoes);
   lShoe.position.set(0, -0.7, 0.03);
   leftLeg.add(lLegMesh, lShoe);
@@ -51,24 +93,19 @@ export function buildSingleSceneAvatar(appearance?: SimpleAvatarAppearance, scal
   rightLeg.position.set(0.18, 0.75, 0);
   const rLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.75, 0.34), pants);
   rLegMesh.position.y = -0.375;
-  rLegMesh.castShadow = true;
   const rShoe = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 0.4), shoes);
   rShoe.position.set(0, -0.7, 0.03);
   rightLeg.add(rLegMesh, rShoe);
   group.add(rightLeg);
 
-  // Tronco
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.9, 0.38), shirt);
   body.position.y = 1.2;
-  body.castShadow = true;
   group.add(body);
 
-  // Braços
   const leftArm = new THREE.Group();
   leftArm.position.set(-0.5, 1.58, 0);
   const lArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.8, 0.28), shirt);
   lArmMesh.position.y = -0.35;
-  lArmMesh.castShadow = true;
   const lHand = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.22, 0.27), skin);
   lHand.position.y = -0.78;
   leftArm.add(lArmMesh, lHand);
@@ -78,7 +115,6 @@ export function buildSingleSceneAvatar(appearance?: SimpleAvatarAppearance, scal
   rightArm.position.set(0.5, 1.58, 0);
   const rArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.8, 0.28), shirt);
   rArmMesh.position.y = -0.35;
-  rArmMesh.castShadow = true;
   const rHand = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.22, 0.27), skin);
   rHand.position.y = -0.78;
   const handAnchor = new THREE.Group();
@@ -86,17 +122,11 @@ export function buildSingleSceneAvatar(appearance?: SimpleAvatarAppearance, scal
   rightArm.add(rArmMesh, rHand, handAnchor);
   group.add(rightArm);
 
-  // Cabeça
   const head = new THREE.Group();
   head.position.set(0, 1.98, 0);
   const headBox = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.66, 0.66), skin);
-  headBox.castShadow = true;
   const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.2, 0.7), hair);
   hairTop.position.y = 0.28;
-  const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.5, 0.14), hair);
-  hairBack.position.set(0, 0.06, -0.28);
-
-  // Olhos
   const lEyeW = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.04), whiteMat);
   lEyeW.position.set(-0.14, 0.02, 0.33);
   const rEyeW = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.04), whiteMat);
@@ -105,27 +135,14 @@ export function buildSingleSceneAvatar(appearance?: SimpleAvatarAppearance, scal
   lPupil.position.set(-0.14, 0.02, 0.335);
   const rPupil = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.05), eyeMat);
   rPupil.position.set(0.14, 0.02, 0.335);
+  head.add(headBox, hairTop, lEyeW, rEyeW, lPupil, rPupil);
 
-  head.add(headBox, hairTop, hairBack, lEyeW, rEyeW, lPupil, rPupil);
-
-  // Estrelinhas de atordoamento
-  const stunStars = new THREE.Group();
-  stunStars.position.y = 0.55;
-  stunStars.visible = false;
-  const starMat = new THREE.MeshStandardMaterial({ color: '#facc15', emissive: '#eab308', emissiveIntensity: 0.7 });
-  for (let i = 0; i < 4; i++) {
-    const angle = (i / 4) * Math.PI * 2;
-    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), starMat);
-    star.position.set(Math.cos(angle) * 0.48, 0, Math.sin(angle) * 0.48);
-    stunStars.add(star);
-  }
-  head.add(stunStars);
+  const stunStars = attachStunStars(head, 0.55);
   group.add(head);
 
   return {
     group,
     head,
-    body,
     leftArm,
     rightArm,
     leftLeg,
@@ -136,6 +153,190 @@ export function buildSingleSceneAvatar(appearance?: SimpleAvatarAppearance, scal
     stateTimer: 0,
     basePosition: new THREE.Vector3(),
   };
+}
+
+/**
+ * Constrói o Avatar REAL do jogador (skinview3d + todos os itens equipados: armas, armadura, barba, etc.)
+ * dentro de uma única instância Three.js!
+ */
+export async function loadRealPlayerAvatarRig(userData: UserData, targetHeight = 2.6): Promise<ThreeAvatarRig> {
+  try {
+    const [{ SkinViewer }, equippedItems] = await Promise.all([
+      import('skinview3d'),
+      fetchEquippedItems(userData.uid).catch(() => []),
+    ]);
+
+    const cfg: any = userData.avatarConfig || {};
+    const rawSkin = cfg.customSkinUrl || (await generateMinecraftSkinUrl(cfg));
+    const skinUrl = rawSkin && !/^(https?:|data:|blob:)/i.test(rawSkin) ? `https://${rawSkin}` : rawSkin;
+
+    const viewer = new SkinViewer({ width: 150, height: 240, renderPaused: true });
+    await viewer.loadSkin(skinUrl, { model: cfg.gender === 'female' ? 'slim' : 'default' });
+    const player = (viewer as any).playerObject;
+
+    const loader = new GLTFLoader();
+    try {
+      attachEquippedItemsToPlayer(player, cfg, equippedItems || [], loader);
+    } catch (e) {
+      console.warn('Erro ao anexar itens equipados:', e);
+    }
+
+    const group = new THREE.Group();
+    fitToTargetHeight(player, targetHeight);
+    group.add(player);
+
+    const handAnchor = new THREE.Group();
+    if (player?.skin?.rightArm) {
+      handAnchor.position.set(0, -10, 4);
+      player.skin.rightArm.add(handAnchor);
+    } else {
+      group.add(handAnchor);
+    }
+
+    const stunStars = attachStunStars(group, targetHeight + 0.35);
+
+    return {
+      group,
+      head: player?.skin?.head,
+      leftArm: player?.skin?.leftArm,
+      rightArm: player?.skin?.rightArm,
+      leftLeg: player?.skin?.leftLeg,
+      rightLeg: player?.skin?.rightLeg,
+      handAnchor,
+      stunStars,
+      state: 'idle',
+      stateTimer: 0,
+      basePosition: new THREE.Vector3(),
+    };
+  } catch (err) {
+    console.warn('Fallback para avatar simplificado:', err);
+    return buildSingleSceneAvatar(userData.avatarConfig, targetHeight / 2.3);
+  }
+}
+
+export interface MonsterPresetInfo {
+  id: string;
+  name: string;
+  config: any;
+}
+
+/**
+ * Busca o monstro configurado na missão (se houver) e completa com monstros aleatórios
+ * de Entidades 3D > Monstros (preset_skins where type = 'monster').
+ */
+export async function fetchMissionOrRandomMonsters(questId?: string | null, count = 1): Promise<MonsterPresetInfo[]> {
+  const result: MonsterPresetInfo[] = [];
+  try {
+    if (questId) {
+      const { data: q } = await supabase
+        .from('quests')
+        .select('monster_name, monster_avatar_config, quest_map_config')
+        .eq('id', questId)
+        .maybeSingle();
+
+      if (q) {
+        const cfg = typeof q.monster_avatar_config === 'string' ? JSON.parse(q.monster_avatar_config) : q.monster_avatar_config;
+        if (cfg || q.monster_name) {
+          result.push({
+            id: `quest_monster_${questId}`,
+            name: q.monster_name || 'Guardião da Missão',
+            config: cfg || {},
+          });
+        }
+      }
+    }
+
+    const { data: allMonsters } = await supabase
+      .from('preset_skins')
+      .select('id, name, config')
+      .eq('type', 'monster');
+
+    const pool = (allMonsters || []).map((m: any) => ({
+      id: m.id,
+      name: m.name || 'Monstro',
+      config: typeof m.config === 'string' ? (() => { try { return JSON.parse(m.config); } catch { return {}; } })() : (m.config || {}),
+    }));
+
+    // Embaralha o pool para escolher monstros aleatórios
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+
+    for (const m of pool) {
+      if (result.length >= count) break;
+      if (!result.some(r => r.name === m.name)) {
+        result.push(m);
+      }
+    }
+  } catch (err) {
+    console.warn('Erro ao buscar monstros de Entidades 3D:', err);
+  }
+
+  while (result.length < count) {
+    result.push({
+      id: `fallback_monster_${result.length}`,
+      name: `Guardião ${result.length + 1}`,
+      config: { skinColor: '#475569', shirtColor: '#dc2626', hairColor: '#0f172a' },
+    });
+  }
+  return result.slice(0, count);
+}
+
+/**
+ * Carrega o modelo 3D real do monstro (GLB ou skin Minecraft) na cena única Three.js.
+ */
+export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 2.6): Promise<ThreeAvatarRig> {
+  const cfg = monster.config || {};
+  try {
+    if (cfg.customModelUrl) {
+      const loader = new GLTFLoader();
+      const gltf: any = await new Promise((resolve, reject) => loader.load(cfg.customModelUrl, resolve, undefined, reject));
+      const model = gltf.scene as THREE.Group;
+      fitToTargetHeight(model, targetHeight);
+      const group = new THREE.Group();
+      group.add(model);
+      const handAnchor = new THREE.Group();
+      group.add(handAnchor);
+      const stunStars = attachStunStars(group, targetHeight + 0.35);
+      return {
+        group,
+        handAnchor,
+        stunStars,
+        state: 'idle',
+        stateTimer: 0,
+        basePosition: new THREE.Vector3(),
+      };
+    }
+
+    const { SkinViewer } = await import('skinview3d');
+    const rawSkin = cfg.customSkinUrl || (await generateMinecraftSkinUrl(cfg));
+    const skinUrl = rawSkin && !/^(https?:|data:|blob:)/i.test(rawSkin) ? `https://${rawSkin}` : rawSkin;
+    const viewer = new SkinViewer({ width: 150, height: 240, renderPaused: true });
+    await viewer.loadSkin(skinUrl, { model: cfg.gender === 'female' ? 'slim' : 'default' });
+    const player = (viewer as any).playerObject;
+    fitToTargetHeight(player, targetHeight);
+    const group = new THREE.Group();
+    group.add(player);
+    const handAnchor = new THREE.Group();
+    group.add(handAnchor);
+    const stunStars = attachStunStars(group, targetHeight + 0.35);
+    return {
+      group,
+      head: player?.skin?.head,
+      leftArm: player?.skin?.leftArm,
+      rightArm: player?.skin?.rightArm,
+      leftLeg: player?.skin?.leftLeg,
+      rightLeg: player?.skin?.rightLeg,
+      handAnchor,
+      stunStars,
+      state: 'idle',
+      stateTimer: 0,
+      basePosition: new THREE.Vector3(),
+    };
+  } catch {
+    return buildSingleSceneAvatar(cfg, targetHeight / 2.3);
+  }
 }
 
 export function triggerAvatarState(rig: ThreeAvatarRig, state: 'celebrate' | 'stunned', durationSec = 1.4) {
@@ -155,36 +356,34 @@ export function updateAvatarRigAnimation(rig: ThreeAvatarRig, dt: number, elapse
   rig.stunStars.visible = rig.state === 'stunned';
 
   if (rig.state === 'celebrate') {
-    // Vibração de comemoração ao capturar peça!
-    const bounce = Math.abs(Math.sin(elapsed * 18)) * 0.26;
+    const bounce = Math.abs(Math.sin(elapsed * 18)) * 0.24;
     rig.group.position.y = rig.basePosition.y + bounce;
-    rig.group.position.x = rig.basePosition.x + Math.sin(elapsed * 42) * 0.05;
-    rig.leftArm.rotation.x = -2.6 + Math.sin(elapsed * 18) * 0.35;
-    rig.rightArm.rotation.x = -2.6 - Math.sin(elapsed * 18) * 0.35;
-    rig.head.rotation.z = Math.sin(elapsed * 14) * 0.14;
+    rig.group.position.x = rig.basePosition.x + Math.sin(elapsed * 40) * 0.05;
+    if (rig.leftArm) rig.leftArm.rotation.x = -2.4 + Math.sin(elapsed * 18) * 0.35;
+    if (rig.rightArm) rig.rightArm.rotation.x = -2.4 - Math.sin(elapsed * 18) * 0.35;
+    if (rig.head) rig.head.rotation.z = Math.sin(elapsed * 14) * 0.14;
   } else if (rig.state === 'stunned') {
-    // Atordoado quando o adversário captura sua peça!
     rig.group.position.x = rig.basePosition.x + Math.sin(elapsed * 32) * 0.07;
     rig.group.position.y = rig.basePosition.y;
-    rig.head.rotation.z = Math.sin(elapsed * 12) * 0.32;
-    rig.head.rotation.x = 0.25;
+    if (rig.head) {
+      rig.head.rotation.z = Math.sin(elapsed * 12) * 0.32;
+      rig.head.rotation.x = 0.25;
+    }
     rig.stunStars.rotation.y = elapsed * 5.5;
-    rig.leftArm.rotation.x = 0.2;
-    rig.rightArm.rotation.x = 0.2;
   } else if (rig.state === 'walk') {
-    const swing = Math.sin(elapsed * 10) * 0.65;
-    rig.leftLeg.rotation.x = swing;
-    rig.rightLeg.rotation.x = -swing;
-    rig.leftArm.rotation.x = -swing * 0.8;
-    rig.rightArm.rotation.x = swing * 0.8;
-    rig.head.rotation.set(0, 0, 0);
+    const swing = Math.sin(elapsed * 12) * 0.65;
+    if (rig.leftLeg) rig.leftLeg.rotation.x = swing;
+    if (rig.rightLeg) rig.rightLeg.rotation.x = -swing;
+    if (rig.leftArm) rig.leftArm.rotation.x = -swing * 0.8;
+    if (rig.rightArm) rig.rightArm.rotation.x = swing * 0.8;
+    if (rig.head) rig.head.rotation.set(0, 0, 0);
   } else {
     rig.group.position.x = rig.basePosition.x;
     rig.group.position.y = rig.basePosition.y + Math.sin(elapsed * 2.2) * 0.025;
-    rig.leftLeg.rotation.x = 0;
-    rig.rightLeg.rotation.x = 0;
-    rig.leftArm.rotation.x = Math.sin(elapsed * 2) * 0.06;
-    rig.rightArm.rotation.x = -Math.sin(elapsed * 2) * 0.06;
-    rig.head.rotation.set(0, Math.sin(elapsed * 1.1) * 0.08, 0);
+    if (rig.leftLeg) rig.leftLeg.rotation.x = 0;
+    if (rig.rightLeg) rig.rightLeg.rotation.x = 0;
+    if (rig.leftArm) rig.leftArm.rotation.x = Math.sin(elapsed * 2) * 0.06;
+    if (rig.rightArm) rig.rightArm.rotation.x = -Math.sin(elapsed * 2) * 0.06;
+    if (rig.head) rig.head.rotation.set(0, Math.sin(elapsed * 1.1) * 0.06, 0);
   }
 }

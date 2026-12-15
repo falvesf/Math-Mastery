@@ -1,16 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BookOpen, ChevronLeft, ChevronRight, Play, RotateCcw, Shuffle, Timer, Trophy, Users, X } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import type { RubikCategory } from '../lib/gameModes';
 import { fetchRubikRanking, formatStopwatchMs, recordRubikBestTime, type RubikRankingEntry } from '../lib/gameRankings';
-import { buildSingleSceneAvatar, triggerAvatarState, updateAvatarRigAnimation, type ThreeAvatarRig } from '../lib/threeAvatarBuilder';
+import {
+  THREE,
+  OrbitControls,
+  buildSingleSceneAvatar,
+  fetchMissionOrRandomMonsters,
+  loadMonsterRig,
+  loadRealPlayerAvatarRig,
+  triggerAvatarState,
+  updateAvatarRigAnimation,
+  type ThreeAvatarRig,
+} from '../lib/threeAvatarBuilder';
 import { supabase } from '../lib/supabase';
 
 interface Rubik3DGameProps {
   userData: UserData;
   tenantId?: string | null;
+  questId?: string | null;
+  isPvp?: boolean;
   roomId?: string | null;
   lockedCategory?: RubikCategory | null;
   opponentName?: string;
@@ -143,32 +153,156 @@ function createStickerCubie(size: number, x: number, y: number, z: number, n: nu
   return g;
 }
 
+function makeOrientedTriangleMesh(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  c: THREE.Vector3,
+  outwardRef: THREE.Vector3,
+  mat: THREE.Material
+): THREE.Mesh {
+  const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+  const verts = n.dot(outwardRef) >= 0 ? [a, b, c] : [a, c, b];
+  const geom = new THREE.BufferGeometry();
+  const pos = new Float32Array([
+    verts[0].x, verts[0].y, verts[0].z,
+    verts[1].x, verts[1].y, verts[1].z,
+    verts[2].x, verts[2].y, verts[2].z,
+  ]);
+  geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geom.computeVertexNormals();
+  return new THREE.Mesh(geom, mat);
+}
+
+function buildPolyhedronPiece(
+  worldVerts: THREE.Vector3[],
+  faces: number[][],
+  outerFlags: (number | null)[], // index of outer tetrahedron face (0..3) if on boundary
+  faceColors: string[],
+  unitSize: number
+): THREE.Group {
+  const centroid = new THREE.Vector3();
+  worldVerts.forEach(v => centroid.add(v));
+  centroid.divideScalar(worldVerts.length);
+
+  const g = new THREE.Group();
+  g.position.copy(centroid);
+
+  const localVerts = worldVerts.map(v => v.clone().sub(centroid).multiplyScalar(0.955));
+  const coreMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.45 });
+
+  for (let fi = 0; fi < faces.length; fi++) {
+    const [i0, i1, i2] = faces[fi];
+    const p0 = localVerts[i0];
+    const p1 = localVerts[i1];
+    const p2 = localVerts[i2];
+    const faceCenter = new THREE.Vector3().add(p0).add(p1).add(p2).divideScalar(3);
+    const outRef = faceCenter.clone().normalize();
+    g.add(makeOrientedTriangleMesh(p0, p1, p2, outRef, coreMat));
+
+    const outerIdx = outerFlags[fi];
+    if (outerIdx !== null) {
+      const s0 = p0.clone().lerp(faceCenter, 0.14).addScaledVector(outRef, 0.012 * unitSize);
+      const s1 = p1.clone().lerp(faceCenter, 0.14).addScaledVector(outRef, 0.012 * unitSize);
+      const s2 = p2.clone().lerp(faceCenter, 0.14).addScaledVector(outRef, 0.012 * unitSize);
+      const stMat = new THREE.MeshStandardMaterial({ color: faceColors[outerIdx], roughness: 0.25 });
+      g.add(makeOrientedTriangleMesh(s0, s1, s2, outRef, stMat));
+    }
+  }
+  return g;
+}
+
+function getPyraminxAxes(): { U: THREE.Vector3; L: THREE.Vector3; R: THREE.Vector3; B: THREE.Vector3 } {
+  return {
+    U: new THREE.Vector3(0, 1, 0),
+    L: new THREE.Vector3(-Math.sqrt(6) / 3, -1 / 3, Math.sqrt(2) / 3).normalize(),
+    R: new THREE.Vector3(Math.sqrt(6) / 3, -1 / 3, Math.sqrt(2) / 3).normalize(),
+    B: new THREE.Vector3(0, -1 / 3, (-2 * Math.sqrt(2)) / 3).normalize(),
+  };
+}
+
 function buildPuzzleGroup(category: RubikCategory, unitSize: number): { root: THREE.Group; cubies: CubieRecord[] } {
   const root = new THREE.Group();
   const cubies: CubieRecord[] = [];
 
   if (category === 'pyraminx') {
-    // 4 blocos tetraédricos estilizados em 2 camadas para representar Pyraminx 3D interativo
-    const pyrColors = ['#22c55e', '#ef4444', '#3b82f6', '#facc15'];
-    const positions = [
-      [0, 0.75, 0],
-      [-0.65, -0.38, 0.4],
-      [0.65, -0.38, 0.4],
-      [0, -0.38, -0.68],
+    const axes = getPyraminxAxes();
+    const R = unitSize * 1.75;
+    const V = [
+      axes.U.clone().multiplyScalar(R),
+      axes.L.clone().multiplyScalar(R),
+      axes.R.clone().multiplyScalar(R),
+      axes.B.clone().multiplyScalar(R),
     ];
-    positions.forEach((pos, idx) => {
-      const g = new THREE.Group();
-      const mat = new THREE.MeshStandardMaterial({ color: pyrColors[idx], roughness: 0.35 });
-      const cone = new THREE.Mesh(new THREE.TetrahedronGeometry(unitSize * 0.78), mat);
-      const wire = new THREE.Mesh(
-        new THREE.TetrahedronGeometry(unitSize * 0.795),
-        new THREE.MeshBasicMaterial({ color: '#0f172a', wireframe: true })
-      );
-      g.add(cone, wire);
-      g.position.set(pos[0] * unitSize, pos[1] * unitSize, pos[2] * unitSize);
-      root.add(g);
-      cubies.push({ mesh: g, gx: pos[0], gy: pos[1], gz: pos[2] });
-    });
+    // Faces opostas aos vértices [U, L, R, B]: Base=Amarelo, Dir=Azul, Esq=Vermelho, Frente=Verde
+    const pyrFaceColors = ['#facc15', '#3b82f6', '#ef4444', '#22c55e'];
+    const baryPoint = (a: number, b: number, c: number, d: number) =>
+      new THREE.Vector3()
+        .addScaledVector(V[0], a / 3)
+        .addScaledVector(V[1], b / 3)
+        .addScaledVector(V[2], c / 3)
+        .addScaledVector(V[3], d / 3);
+
+    // 10 sub-tetraedros sólidos (3 camadas)
+    for (let a = 0; a <= 2; a++) {
+      for (let b = 0; b <= 2 - a; b++) {
+        for (let c = 0; c <= 2 - a - b; c++) {
+          const d = 2 - a - b - c;
+          const verts = [
+            baryPoint(a + 1, b, c, d),
+            baryPoint(a, b + 1, c, d),
+            baryPoint(a, b, c + 1, d),
+            baryPoint(a, b, c, d + 1),
+          ];
+          const faces = [
+            [1, 2, 3], // a constante (= a)
+            [0, 2, 3], // b constante (= b)
+            [0, 1, 3], // c constante (= c)
+            [0, 1, 2], // d constante (= d)
+          ];
+          const outer = [a === 0 ? 0 : null, b === 0 ? 1 : null, c === 0 ? 2 : null, d === 0 ? 3 : null];
+          const g = buildPolyhedronPiece(verts, faces, outer, pyrFaceColors, unitSize);
+          root.add(g);
+          cubies.push({ mesh: g, gx: g.position.x / unitSize, gy: g.position.y / unitSize, gz: g.position.z / unitSize });
+        }
+      }
+    }
+
+    // 4 octaedros centrais de preenchimento (sem vãos!)
+    for (let a = 0; a <= 1; a++) {
+      for (let b = 0; b <= 1 - a; b++) {
+        for (let c = 0; c <= 1 - a - b; c++) {
+          const d = 1 - a - b - c;
+          const verts = [
+            baryPoint(a + 1, b + 1, c, d), // 0: ab
+            baryPoint(a + 1, b, c + 1, d), // 1: ac
+            baryPoint(a + 1, b, c, d + 1), // 2: ad
+            baryPoint(a, b + 1, c + 1, d), // 3: bc
+            baryPoint(a, b + 1, c, d + 1), // 4: bd
+            baryPoint(a, b, c + 1, d + 1), // 5: cd
+          ];
+          // 8 faces do octaedro (triplas sem pares opostos (0,5), (1,4), (2,3))
+          const faces = [
+            [0, 1, 2], [3, 4, 5],
+            [0, 1, 3], [2, 4, 5],
+            [0, 2, 4], [1, 3, 5],
+            [1, 2, 5], [0, 3, 4],
+          ];
+          const outer: (number | null)[] = [
+            null,
+            a === 0 ? 0 : null,
+            d === 0 ? 3 : null,
+            null,
+            c === 0 ? 2 : null,
+            null,
+            b === 0 ? 1 : null,
+            null,
+          ];
+          const g = buildPolyhedronPiece(verts, faces, outer, pyrFaceColors, unitSize);
+          root.add(g);
+          cubies.push({ mesh: g, gx: g.position.x / unitSize, gy: g.position.y / unitSize, gz: g.position.z / unitSize });
+        }
+      }
+    }
     return { root, cubies };
   }
 
@@ -193,6 +327,8 @@ function buildPuzzleGroup(category: RubikCategory, unitSize: number): { root: TH
 export default function Rubik3DGame({
   userData,
   tenantId,
+  questId,
+  isPvp: isPvpProp = false,
   roomId,
   lockedCategory = null,
   opponentName,
@@ -213,6 +349,9 @@ export default function Rubik3DGame({
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<RubikRankingEntry[]>([]);
 
+  const playStateRef = useRef({ mode, scrambled, timerRunning });
+  playStateRef.current = { mode, scrambled, timerRunning };
+
   const startTimeRef = useRef<number | null>(null);
   const mainPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
   const miniPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
@@ -220,8 +359,20 @@ export default function Rubik3DGame({
   const p1RigRef = useRef<ThreeAvatarRig | null>(null);
   const p2RigRef = useRef<ThreeAvatarRig | null>(null);
   const roomChannelRef = useRef<any>(null);
+  const moveQueueRef = useRef<{ move: string; durationMs: number; recordMove: boolean }[]>([]);
+  const activeAnimRef = useRef<{
+    axis: THREE.Vector3;
+    angle: number;
+    durationMs: number;
+    elapsedMs: number;
+    recordMove: boolean;
+    mainPivot: THREE.Group;
+    mainCubies: CubieRecord[];
+    miniPivot: THREE.Group | null;
+    miniCubies: CubieRecord[];
+  } | null>(null);
 
-  const isPvp = !!roomId;
+  const isPvp = !!isPvpProp && !!roomId;
 
   // Cronômetro em tempo real
   useEffect(() => {
@@ -250,14 +401,20 @@ export default function Rubik3DGame({
     };
   }, [roomId]);
 
-  // Aplica rotação em um puzzle (principal E mini-cubo espelho na mão do avatar!)
-  const applyRotationToPuzzle = useCallback((puzzle: { root: THREE.Group; cubies: CubieRecord[] } | null, move: string, unitSize: number) => {
-    if (!puzzle) return;
+  const getMoveSpec = useCallback((puzzle: { root: THREE.Group; cubies: CubieRecord[] }, move: string, unitSize: number) => {
     const base = move.replace("'", '');
     const prime = move.includes("'");
+    if (category === 'pyraminx') {
+      const axes = getPyraminxAxes();
+      const axis = (axes[base as keyof typeof axes] || axes.U).clone();
+      const angle = ((2 * Math.PI) / 3) * (prime ? 1 : -1);
+      const R = unitSize * 1.75;
+      const selected = puzzle.cubies.filter(c => c.mesh.position.dot(axis) > 0.1 * R);
+      return { axis, angle, selected };
+    }
+
     const dir = prime ? 1 : -1;
     const angle = (Math.PI / 2) * dir;
-
     let axis = new THREE.Vector3(0, 1, 0);
     let selector = (_c: CubieRecord) => false;
     const eps = 0.2;
@@ -282,37 +439,12 @@ export default function Rubik3DGame({
       axis = new THREE.Vector3(0, 0, -1);
       selector = c => c.gz < -maxCoord + eps;
     }
+    return { axis, angle, selected: puzzle.cubies.filter(selector) };
+  }, [category]);
 
-    const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
-    for (const c of puzzle.cubies) {
-      if (selector(c)) {
-        c.mesh.position.applyQuaternion(q);
-        c.mesh.quaternion.premultiply(q);
-        c.gx = Math.round((c.mesh.position.x / unitSize) * 2) / 2;
-        c.gy = Math.round((c.mesh.position.y / unitSize) * 2) / 2;
-        c.gz = Math.round((c.mesh.position.z / unitSize) * 2) / 2;
-      }
-    }
+  const executeMove = useCallback((move: string, recordMove = true, durationMs = 190) => {
+    moveQueueRef.current.push({ move, durationMs, recordMove });
   }, []);
-
-  const executeMove = useCallback((move: string, recordMove = true) => {
-    applyRotationToPuzzle(mainPuzzleRef.current, move, 0.9);
-    // Espelho em tempo real no mini cubo na mão do avatar!
-    applyRotationToPuzzle(miniPuzzleRef.current, move, 0.16);
-
-    if (recordMove) {
-      if (mode === 'play' && scrambled && !timerRunning) {
-        startTimeRef.current = Date.now();
-        setTimerRunning(true);
-      }
-      setMovesCount(c => c + 1);
-      setMoveHistory(prev => {
-        const next = [...prev, move];
-        // Verifica se voltou ao estado resolvido (rotação líquida nula nos 3 eixos quando desfaz ou completa)
-        return next;
-      });
-    }
-  }, [applyRotationToPuzzle, mode, scrambled, timerRunning]);
 
   // Verifica se todas as peças voltaram à orientação e posição originais
   const checkIsSolved = useCallback((): boolean => {
@@ -387,22 +519,25 @@ export default function Rubik3DGame({
     scene.add(arrow);
     arrowRef.current = arrow;
 
-    // Avatar Jogador 1 (Esquerda) segurando Mini Cubo Espelho na mão!
-    const p1Rig = buildSingleSceneAvatar(userData.avatarConfig, 1.2);
-    p1Rig.basePosition.set(-3.8, -1.2, 0.5);
-    p1Rig.group.position.copy(p1Rig.basePosition);
-    p1Rig.group.rotation.y = Math.PI / 4;
-    p1Rig.rightArm.rotation.x = -0.95; // Braço erguido mostrando o mini cubo
-
+    // Avatar Real Jogador 1 (Esquerda) segurando Mini Cubo Espelho na mão!
+    let disposed = false;
     const miniPuzzle = buildPuzzleGroup(category, 0.16);
-    p1Rig.handAnchor.add(miniPuzzle.root);
     miniPuzzleRef.current = miniPuzzle;
-    scene.add(p1Rig.group);
-    p1RigRef.current = p1Rig;
 
-    // Se PvP, Avatar do Oponente (Direita)
+    loadRealPlayerAvatarRig(userData, 2.25).then(p1Rig => {
+      if (disposed) return;
+      p1Rig.basePosition.set(-3.8, -1.2, 0.5);
+      p1Rig.group.position.copy(p1Rig.basePosition);
+      p1Rig.group.rotation.y = Math.PI / 4;
+      p1Rig.rightArm.rotation.x = -0.95; // Braço erguido mostrando o mini cubo
+      p1Rig.handAnchor.add(miniPuzzle.root);
+      scene.add(p1Rig.group);
+      p1RigRef.current = p1Rig;
+    });
+
+    // Oponente: PvP = outro jogador; Solo/Missão = Monstro configurado ou aleatório
     if (isPvp) {
-      const p2Rig = buildSingleSceneAvatar(opponentAvatar || { shirtColor: '#dc2626' }, 1.2);
+      const p2Rig = buildSingleSceneAvatar(opponentAvatar || { shirtColor: '#dc2626' }, 2.25);
       p2Rig.basePosition.set(3.8, -1.2, 0.5);
       p2Rig.group.position.copy(p2Rig.basePosition);
       p2Rig.group.rotation.y = -Math.PI / 4;
@@ -410,6 +545,16 @@ export default function Rubik3DGame({
       p2RigRef.current = p2Rig;
     } else {
       p2RigRef.current = null;
+      fetchMissionOrRandomMonsters(questId, 1).then(async monsters => {
+        if (disposed || !monsters[0]) return;
+        const mRig = await loadMonsterRig(monsters[0], 2.25);
+        if (disposed) return;
+        mRig.basePosition.set(3.8, -1.2, 0.5);
+        mRig.group.position.copy(mRig.basePosition);
+        mRig.group.rotation.y = -Math.PI / 4;
+        scene.add(mRig.group);
+        p2RigRef.current = mRig;
+      });
     }
 
     const onResize = () => {
@@ -425,6 +570,87 @@ export default function Rubik3DGame({
     const animate = () => {
       const dt = clock.getDelta();
       const elapsed = clock.elapsedTime;
+
+      // Processa fila de rotações suaves em 3D (Cubo principal + Mini cubo na mão)
+      if (!activeAnimRef.current && moveQueueRef.current.length > 0 && mainPuzzleRef.current) {
+        const nextItem = moveQueueRef.current.shift()!;
+        const mainP = mainPuzzleRef.current;
+        const miniP = miniPuzzleRef.current;
+        const mainSpec = getMoveSpec(mainP, nextItem.move, 0.9);
+        const mainPivot = new THREE.Group();
+        mainP.root.add(mainPivot);
+        mainSpec.selected.forEach(c => mainPivot.attach(c.mesh));
+
+        let miniPivot: THREE.Group | null = null;
+        let miniSelected: CubieRecord[] = [];
+        if (miniP) {
+          const miniSpec = getMoveSpec(miniP, nextItem.move, 0.16);
+          miniPivot = new THREE.Group();
+          miniP.root.add(miniPivot);
+          miniSpec.selected.forEach(c => miniPivot!.attach(c.mesh));
+          miniSelected = miniSpec.selected;
+        }
+
+        if (nextItem.recordMove) {
+          const ps = playStateRef.current;
+          if (ps.mode === 'play' && ps.scrambled && !ps.timerRunning && startTimeRef.current === null) {
+            startTimeRef.current = Date.now();
+            setTimerRunning(true);
+          }
+          setMoveHistory(prev => [...prev, nextItem.move]);
+        }
+
+        activeAnimRef.current = {
+          axis: mainSpec.axis,
+          angle: mainSpec.angle,
+          durationMs: nextItem.durationMs,
+          elapsedMs: 0,
+          recordMove: nextItem.recordMove,
+          mainPivot,
+          mainCubies: mainSpec.selected,
+          miniPivot,
+          miniCubies: miniSelected,
+        };
+      }
+
+      if (activeAnimRef.current) {
+        const anim = activeAnimRef.current;
+        anim.elapsedMs += dt * 1000;
+        const t = Math.min(1, anim.elapsedMs / Math.max(1, anim.durationMs));
+        const eased = 1 - Math.pow(1 - t, 3);
+        const curAngle = anim.angle * eased;
+        anim.mainPivot.setRotationFromAxisAngle(anim.axis, curAngle);
+        if (anim.miniPivot) anim.miniPivot.setRotationFromAxisAngle(anim.axis, curAngle);
+
+        if (t >= 1) {
+          const mainP = mainPuzzleRef.current;
+          if (mainP) {
+            anim.mainCubies.forEach(c => {
+              mainP.root.attach(c.mesh);
+              c.gx = Math.round((c.mesh.position.x / 0.9) * 2) / 2;
+              c.gy = Math.round((c.mesh.position.y / 0.9) * 2) / 2;
+              c.gz = Math.round((c.mesh.position.z / 0.9) * 2) / 2;
+            });
+            mainP.root.remove(anim.mainPivot);
+          }
+          const miniP = miniPuzzleRef.current;
+          if (miniP && anim.miniPivot) {
+            anim.miniCubies.forEach(c => {
+              miniP.root.attach(c.mesh);
+              c.gx = Math.round((c.mesh.position.x / 0.16) * 2) / 2;
+              c.gy = Math.round((c.mesh.position.y / 0.16) * 2) / 2;
+              c.gz = Math.round((c.mesh.position.z / 0.16) * 2) / 2;
+            });
+            miniP.root.remove(anim.miniPivot);
+          }
+          const wasRecorded = anim.recordMove;
+          activeAnimRef.current = null;
+          if (wasRecorded) {
+            setMovesCount(c => c + 1);
+          }
+        }
+      }
+
       if (p1RigRef.current) {
         updateAvatarRigAnimation(p1RigRef.current, dt, elapsed);
         if (p1RigRef.current.state === 'idle') p1RigRef.current.rightArm.rotation.x = -0.95;
@@ -437,13 +663,16 @@ export default function Rubik3DGame({
     animId = requestAnimationFrame(animate);
 
     return () => {
+      disposed = true;
+      moveQueueRef.current = [];
+      activeAnimRef.current = null;
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
       controls.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
-  }, [category, isPvp, userData.avatarConfig, opponentAvatar]);
+  }, [category, isPvp, questId, userData, opponentAvatar, getMoveSpec]);
 
   // Atualiza seta 3D do tutorial conforme o passo atual
   useEffect(() => {
@@ -479,7 +708,7 @@ export default function Rubik3DGame({
     startTimeRef.current = null;
     for (let i = 0; i < 12; i++) {
       const m = pool[Math.floor(Math.random() * pool.length)];
-      executeMove(m, false);
+      executeMove(m, false, 80);
     }
     setScrambled(true);
   };
@@ -487,7 +716,7 @@ export default function Rubik3DGame({
   const handleSolveInstantReset = () => {
     // Reverte movimentos aplicados para testar ou reiniciar limpo
     const rev = [...moveHistory].reverse().map(m => (m.includes("'") ? m.replace("'", '') : `${m}'`));
-    rev.forEach(m => executeMove(m, false));
+    rev.forEach(m => executeMove(m, false, 70));
     setMoveHistory([]);
     setMovesCount(0);
     setElapsedMs(0);

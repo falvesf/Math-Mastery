@@ -8,6 +8,7 @@ export interface GameModeMeta {
   badgeIcon: string;
   color: string;
   description: string;
+  objectiveText: string;
   supportsPvp: boolean;
   maxPlayers: number;
 }
@@ -20,6 +21,7 @@ export const GAME_MODES: Record<MissionGameMode, GameModeMeta> = {
     badgeIcon: '⚔️',
     color: '#fbbf24',
     description: 'Batalha clássica com perguntas, cenário 3D e ataques contra monstros.',
+    objectiveText: 'Objetivo: acertar mais perguntas do que errar.',
     supportsPvp: true,
     maxPlayers: 2,
   },
@@ -30,6 +32,7 @@ export const GAME_MODES: Record<MissionGameMode, GameModeMeta> = {
     badgeIcon: '🥊',
     color: '#f97316',
     description: 'Ação lateral em 3D enfrentando ondas de inimigos e chefes.',
+    objectiveText: 'Objetivo: derrotar todos os chefes e zerar o jogo.',
     supportsPvp: false,
     maxPlayers: 1,
   },
@@ -40,6 +43,7 @@ export const GAME_MODES: Record<MissionGameMode, GameModeMeta> = {
     badgeIcon: '♟️',
     color: '#38bdf8',
     description: 'Partida completa de xadrez 3D contra CPU ou outro jogador, com avatares reagindo às capturas.',
+    objectiveText: 'Objetivo: vencer a partida aplicando Xeque-Mate.',
     supportsPvp: true,
     maxPlayers: 2,
   },
@@ -50,6 +54,7 @@ export const GAME_MODES: Record<MissionGameMode, GameModeMeta> = {
     badgeIcon: '🧩',
     color: '#a855f7',
     description: 'Tutorial completo e desafio cronometrado em 3x3, 2x2 e Pyraminx.',
+    objectiveText: 'Objetivo: resolver o cubo mágico embaralhado.',
     supportsPvp: true,
     maxPlayers: 2,
   },
@@ -60,6 +65,7 @@ export const GAME_MODES: Record<MissionGameMode, GameModeMeta> = {
     badgeIcon: '🎲',
     color: '#22c55e',
     description: 'Jogo de tabuleiro para até 4 jogadores com 2 dados 3D, propriedades, cartas e avatares como pinos.',
+    objectiveText: 'Objetivo: vencer os adversários no Banco Imobiliário.',
     supportsPvp: true,
     maxPlayers: 4,
   },

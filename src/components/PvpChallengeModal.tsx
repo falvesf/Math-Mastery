@@ -236,7 +236,7 @@ export default function PvpChallengeModal({ open, onClose, mode, userData, conta
     if (pvpGameMode === 'chess' || pvpGameMode === 'rubik' || pvpGameMode === 'board') {
       const catParam = pvpGameMode === 'rubik' ? `&cat=${pvpRubikCategory}` : '';
       onClose();
-      navigate(`/game/${pvpGameMode}?oppName=${encodeURIComponent(contact.name)}${catParam}`);
+      navigate(`/game/${pvpGameMode}?pvp=1&oppName=${encodeURIComponent(contact.name)}${catParam}`);
       showToast(`Sala de ${GAME_MODES[pvpGameMode].shortLabel} aberta! ${contact.name} pode clicar em "Participar" no chat.`);
       return;
     }

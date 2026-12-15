@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Crown, RotateCcw, Trophy, Users, X } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import {
@@ -14,13 +12,25 @@ import {
   type PieceColor,
   type PieceType,
 } from '../lib/chessEngine';
-import { buildSingleSceneAvatar, triggerAvatarState, updateAvatarRigAnimation, type ThreeAvatarRig } from '../lib/threeAvatarBuilder';
+import {
+  THREE,
+  OrbitControls,
+  buildSingleSceneAvatar,
+  fetchMissionOrRandomMonsters,
+  loadMonsterRig,
+  loadRealPlayerAvatarRig,
+  triggerAvatarState,
+  updateAvatarRigAnimation,
+  type ThreeAvatarRig,
+} from '../lib/threeAvatarBuilder';
 import { fetchChessRanking, recordChessMatchResult, type ChessRankingEntry } from '../lib/gameRankings';
 import { supabase } from '../lib/supabase';
 
 interface Chess3DGameProps {
   userData: UserData;
   tenantId?: string | null;
+  questId?: string | null;
+  isPvp?: boolean;
   roomId?: string | null;
   isChallenger?: boolean;
   opponentName?: string;
@@ -106,6 +116,8 @@ function buildChessPieceMesh(type: PieceType, color: PieceColor): THREE.Group {
 export default function Chess3DGame({
   userData,
   tenantId,
+  questId,
+  isPvp: isPvpProp = false,
   roomId,
   isChallenger = false,
   opponentName,
@@ -121,8 +133,9 @@ export default function Chess3DGame({
   const [rankings, setRankings] = useState<ChessRankingEntry[]>([]);
   const [bannerText, setBannerText] = useState<string>('');
   const [pvpPeerJoined, setPvpPeerJoined] = useState(false);
+  const [cpuMonsterName, setCpuMonsterName] = useState<string>('Monstro CPU');
 
-  const isPvp = !!roomId;
+  const isPvp = !!isPvpProp && !!roomId;
   const myColor: PieceColor = isPvp && isChallenger ? 'b' : 'w';
 
   const stateRef = useRef(gameState);
@@ -291,23 +304,42 @@ export default function Chess3DGame({
     scene.add(highlightsGroup);
     highlightsGroupRef.current = highlightsGroup;
 
-    // Avatar Jogador 1 (Esquerda) e Avatar CPU/Jogador 2 (Direita) na MESMA instância 3D
-    const p1Rig = buildSingleSceneAvatar(userData.avatarConfig, 1.35);
-    p1Rig.basePosition.set(-5.9, 0, 1.2);
-    p1Rig.group.position.copy(p1Rig.basePosition);
-    p1Rig.group.rotation.y = Math.PI / 3;
-    scene.add(p1Rig.group);
-    p1RigRef.current = p1Rig;
+    // Avatar Real Jogador 1 (Esquerda) e Monstro/Jogador 2 (Direita) na MESMA instância 3D
+    let disposed = false;
+    loadRealPlayerAvatarRig(userData, 2.35).then(p1Rig => {
+      if (disposed) return;
+      p1Rig.basePosition.set(-5.9, 0, 1.2);
+      p1Rig.group.position.copy(p1Rig.basePosition);
+      p1Rig.group.rotation.y = Math.PI / 3;
+      scene.add(p1Rig.group);
+      p1RigRef.current = p1Rig;
+    });
 
-    const p2Rig = buildSingleSceneAvatar(
-      opponentAvatar || { skinColor: '#cbd5e1', hairColor: '#0f172a', shirtColor: '#dc2626', pantsColor: '#1e293b' },
-      1.35
-    );
-    p2Rig.basePosition.set(5.9, 0, -1.2);
-    p2Rig.group.position.copy(p2Rig.basePosition);
-    p2Rig.group.rotation.y = -Math.PI * 0.65;
-    scene.add(p2Rig.group);
-    p2RigRef.current = p2Rig;
+    if (isPvp) {
+      const p2Rig = buildSingleSceneAvatar(
+        opponentAvatar || { skinColor: '#cbd5e1', hairColor: '#0f172a', shirtColor: '#dc2626', pantsColor: '#1e293b' },
+        2.35
+      );
+      p2Rig.basePosition.set(5.9, 0, -1.2);
+      p2Rig.group.position.copy(p2Rig.basePosition);
+      p2Rig.group.rotation.y = -Math.PI * 0.65;
+      scene.add(p2Rig.group);
+      p2RigRef.current = p2Rig;
+    } else {
+      fetchMissionOrRandomMonsters(questId, 1).then(async monsters => {
+        if (disposed) return;
+        const m = monsters[0];
+        if (!m) return;
+        setCpuMonsterName(m.name);
+        const mRig = await loadMonsterRig(m, 2.45);
+        if (disposed) return;
+        mRig.basePosition.set(5.9, 0, -1.2);
+        mRig.group.position.copy(mRig.basePosition);
+        mRig.group.rotation.y = -Math.PI * 0.65;
+        scene.add(mRig.group);
+        p2RigRef.current = mRig;
+      });
+    }
 
     // Clique no tabuleiro / peças
     const raycaster = new THREE.Raycaster();
@@ -401,6 +433,7 @@ export default function Chess3DGame({
     animId = requestAnimationFrame(animate);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -409,7 +442,7 @@ export default function Chess3DGame({
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
-  }, [myColor, isPvp, userData.avatarConfig, opponentAvatar]);
+  }, [myColor, isPvp, questId, userData, opponentAvatar]);
 
   // Atualiza malhas das peças e destaques quando o tabuleiro muda
   useEffect(() => {
@@ -514,7 +547,7 @@ export default function Chess3DGame({
       {/* Placar de Capturas */}
       <div style={{ position: 'fixed', bottom: '16px', left: '50%', transform: 'translateX(-50%)', padding: '0.5rem 1.15rem', borderRadius: '12px', background: 'rgba(15,23,42,0.86)', border: '1px solid rgba(255,255,255,0.14)', color: '#e2e8f0', fontSize: '0.84rem', display: 'flex', gap: '1.5rem', zIndex: 10 }}>
         <span><strong>{userData.name}</strong> (Capturas: {myColor === 'w' ? gameState.capturedByWhite.length : gameState.capturedByBlack.length})</span>
-        <span><strong>{isPvp ? opponentName || 'Jogador 2' : 'CPU Mestre'}</strong> (Capturas: {myColor === 'w' ? gameState.capturedByBlack.length : gameState.capturedByWhite.length})</span>
+        <span><strong>{isPvp ? opponentName || 'Jogador 2' : cpuMonsterName}</strong> (Capturas: {myColor === 'w' ? gameState.capturedByBlack.length : gameState.capturedByWhite.length})</span>
       </div>
 
       {bannerText && (

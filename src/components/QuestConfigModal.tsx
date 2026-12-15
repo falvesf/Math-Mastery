@@ -1113,6 +1113,44 @@ function MapTab(p: QuestConfigModalProps) {
             );
           })}
         </div>
+
+        {selectedGameMode === 'board' && (
+          <div style={{ marginTop: '0.85rem', padding: '0.75rem 0.9rem', borderRadius: '10px', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.28)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#34d399' }}>
+                Número de Participantes (Jogador + Monstros CPU)
+              </div>
+              <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                Jogador 1 é o aluno; os demais serão o monstro da missão e monstros aleatórios.
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '0.4rem' }}>
+              {[2, 3, 4].map(cnt => {
+                const currentCount = mc.boardPlayerCount || 4;
+                const active = currentCount === cnt;
+                return (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => setMC({ boardPlayerCount: cnt })}
+                    style={{
+                      padding: '0.38rem 0.78rem',
+                      borderRadius: '8px',
+                      border: `1px solid ${active ? '#10b981' : 'rgba(255,255,255,0.14)'}`,
+                      background: active ? 'rgba(16,185,129,0.25)' : 'rgba(255,255,255,0.04)',
+                      color: active ? '#6ee7b7' : '#cbd5e1',
+                      fontWeight: 'bold',
+                      fontSize: '0.8rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {cnt} Jogadores
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       <div style={{ background: 'rgba(16, 185, 129, 0.05)', padding: '1.5rem', borderRadius: '12px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>

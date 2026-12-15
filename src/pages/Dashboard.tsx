@@ -3190,29 +3190,11 @@ export default function Dashboard() {
 
         {activeTab === 'quests' && (
           <div style={{ animation: 'fadeIn 0.3s ease-out' }}>
-            <div className="compact-header" style={{ display: 'flex', alignItems: 'center', gap: '1rem', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                <Swords size={32} color="var(--gold-primary)" />
-                <div>
-                  <h2>Central de Missões</h2>
-                  <p style={{ color: 'var(--text-secondary)', margin: 0 }}>Enfrente os desafios do seu professor para ganhar XP e subir de patente.</p>
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                {(['chess', 'rubik', 'board'] as const).map(gmId => {
-                  const gm = GAME_MODES[gmId];
-                  return (
-                    <button
-                      key={gmId}
-                      onClick={() => navigate(`/game/${gmId}`)}
-                      className="login-btn"
-                      style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem', background: `${gm.color}1a`, border: `1px solid ${gm.color}66`, color: gm.color, fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-                      title={gm.description}
-                    >
-                      <span>{gm.badgeIcon}</span> {gm.shortLabel}
-                    </button>
-                  );
-                })}
+            <div className="compact-header" style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+              <Swords size={32} color="var(--gold-primary)" />
+              <div>
+                <h2>Central de Missões</h2>
+                <p style={{ color: 'var(--text-secondary)', margin: 0 }}>Enfrente os desafios do seu professor para ganhar XP e subir de patente.</p>
               </div>
             </div>
 
@@ -3296,7 +3278,10 @@ export default function Dashboard() {
                         </div>
                       </div>
                       <div style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', flex: 1 }}>
-                        <h3 style={{ fontSize: '1.5rem', margin: '0 0 0.5rem 0' }}>{quest.title}</h3>
+                        <h3 style={{ fontSize: '1.5rem', margin: '0 0 0.35rem 0' }}>{quest.title}</h3>
+                        <div style={{ fontSize: '0.82rem', color: GAME_MODES[resolveMissionGameMode(quest)].color, fontWeight: 600, marginBottom: '0.5rem' }}>
+                          {GAME_MODES[resolveMissionGameMode(quest)].objectiveText}
+                        </div>
                         <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', marginBottom: '1.5rem', flex: 1, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                           {quest.description || aiQuestFlavors[quest.id]}
                         </p>

@@ -5,6 +5,7 @@ import { useTenant } from '../contexts/TenantContext';
 import { supabase } from '../lib/supabase';
 import { GAME_MODES, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
 import { setPlayingActivity } from '../lib/onlinePresence';
+import { claimFirstTimeMissionRewards, type MissionRewardResult } from '../lib/missionRewards';
 import Chess3DGame from '../components/Chess3DGame';
 import Rubik3DGame from '../components/Rubik3DGame';
 import BoardMonopoly3DGame from '../components/BoardMonopoly3DGame';
@@ -22,19 +23,25 @@ export default function GameModePage() {
   const lockedCatParam = searchParams.get('cat') as RubikCategory | null;
   const opponentNameParam = searchParams.get('oppName') || undefined;
 
-  const [questInfo, setQuestInfo] = useState<{ title: string; xpReward: number } | null>(null);
+  const [questInfo, setQuestInfo] = useState<{ title: string; xpReward: number; boardPlayerCount: number } | null>(null);
+  const [rewardBanner, setRewardBanner] = useState<MissionRewardResult | null>(null);
   const [roomId] = useState<string>(() => joinRoomId || `room_${gameMode}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
   const isChallenger = !!joinRoomId;
+  const isPvpMode = !!joinRoomId || searchParams.get('pvp') === '1';
 
   useEffect(() => {
     if (!questId) return;
     supabase
       .from('quests')
-      .select('title, xp_reward')
+      .select('title, xp_reward, quest_map_config')
       .eq('id', questId)
       .maybeSingle()
       .then(({ data }) => {
-        if (data) setQuestInfo({ title: data.title, xpReward: Number(data.xp_reward || 100) });
+        if (data) {
+          const cfg = (data.quest_map_config || {}) as { boardPlayerCount?: number };
+          const bCount = Math.min(4, Math.max(2, Number(cfg.boardPlayerCount) || 4));
+          setQuestInfo({ title: data.title, xpReward: Number(data.xp_reward || 100), boardPlayerCount: bCount });
+        }
       });
   }, [questId]);
 
@@ -65,59 +72,82 @@ export default function GameModePage() {
 
   const handleQuestComplete = async (won: boolean, _score: number) => {
     if (!questId || !userData?.uid || !won) return;
-    try {
-      const xpGain = questInfo?.xpReward || 100;
-      const nextXp = (userData.xp || 0) + xpGain;
-      await supabase.from('users').update({ xp: nextXp }).eq('id', userData.uid);
-      updateUserDataLocally({ xp: nextXp });
-      await supabase.from('quest_attempts').insert({
-        quest_id: questId,
-        student_id: userData.uid,
-        status: 'completed',
-        score: xpGain,
-      });
-    } catch (err) {
-      console.error('Erro ao registrar conclusão da missão:', err);
-    }
+    const res = await claimFirstTimeMissionRewards({
+      questId,
+      userData,
+      gameMode,
+      updateUserDataLocally,
+    });
+    setRewardBanner(res);
   };
 
   if (!userData) return null;
 
+  const rewardOverlay = rewardBanner && (
+    <div style={{ position: 'fixed', top: '68px', left: '50%', transform: 'translateX(-50%)', zIndex: 60, padding: '0.75rem 1.35rem', borderRadius: '12px', background: rewardBanner.firstTime ? 'rgba(16,185,129,0.95)' : 'rgba(30,41,59,0.95)', border: '1px solid rgba(255,255,255,0.25)', color: rewardBanner.firstTime ? '#022c22' : '#e2e8f0', fontWeight: 'bold', fontSize: '0.88rem', boxShadow: '0 8px 24px rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+      {rewardBanner.firstTime ? (
+        <span>
+          🎉 Missão Concluída pela 1ª vez! +{rewardBanner.xpAwarded} XP
+          {rewardBanner.coinsAwarded > 0 ? ` • +${rewardBanner.coinsAwarded} Moedas` : ''}
+          {rewardBanner.itemsAwarded.length > 0 ? ` • Baú: ${rewardBanner.itemsAwarded.join(', ')}` : ''}
+        </span>
+      ) : (
+        <span>Missão já concluída anteriormente (modo revisita — sem nova premiação).</span>
+      )}
+      <button onClick={() => setRewardBanner(null)} style={{ background: 'transparent', border: 'none', color: 'inherit', fontWeight: 800, cursor: 'pointer' }}>✕</button>
+    </div>
+  );
+
   if (gameMode === 'chess') {
     return (
-      <Chess3DGame
-        userData={userData}
-        tenantId={tenantId}
-        roomId={joinRoomId ? joinRoomId : roomId}
-        isChallenger={isChallenger}
-        opponentName={opponentNameParam}
-        onExit={handleExit}
-        onQuestComplete={handleQuestComplete}
-      />
+      <>
+        {rewardOverlay}
+        <Chess3DGame
+          userData={userData}
+          tenantId={tenantId}
+          questId={questId}
+          isPvp={isPvpMode}
+          roomId={isPvpMode ? (joinRoomId || roomId) : null}
+          isChallenger={isChallenger}
+          opponentName={opponentNameParam}
+          onExit={handleExit}
+          onQuestComplete={handleQuestComplete}
+        />
+      </>
     );
   }
 
   if (gameMode === 'rubik') {
     return (
-      <Rubik3DGame
-        userData={userData}
-        tenantId={tenantId}
-        roomId={joinRoomId ? joinRoomId : roomId}
-        lockedCategory={joinRoomId && lockedCatParam ? lockedCatParam : null}
-        opponentName={opponentNameParam}
-        onExit={handleExit}
-        onQuestComplete={handleQuestComplete}
-      />
+      <>
+        {rewardOverlay}
+        <Rubik3DGame
+          userData={userData}
+          tenantId={tenantId}
+          questId={questId}
+          isPvp={isPvpMode}
+          roomId={isPvpMode ? (joinRoomId || roomId) : null}
+          lockedCategory={isPvpMode && lockedCatParam ? lockedCatParam : null}
+          opponentName={opponentNameParam}
+          onExit={handleExit}
+          onQuestComplete={handleQuestComplete}
+        />
+      </>
     );
   }
 
   return (
-    <BoardMonopoly3DGame
-      userData={userData}
-      roomId={joinRoomId ? joinRoomId : null}
-      playerCount={4}
-      onExit={handleExit}
-      onQuestComplete={handleQuestComplete}
-    />
+    <>
+      {rewardOverlay}
+      <BoardMonopoly3DGame
+        userData={userData}
+        questId={questId}
+        isPvp={isPvpMode}
+        roomId={isPvpMode ? (joinRoomId || roomId) : null}
+        playerCount={isPvpMode ? 4 : (questInfo?.boardPlayerCount ?? 4)}
+        onExit={handleExit}
+        onQuestComplete={handleQuestComplete}
+      />
+    </>
   );
 }
