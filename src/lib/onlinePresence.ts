@@ -9,10 +9,19 @@ import { supabase } from './supabase';
 
 const CHANNEL = 'online_presence';
 
+export interface PlayingActivity {
+  mode: 'rpg' | 'arcade' | 'chess' | 'rubik' | 'board';
+  label: string;
+  sessionId: string;
+  joinable: boolean;
+  maxPlayers?: number;
+  rubikCategory?: '3x3' | '2x2' | 'pyraminx';
+}
+
 export interface PresenceState {
   onlineUids: Set<string>;
-  /** uids + metadados (name, role, classId) para exibição */
-  onlineUsers: Record<string, { uid: string; name?: string; role?: string; classId?: string }>;
+  /** uids + metadados (name, role, classId, playingActivity) para exibição */
+  onlineUsers: Record<string, { uid: string; name?: string; role?: string; classId?: string; playingActivity?: PlayingActivity | null }>;
   /** verdadeiro enquanto a conexão ao canal estiver ativa */
   connected: boolean;
 }
@@ -27,6 +36,7 @@ let currentState: PresenceState = {
 
 let channel: any = null;
 let trackedUid: string | null = null;
+let trackedMeta: { name?: string; role?: string; classId?: string; playingActivity?: PlayingActivity | null } = {};
 
 function emit() {
   const snapshot: PresenceState = {
@@ -48,7 +58,13 @@ function applyPresence() {
       const p = entry.presence || entry;
       if (p.uid) {
         newUids.add(p.uid);
-        newUsers[p.uid] = { uid: p.uid, name: p.name, role: p.role, classId: p.classId };
+        newUsers[p.uid] = {
+          uid: p.uid,
+          name: p.name,
+          role: p.role,
+          classId: p.classId,
+          playingActivity: p.playingActivity || null,
+        };
       }
     });
   });
@@ -66,11 +82,13 @@ export function connectPresence(uid: string, meta?: { name?: string; role?: stri
     return;
   }
 
+  trackedMeta = { name: meta?.name, role: meta?.role, classId: meta?.classId, playingActivity: trackedMeta.playingActivity || null };
+
   if (channel) {
     // Atualizar track se o uid mudou
     if (trackedUid !== uid) {
       trackedUid = uid;
-      channel.track({ uid, name: meta?.name, role: meta?.role, classId: meta?.classId }).catch(() => {});
+      channel.track({ uid, ...trackedMeta }).catch(() => {});
     }
     return;
   }
@@ -85,7 +103,7 @@ export function connectPresence(uid: string, meta?: { name?: string; role?: stri
       if (status === 'SUBSCRIBED') {
         currentState = { ...currentState, connected: true };
         trackedUid = uid;
-        await channel.track({ uid, name: meta?.name, role: meta?.role, classId: meta?.classId }).catch(() => {});
+        await channel.track({ uid, ...trackedMeta }).catch(() => {});
         applyPresence();
         emit();
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -93,6 +111,14 @@ export function connectPresence(uid: string, meta?: { name?: string; role?: stri
         emit();
       }
     });
+}
+
+/** Atualiza o jogo em andamento no canal de presença (não publica se estiver offline/invisível) */
+export function setPlayingActivity(activity: PlayingActivity | null) {
+  trackedMeta = { ...trackedMeta, playingActivity: activity };
+  if (channel && trackedUid && currentState.connected) {
+    channel.track({ uid: trackedUid, ...trackedMeta }).catch(() => {});
+  }
 }
 
 /** Desconecta (logout) */

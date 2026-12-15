@@ -29,6 +29,7 @@ import { getProfileAvatarState, hasProfanity } from '../lib/avatarState';
 import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2, Landmark } from 'lucide-react';
 import { isBankUnlockedForStudent } from '../lib/bank';
 import StudentBankView from '../components/StudentBankView';
+import { GAME_MODES, resolveMissionGameMode } from '../lib/gameModes';
 import { sessionCache, CACHE_KEYS, CACHE_TTL } from '../lib/sessionCache';
 import OnboardingModal from '../components/OnboardingModal';
 import SchoolSelectorModal from '../components/SchoolSelectorModal';
@@ -3189,11 +3190,29 @@ export default function Dashboard() {
 
         {activeTab === 'quests' && (
           <div style={{ animation: 'fadeIn 0.3s ease-out' }}>
-            <div className="compact-header" style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-              <Swords size={32} color="var(--gold-primary)" />
-              <div>
-                <h2>Central de Missões</h2>
-                <p style={{ color: 'var(--text-secondary)', margin: 0 }}>Enfrente os desafios do seu professor para ganhar XP e subir de patente.</p>
+            <div className="compact-header" style={{ display: 'flex', alignItems: 'center', gap: '1rem', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                <Swords size={32} color="var(--gold-primary)" />
+                <div>
+                  <h2>Central de Missões</h2>
+                  <p style={{ color: 'var(--text-secondary)', margin: 0 }}>Enfrente os desafios do seu professor para ganhar XP e subir de patente.</p>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                {(['chess', 'rubik', 'board'] as const).map(gmId => {
+                  const gm = GAME_MODES[gmId];
+                  return (
+                    <button
+                      key={gmId}
+                      onClick={() => navigate(`/game/${gmId}`)}
+                      className="login-btn"
+                      style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem', background: `${gm.color}1a`, border: `1px solid ${gm.color}66`, color: gm.color, fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                      title={gm.description}
+                    >
+                      <span>{gm.badgeIcon}</span> {gm.shortLabel}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -3227,10 +3246,15 @@ export default function Dashboard() {
                       onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.02)'}
                       onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
                       onClick={() => {
+                        const gameMode = resolveMissionGameMode(quest);
                         if (quest.mode === 'live') {
                           // Don't navigate to a completed or inactive live quest
                           if (isCompleted || !activeLiveQuests[quest.id]) return;
                           navigate(`/live/${quest.id}`);
+                        } else if (gameMode === 'arcade') {
+                          navigate(`/arcade?questId=${quest.id}`);
+                        } else if (gameMode === 'chess' || gameMode === 'rubik' || gameMode === 'board') {
+                          navigate(`/game/${gameMode}?questId=${quest.id}`);
                         } else {
                           // Admin/superadmin SEMPRE joga a missão completa (não vai para Revisão),
                           // mesmo que já tenha tentativas da época em que era aluno — assim pode testar recompensas.
@@ -3247,6 +3271,14 @@ export default function Dashboard() {
                             <Swords size={64} color="rgba(255,255,255,0.2)" />
                           </div>
                         )}
+                        {(() => {
+                          const gm = GAME_MODES[resolveMissionGameMode(quest)];
+                          return (
+                            <div style={{ position: 'absolute', top: '10px', left: '10px', background: 'rgba(15, 23, 42, 0.88)', padding: '0.3rem 0.65rem', borderRadius: '999px', border: `1px solid ${gm.color}`, color: gm.color, fontWeight: 'bold', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                              <span>{gm.badgeIcon}</span> {gm.shortLabel}
+                            </div>
+                          );
+                        })()}
                         <div style={{ position: 'absolute', top: '10px', right: '10px', background: isCompleted ? 'rgba(16, 185, 129, 0.9)' : 'var(--bg-badge)', padding: '0.5rem 1rem', borderRadius: '20px', border: `1px solid ${isCompleted ? 'var(--accent-green)' : 'var(--gold-primary)'}`, color: isCompleted ? 'var(--text-on-gold, #000000)' : 'var(--gold-primary)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                           {isCompleted ? <CheckCircle size={16} /> : <Star size={16} />}
                           {isCompleted ? (

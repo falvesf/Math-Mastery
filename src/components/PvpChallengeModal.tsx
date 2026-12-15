@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 // @ts-ignore
 import { X, Swords, Coins, Package, Check, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import AvatarCharacter from './AvatarCharacter';
 import { useTenant } from '../contexts/TenantContext';
 import { useDialog } from '../contexts/DialogContext';
+import { GAME_MODES, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
 import type { UserData } from '../contexts/AuthContext';
 import {
   // @ts-ignore
@@ -45,6 +47,9 @@ function abbreviate(name?: string): string {
 export default function PvpChallengeModal({ open, onClose, mode, userData, contact, incomingMatch, onStartMatch }: PvpChallengeModalProps) {
   const { tenantId } = useTenant();
   const { showAlert, showConfirm, showToast } = useDialog();
+  const navigate = useNavigate();
+  const [pvpGameMode, setPvpGameMode] = useState<MissionGameMode>('rpg');
+  const [pvpRubikCategory, setPvpRubikCategory] = useState<RubikCategory>('3x3');
 
   const [arenas, setArenas] = useState<any[]>([]);
   const [arenaTenantNames, setArenaTenantNames] = useState<Record<string, string>>({});
@@ -228,6 +233,13 @@ export default function PvpChallengeModal({ open, onClose, mode, userData, conta
 
   const handleCreate = async () => {
     if (!contact) return;
+    if (pvpGameMode === 'chess' || pvpGameMode === 'rubik' || pvpGameMode === 'board') {
+      const catParam = pvpGameMode === 'rubik' ? `&cat=${pvpRubikCategory}` : '';
+      onClose();
+      navigate(`/game/${pvpGameMode}?oppName=${encodeURIComponent(contact.name)}${catParam}`);
+      showToast(`Sala de ${GAME_MODES[pvpGameMode].shortLabel} aberta! ${contact.name} pode clicar em "Participar" no chat.`);
+      return;
+    }
     if (!arenas[arenaIdx]) { showAlert('Selecione uma arena (fundo) para o duelo.'); return; }
     if (!canChallenge) { showAlert('Não há perguntas suficientes no banco para um duelo (mínimo 5).'); return; }
     // Limite de patente: no máximo 2 patentes para mais ou para menos
@@ -466,11 +478,68 @@ export default function PvpChallengeModal({ open, onClose, mode, userData, conta
             </div>
           )}
 
+          {/* Seletor de Modo de Jogo PvP */}
+          {!match && isChallenger && (
+            <div style={{ padding: '0.75rem', borderRadius: '10px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-glass)' }}>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.45rem', fontWeight: 'bold' }}>
+                Modo de Jogo do Duelo
+              </div>
+              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                {(['rpg', 'chess', 'rubik', 'board'] as MissionGameMode[]).map(gmId => {
+                  const gm = GAME_MODES[gmId];
+                  const active = pvpGameMode === gmId;
+                  return (
+                    <button
+                      key={gmId}
+                      type="button"
+                      onClick={() => setPvpGameMode(gmId)}
+                      style={{
+                        padding: '0.4rem 0.7rem',
+                        borderRadius: '8px',
+                        border: active ? `1px solid ${gm.color}` : '1px solid var(--border-glass)',
+                        background: active ? `${gm.color}22` : 'transparent',
+                        color: active ? gm.color : 'var(--text-secondary)',
+                        fontSize: '0.78rem',
+                        fontWeight: active ? 'bold' : 'normal',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {gm.badgeIcon} {gm.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              {pvpGameMode === 'rubik' && (
+                <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.5rem', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>Categoria:</span>
+                  {(['3x3', '2x2', 'pyraminx'] as RubikCategory[]).map(cat => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setPvpRubikCategory(cat)}
+                      style={{
+                        padding: '0.25rem 0.55rem',
+                        borderRadius: '6px',
+                        border: pvpRubikCategory === cat ? '1px solid #a855f7' : '1px solid var(--border-glass)',
+                        background: pvpRubikCategory === cat ? 'rgba(168,85,247,0.2)' : 'transparent',
+                        color: pvpRubikCategory === cat ? '#e9d5ff' : 'var(--text-secondary)',
+                        fontSize: '0.74rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {cat === 'pyraminx' ? 'Pyraminx' : cat}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Ações */}
           <div style={{ display: 'flex', gap: '0.6rem', marginTop: '0.2rem' }}>
             {!match && isChallenger && (
-              <button onClick={handleCreate} disabled={!canChallenge || submitting} style={{ flex: 1, padding: '0.75rem', background: canChallenge ? 'var(--gold-primary)' : 'rgba(255,255,255,0.1)', color: canChallenge ? 'var(--text-on-gold, #000)' : 'var(--text-secondary)', border: 'none', borderRadius: '10px', fontWeight: 'bold', cursor: canChallenge ? 'pointer' : 'not-allowed' }}>
-                {submitting ? <Loader2 className="animate-spin" size={16} /> : '⚔️ Desafiar para Duelo'}
+              <button onClick={handleCreate} disabled={(pvpGameMode === 'rpg' && !canChallenge) || submitting} style={{ flex: 1, padding: '0.75rem', background: (pvpGameMode !== 'rpg' || canChallenge) ? 'var(--gold-primary)' : 'rgba(255,255,255,0.1)', color: (pvpGameMode !== 'rpg' || canChallenge) ? 'var(--text-on-gold, #000)' : 'var(--text-secondary)', border: 'none', borderRadius: '10px', fontWeight: 'bold', cursor: (pvpGameMode !== 'rpg' || canChallenge) ? 'pointer' : 'not-allowed' }}>
+                {submitting ? <Loader2 className="animate-spin" size={16} /> : pvpGameMode === 'rpg' ? '⚔️ Desafiar para Duelo' : `🎮 Abrir Sala (${GAME_MODES[pvpGameMode].shortLabel})`}
               </button>
             )}
             {match && (match.status === 'accepted' || match.status === 'challenged') && (

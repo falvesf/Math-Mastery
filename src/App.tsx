@@ -15,6 +15,7 @@ import LiveQuestStudent from './pages/LiveQuestStudent';
 import PvpPage from './pages/PvpPage';
 import ArcadePage from './pages/ArcadePage';
 import GalaPresentation from './pages/GalaPresentation';
+import GameModePage from './pages/GameModePage';
 import ArenaAvatarPoC from './components/ArenaAvatarPoC';
 import { Loader2 } from 'lucide-react';
 import { supabase } from './lib/supabase';
@@ -145,6 +146,14 @@ function AppRoutes() {
         element={
           <PrivateRoute requiredRole="teacher">
             <GalaPresentation />
+          </PrivateRoute>
+        }
+      />
+      <Route
+        path="/game/:mode"
+        element={
+          <PrivateRoute>
+            <GameModePage />
           </PrivateRoute>
         }
       />

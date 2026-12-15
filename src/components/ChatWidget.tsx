@@ -20,7 +20,7 @@ import {
   SPAM_WINDOW_MS, SPAM_THRESHOLD, SPAM_STEP_MS, BLOCK_TRIGGER_COUNT,
   type SpamState,
 } from '../lib/chatSpam';
-import { subscribePresence } from '../lib/onlinePresence';
+import { subscribePresence, type PlayingActivity } from '../lib/onlinePresence';
 import PvpChallengeModal from './PvpChallengeModal';
 import { subscribeIncomingChallenges, fetchPendingChallenge, declinePvpMatch, acceptPvpChallenge, getPvpBlockMs, fetchActivePvpMap, getRankIndex, ranksWithinTwo, type PvpMatch } from '../lib/pvp';
 
@@ -154,6 +154,7 @@ function ChatWidgetInner({ onOpenProfile, translucent = false }: ChatWidgetProps
   const [pvpConfirm, setPvpConfirm] = useState<PvpMatch | null>(null);
   // uid -> matchId de partidas ATIVAS (para desabilitar duelo / oferecer modo espectador)
   const [pvpActiveMap, setPvpActiveMap] = useState<Record<string, { matchId: string; status: string }>>({});
+  const [playingActivities, setPlayingActivities] = useState<Record<string, PlayingActivity | null>>({});
   const pvpActiveRef = useRef<Record<string, { matchId: string; status: string }>>({});
   pvpActiveRef.current = pvpActiveMap;
 
@@ -290,6 +291,11 @@ function ChatWidgetInner({ onOpenProfile, translucent = false }: ChatWidgetProps
     if (!uid) return;
     const unsub = subscribePresence(state => {
       const now = Date.now();
+      const acts: Record<string, PlayingActivity | null> = {};
+      Object.entries(state.onlineUsers || {}).forEach(([uId, meta]) => {
+        if (meta?.playingActivity) acts[uId] = meta.playingActivity;
+      });
+      setPlayingActivities(acts);
       setContacts(prev => prev.map(c => {
         const isNowOnline = (state.connected && state.onlineUids.has(c.uid)) || isOnlineTimestamp(c.last_seen_at);
         if (isNowOnline) lastSeenOnlineRef.current[c.uid] = now;
@@ -847,6 +853,35 @@ const handleOpenWidget = () => {
             )}
             {isStudentContact(contact.role) && contact.classId && <span style={{ marginLeft: '0.4rem' }}>· {contact.classId}</span>}
           </div>
+          {effOnline && contact.status !== 'invisible' && contact.status !== 'offline' && playingActivities[contact.uid] && (
+            <div style={{ marginTop: '0.2rem', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.68rem', color: '#38bdf8', fontWeight: 600 }}>
+                🎮 Jogando: {playingActivities[contact.uid]!.label}
+              </span>
+              {playingActivities[contact.uid]!.joinable && (
+                <button
+                  onClick={e => {
+                    e.stopPropagation();
+                    const act = playingActivities[contact.uid]!;
+                    const catParam = act.rubikCategory ? `&cat=${act.rubikCategory}` : '';
+                    navigate(`/game/${act.mode}?join=${act.sessionId}&oppName=${encodeURIComponent(contact.characterName || contact.name)}${catParam}`);
+                  }}
+                  style={{
+                    padding: '0.12rem 0.48rem',
+                    borderRadius: '6px',
+                    border: 'none',
+                    background: '#22c55e',
+                    color: '#000',
+                    fontWeight: 800,
+                    fontSize: '0.66rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Participar
+                </button>
+              )}
+            </div>
+          )}
         </div>
         {settings.notifications && !settings.autoOpen && hasUnread && (
           <span style={{

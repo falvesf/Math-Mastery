@@ -8,6 +8,7 @@ import { getSafeUrl } from '../lib/utils';
 // @ts-ignore
 import { VOXEL_BIOMES, type VoxelBiomeType } from '../lib/voxelTextures';
 import { supabase } from '../lib/supabase';
+import { GAME_MODES, type MissionGameMode } from '../lib/gameModes';
 import MapExplorerPoC from './MapExplorerPoC';
 
 // @ts-ignore
@@ -1048,6 +1049,7 @@ function MapTab(p: QuestConfigModalProps) {
 
   const mc = p.questMapConfig || { mode: 'none' as const, scenarioId: '', monsters: [], bossId: '' };
   const setMC = (patch: any) => p.setQuestMapConfig({ ...mc, ...patch });
+  const selectedGameMode: MissionGameMode = (mc as any).gameMode || 'rpg';
 
   const buildPreviewConfig = () => {
     if (mc.mode === 'scenario') {
@@ -1072,7 +1074,48 @@ function MapTab(p: QuestConfigModalProps) {
   const previewTheme = mc.mode === 'scenario' ? (scenarios.find(s => s.id === mc.scenarioId)?.theme || 'plains') : 'plains';
 
   return (
-    <div style={{ background: 'rgba(16, 185, 129, 0.05)', padding: '1.5rem', borderRadius: '12px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
+      {/* Seletor de Modo de Jogo da Missão */}
+      <div style={{ background: 'rgba(251, 191, 36, 0.06)', padding: '1.25rem', borderRadius: '12px', border: '1px solid rgba(251, 191, 36, 0.35)' }}>
+        <h4 style={{ color: '#fbbf24', margin: '0 0 0.5rem', fontSize: '1.05rem' }}>
+          🎮 Modo de Jogo da Missão
+        </h4>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '0.84rem', margin: '0 0 0.9rem' }}>
+          Escolha qual experiência o aluno abrirá ao iniciar esta missão (o card da missão exibirá este modo).
+        </p>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: '0.6rem' }}>
+          {(Object.keys(GAME_MODES) as MissionGameMode[]).map(gmKey => {
+            const gm = GAME_MODES[gmKey];
+            const active = selectedGameMode === gmKey;
+            return (
+              <button
+                key={gmKey}
+                type="button"
+                onClick={() => setMC({ gameMode: gmKey })}
+                style={{
+                  padding: '0.7rem 0.85rem',
+                  borderRadius: '10px',
+                  border: active ? `2px solid ${gm.color}` : '1px solid var(--border-glass)',
+                  background: active ? `${gm.color}22` : 'rgba(0,0,0,0.25)',
+                  color: active ? '#ffffff' : 'var(--text-secondary)',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.25rem',
+                }}
+              >
+                <div style={{ fontWeight: 'bold', fontSize: '0.9rem', color: active ? gm.color : 'var(--text-primary)' }}>
+                  {gm.badgeIcon} {gm.shortLabel}
+                </div>
+                <div style={{ fontSize: '0.74rem', lineHeight: 1.3 }}>{gm.description}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div style={{ background: 'rgba(16, 185, 129, 0.05)', padding: '1.5rem', borderRadius: '12px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
       <h4 style={{ color: '#10b981', margin: '0 0 0.8rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         <MapIcon size={20} /> Mapa Explorável da Missão
       </h4>
@@ -1131,6 +1174,7 @@ function MapTab(p: QuestConfigModalProps) {
         </div>,
         document.body
       )}
+    </div>
     </div>
   );
 }
