@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react
 import { useParams, useNavigate } from 'react-router-dom';
 
 import { supabase } from '../lib/supabase';
+import { resolveMissionGameMode } from '../lib/gameModes';
 import { RANKS, getRankForXp } from '../lib/ranks';
 import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
@@ -1098,6 +1099,16 @@ const dealTransformDamageToPlayer = (damage: number) => {
           monsterGruntSound: snap.monster_grunt_sound || snap.monsterGruntSound || '',
           monsterDamageSound: snap.monster_damage_sound || snap.monsterDamageSound || ''
         } as QuestDef;
+
+        const gm = resolveMissionGameMode(qData);
+        if (gm === 'arcade') {
+          navigate(`/arcade?questId=${questId}`, { replace: true });
+          return;
+        }
+        if (gm === 'chess' || gm === 'rubik' || gm === 'board') {
+          navigate(`/game/${gm}?questId=${questId}`, { replace: true });
+          return;
+        }
 
         // Se o monstro possui presetSkinId ou config direto em preset_skins, carrega sons/falas/drops dele
         try {

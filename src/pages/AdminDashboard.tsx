@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth, mapUserToClient, type UserData } from '../contexts/AuthContext';
 import { useTenant, type Tenant } from '../contexts/TenantContext';
 import { supabase } from '../lib/supabase';
+import { sessionCache } from '../lib/sessionCache';
 import { getRankForXp } from '../lib/ranks';
 import { DEFAULT_EVALUATIONS, type EvaluationType } from '../lib/evaluations';
 import ImageGalleryModal from '../components/ImageGalleryModal';
@@ -906,7 +907,21 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
       battleBgUrl: d.battleBgUrl || d.battle_bg_url || null,
       arena3D: d.arena3D ?? d.arena_3d ?? (typeof (d.battleBgUrl || d.battle_bg_url) === 'string' && (d.battleBgUrl || d.battle_bg_url || '').startsWith('voxel:')),
       battleBiome: (d.battleBiome || d.battle_biome || (((d.battleBgUrl || d.battle_bg_url || '').startsWith('voxel:')) ? (d.battleBgUrl || d.battle_bg_url).replace('voxel:', '') : 'plains')),
-      mapConfig: d.map_config || d.mapConfig || null,
+      mapConfig: (() => {
+        const raw = d.map_config || d.mapConfig || null;
+        const cc = d.chestconfig || d.chestConfig || null;
+        if (raw) {
+          return {
+            ...raw,
+            gameMode: raw.gameMode || cc?._gameMode || 'rpg',
+            boardPlayerCount: raw.boardPlayerCount ?? cc?._boardPlayerCount ?? 4,
+          };
+        }
+        if (cc?._gameMode) {
+          return { mode: 'none', scenarioId: '', monsters: [], bossId: '', gameMode: cc._gameMode, boardPlayerCount: cc._boardPlayerCount ?? 4 };
+        }
+        return null;
+      })(),
       battleBgPosX: d.battleBgPosX ?? d.battle_bg_pos_x ?? 50,
       battleBgPosY: d.battleBgPosY ?? d.battle_bg_pos_y ?? 50,
       battleBgScale: d.battleBgScale ?? d.battle_bg_scale ?? 1.2,
@@ -2025,7 +2040,11 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
       monsterAttackSound: questMonsterAttackSound || undefined,
       monsterGruntSound: questMonsterGruntSound || undefined,
       monsterDamageSound: questMonsterDamageSound || undefined,
-      chestConfig: questChestConfig,
+      chestConfig: {
+        ...(questChestConfig || { itemIds: ['', '', '', ''], itemQuantities: [1, 1, 1, 1], slotChances: [50, 25, 10, 5], dropChance: 100 }),
+        _gameMode: (questMapConfig as any)?.gameMode || 'rpg',
+        _boardPlayerCount: (questMapConfig as any)?.boardPlayerCount || 4,
+      },
       mode: questMode,
       liveChest1stPlace: questLiveChest1st,
       liveChest2ndPlace: questLiveChest2nd,
@@ -2093,10 +2112,14 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         await showAlert("Erro ao salvar a missão: " + (upsertErr.message || 'Erro desconhecido.'));
         return;
       }
-      // Garantir que chestconfig seja salvo mesmo se o upsert não atualizar
-      if (questChestConfig) {
-        await supabase.from('quests').update({ chestconfig: questChestConfig }).eq('id', questId);
-      }
+      // Garantir que chestconfig (incluindo _gameMode/_boardPlayerCount) seja salvo mesmo se map_config não existir na tabela
+      const chestPayload = {
+        ...(questChestConfig || { itemIds: ['', '', '', ''], itemQuantities: [1, 1, 1, 1], slotChances: [50, 25, 10, 5], dropChance: 100 }),
+        _gameMode: (questMapConfig as any)?.gameMode || 'rpg',
+        _boardPlayerCount: (questMapConfig as any)?.boardPlayerCount || 4,
+      };
+      await supabase.from('quests').update({ chestconfig: chestPayload }).eq('id', questId);
+      sessionCache.invalidateByPrefix('quests');
       await showAlert("✅ Missão salva com sucesso!");
       setIsCreatingQuest(false);
       setEditingQuestId(null);
@@ -2134,7 +2157,16 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
     setQuestBattleBgUrl(quest.battleBgUrl || '');
     setQuestArena3D(!!quest.arena3D);
     setQuestBattleBiome((quest.battleBiome || 'plains') as any);
-    setQuestMapConfig((quest as any).mapConfig || { mode: 'none', scenarioId: '', monsters: [], bossId: '' });
+    setQuestMapConfig(
+      (quest as any).mapConfig || {
+        mode: 'none',
+        scenarioId: '',
+        monsters: [],
+        bossId: '',
+        gameMode: (quest as any).chestConfig?._gameMode || 'rpg',
+        boardPlayerCount: (quest as any).chestConfig?._boardPlayerCount || 4,
+      }
+    );
     setQuestBattleBgPosX(quest.battleBgPosX ?? 50);
     setQuestBattleBgPosY(quest.battleBgPosY ?? 50);
     setQuestBattleBgScale(quest.battleBgScale ?? 1.2);

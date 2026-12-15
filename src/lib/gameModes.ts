@@ -75,6 +75,8 @@ export function resolveMissionGameMode(quest: any): MissionGameMode {
   const mode =
     quest?.mapConfig?.gameMode ||
     quest?.map_config?.gameMode ||
+    quest?.chestConfig?._gameMode ||
+    quest?.chestconfig?._gameMode ||
     quest?.questMapConfig?.gameMode ||
     quest?.quest_map_config?.gameMode ||
     'rpg';
