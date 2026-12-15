@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Building2, Coins, Dices, Home, Sparkles, Trophy, Users } from 'lucide-react';
+import { Building2, Coins, Dices, Home, Sparkles, Trophy } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import {
   THREE,
@@ -705,8 +705,10 @@ export default function BoardMonopoly3DGame({
           newMoney -= rent;
           nextPlayers[landed.ownerIndex].money += rent;
           log += `Pagou ${rent} de aluguel para ${nextPlayers[landed.ownerIndex].name}!`;
-          if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
-          if (rigsRef.current[landed.ownerIndex]) triggerAvatarState(rigsRef.current[landed.ownerIndex], 'celebrate', 1.2);
+          const payerRig = rigsRef.current[turnIndex];
+          const ownerRig = rigsRef.current[landed.ownerIndex];
+          if (payerRig) triggerAvatarState(payerRig, 'stunned', 1.2);
+          if (ownerRig) triggerAvatarState(ownerRig, 'celebrate', 1.2);
         } else {
           log += `Visitou sua própria propriedade (${landed.name}).`;
         }

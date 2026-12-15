@@ -256,7 +256,7 @@ export interface QuestConfigModalProps {
   questBattleBiome: 'plains' | 'nether' | 'desert' | 'snow' | 'end';
   setQuestBattleBiome: (v: 'plains' | 'nether' | 'desert' | 'snow' | 'end') => void;
   // Mapa explorável
-  questMapConfig: { mode: 'none' | 'scenario' | 'procedural'; scenarioId: string; monsters: string[]; bossId: string };
+  questMapConfig: { mode: 'none' | 'scenario' | 'procedural'; scenarioId: string; monsters: string[]; bossId: string; gameMode?: MissionGameMode; boardPlayerCount?: number };
   setQuestMapConfig: (v: any) => void;
   questBattleBgPosX: number;
   setQuestBattleBgPosX: (v: number) => void;

@@ -56,7 +56,7 @@ export async function recordChessMatchResult(params: {
     const { data: rows } = await q.limit(1);
     const existingRow = rows?.[0];
     const entries: ChessRankingEntry[] = Array.isArray((existingRow?.data as any)?.entries)
-      ? [...(existingRow.data as any).entries]
+      ? [...(existingRow?.data as any).entries]
       : [];
 
     const idx = entries.findIndex(e => e.studentId === params.studentId);
@@ -138,7 +138,7 @@ export async function recordRubikBestTime(params: {
     const { data: rows } = await q.limit(1);
     const existingRow = rows?.[0];
     const entries: RubikRankingEntry[] = Array.isArray((existingRow?.data as any)?.entries)
-      ? [...(existingRow.data as any).entries]
+      ? [...(existingRow?.data as any).entries]
       : [];
 
     const idx = entries.findIndex(e => e.studentId === params.studentId);
