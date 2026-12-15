@@ -230,7 +230,7 @@ export async function fetchMissionOrRandomMonsters(questId?: string | null, coun
     if (questId) {
       const { data: q } = await supabase
         .from('quests')
-        .select('monster_name, monster_avatar_config, quest_map_config')
+        .select('monster_name, monster_avatar_config, map_config')
         .eq('id', questId)
         .maybeSingle();
 

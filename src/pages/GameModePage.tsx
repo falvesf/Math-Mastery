@@ -33,12 +33,12 @@ export default function GameModePage() {
     if (!questId) return;
     supabase
       .from('quests')
-      .select('title, xp_reward, quest_map_config')
+      .select('title, xp_reward, map_config')
       .eq('id', questId)
       .maybeSingle()
       .then(({ data }) => {
         if (data) {
-          const cfg = (data.quest_map_config || {}) as { boardPlayerCount?: number };
+          const cfg = (data.map_config || {}) as { boardPlayerCount?: number };
           const bCount = Math.min(4, Math.max(2, Number(cfg.boardPlayerCount) || 4));
           setQuestInfo({ title: data.title, xpReward: Number(data.xp_reward || 100), boardPlayerCount: bCount });
         }

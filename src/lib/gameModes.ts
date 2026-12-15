@@ -72,7 +72,12 @@ export const GAME_MODES: Record<MissionGameMode, GameModeMeta> = {
 };
 
 export function resolveMissionGameMode(quest: any): MissionGameMode {
-  const mode = quest?.questMapConfig?.gameMode || quest?.quest_map_config?.gameMode || 'rpg';
+  const mode =
+    quest?.mapConfig?.gameMode ||
+    quest?.map_config?.gameMode ||
+    quest?.questMapConfig?.gameMode ||
+    quest?.quest_map_config?.gameMode ||
+    'rpg';
   if (mode === 'arcade' || mode === 'chess' || mode === 'rubik' || mode === 'board') {
     return mode;
   }

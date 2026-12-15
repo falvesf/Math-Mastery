@@ -946,6 +946,7 @@ export default function Dashboard() {
             targetClasses: d.target_classes || d.targetClasses || [],
             chestConfig: d.chestconfig || d.chestConfig || null,
             combatCoinDrop: d.combatcoindrop || d.combatCoinDrop || null,
+            mapConfig: d.map_config || d.mapConfig || null,
             createdAt: { seconds: new Date(d.created_at || d.id).getTime() / 1000 }
           })) : [];
           sessionCache.set(questsCacheKey, fetched, CACHE_TTL.QUESTS);
