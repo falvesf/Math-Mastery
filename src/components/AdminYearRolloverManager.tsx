@@ -1,0 +1,313 @@
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Archive, ArrowRight, CalendarClock, CheckCircle2, MessageSquareOff, RotateCcw, ShieldAlert, Trophy } from 'lucide-react';
+import type { UserData } from '../contexts/AuthContext';
+import { useAuth } from '../contexts/AuthContext';
+import { useTenant } from '../contexts/TenantContext';
+import { useDialog } from '../contexts/DialogContext';
+import {
+  buildDefaultClassPromotions,
+  executeTenantYearRollover,
+  loadRolloverRecord,
+  type ClassPromotionMapping,
+  type YearRolloverRecord,
+} from '../lib/yearRollover';
+
+interface AdminYearRolloverManagerProps {
+  students: UserData[];
+  schoolClasses: { id: string; name: string }[];
+  onRefreshStudents?: () => void;
+}
+
+export default function AdminYearRolloverManager({
+  students,
+  schoolClasses,
+  onRefreshStudents,
+}: AdminYearRolloverManagerProps) {
+  const { tenantId, tenant } = useTenant();
+  const { userData } = useAuth();
+  const { showAlert, showConfirm } = useDialog();
+
+  const currentYear = new Date().getFullYear();
+  const [closingYear, setClosingYear] = useState<number>(currentYear);
+  const [newYear, setNewYear] = useState<number>(currentYear + 1);
+  const [record, setRecord] = useState<YearRolloverRecord | null>(null);
+  const [promotions, setPromotions] = useState<ClassPromotionMapping[]>([]);
+  const [running, setRunning] = useState(false);
+  const [progressText, setProgressText] = useState('');
+  const [progressPct, setProgressPct] = useState(0);
+
+  const sortedClasses = useMemo(
+    () => [...schoolClasses].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' })),
+    [schoolClasses]
+  );
+
+  useEffect(() => {
+    setPromotions(buildDefaultClassPromotions(sortedClasses));
+  }, [sortedClasses]);
+
+  useEffect(() => {
+    if (!tenantId) return;
+    loadRolloverRecord(tenantId).then(rec => {
+      setRecord(rec);
+      if (rec?.activeAcademicYear) {
+        setClosingYear(rec.activeAcademicYear);
+        setNewYear(rec.activeAcademicYear + 1);
+      }
+    });
+  }, [tenantId]);
+
+  const studentCount = useMemo(
+    () => students.filter(s => s.role === 'student').length,
+    [students]
+  );
+
+  const updateTargetClass = (sourceClassId: string, targetClassId: string) => {
+    const targetCls = sortedClasses.find(c => c.id === targetClassId) || null;
+    setPromotions(prev =>
+      prev.map(p =>
+        p.sourceClassId === sourceClassId
+          ? {
+              ...p,
+              targetClassId: targetCls ? targetCls.id : null,
+              targetClassName: targetCls ? targetCls.name : null,
+            }
+          : p
+      )
+    );
+  };
+
+  const handleExecuteRollover = async () => {
+    if (!tenantId) return;
+    const confirmed1 = await showConfirm(
+      `Virada de Ano (${closingYear} → ${newYear})`,
+      `Tem certeza que deseja executar a virada do ano letivo para "${tenant?.name || 'esta escola'}"?\n\nIsso irá:\n• Guardar todos os itens e conquistas de ${closingYear} no "Baú ${closingYear}" de cada aluno\n• Zerar XP, patentes e atributos dos ${studentCount} alunos\n• Promover as turmas conforme a tabela configurada\n• Desativar todas as missões ativas\n• Arquivar e limpar o chat de ${closingYear}`
+    );
+    if (!confirmed1) return;
+
+    const confirmed2 = await showConfirm(
+      'Confirmação Final',
+      `Esta ação inicia oficialmente o ano letivo de ${newYear} neste Tenant. Deseja prosseguir agora?`
+    );
+    if (!confirmed2) return;
+
+    setRunning(true);
+    setProgressPct(2);
+    setProgressText('Iniciando virada de ano...');
+
+    const res = await executeTenantYearRollover({
+      tenantId,
+      closingYear,
+      newYear,
+      adminId: userData?.uid,
+      promotions,
+      onProgress: (label, pct) => {
+        setProgressText(label);
+        setProgressPct(pct);
+      },
+    });
+
+    setRunning(false);
+    if (res.ok) {
+      const updatedRec = await loadRolloverRecord(tenantId);
+      setRecord(updatedRec);
+      onRefreshStudents?.();
+      await showAlert(
+        `Ano Letivo ${newYear} Iniciado!`,
+        `Virada concluída com sucesso!\n\n• Alunos processados: ${res.studentsProcessed}\n• Missões desativadas: ${res.questsDeactivated}\n• Mensagens de chat arquivadas: ${res.chatMessagesArchived}`
+      );
+    } else {
+      await showAlert('Erro na Virada de Ano', res.error || 'Ocorreu um erro ao executar a virada de ano.');
+    }
+  };
+
+  return (
+    <div style={{ animation: 'fadeIn 0.3s ease-out', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      {/* Cabeçalho */}
+      <div
+        className="glass-panel"
+        style={{
+          padding: '1.35rem 1.5rem',
+          border: '1px solid rgba(251, 191, 36, 0.45)',
+          background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.1), rgba(15, 23, 42, 0.65))',
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '1rem',
+        }}
+      >
+        <div>
+          <h2 style={{ margin: 0, fontSize: '1.4rem', display: 'flex', alignItems: 'center', gap: '0.6rem', color: 'var(--gold-primary)' }}>
+            <CalendarClock size={26} />
+            Virada de Ano Letivo — {tenant?.name || 'Escola'}
+          </h2>
+          <p style={{ margin: '0.35rem 0 0 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+            Execute somente quando o novo ano letivo começar. Tudo permanece intacto até você confirmar a virada.
+          </p>
+        </div>
+
+        {record?.lastRolledOverFrom && (
+          <div style={{ padding: '0.55rem 0.95rem', borderRadius: '10px', border: '1px solid rgba(34, 197, 94, 0.4)', background: 'rgba(34, 197, 94, 0.1)', fontSize: '0.84rem', color: '#4ade80' }}>
+            Última virada: <strong>{record.lastRolledOverFrom} → {record.activeAcademicYear}</strong>
+          </div>
+        )}
+      </div>
+
+      {/* Resumo do que acontece */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+        <div className="glass-panel" style={{ padding: '1rem', display: 'flex', gap: '0.7rem', alignItems: 'flex-start' }}>
+          <Archive size={20} color="#fbbf24" style={{ flexShrink: 0, marginTop: '2px' }} />
+          <div style={{ fontSize: '0.84rem' }}>
+            <strong>Baú {closingYear} + Pergaminho</strong>
+            <div style={{ color: 'var(--text-secondary)' }}>Itens são desequipados e guardados no Baú {closingYear}; conquistas vão para o Pergaminho.</div>
+          </div>
+        </div>
+        <div className="glass-panel" style={{ padding: '1rem', display: 'flex', gap: '0.7rem', alignItems: 'flex-start' }}>
+          <RotateCcw size={20} color="#a855f7" style={{ flexShrink: 0, marginTop: '2px' }} />
+          <div style={{ fontSize: '0.84rem' }}>
+            <strong>Patentes, XP & Atributos</strong>
+            <div style={{ color: 'var(--text-secondary)' }}>Todos os {studentCount} alunos voltam para 0 XP, Sem Patente e atributos zerados.</div>
+          </div>
+        </div>
+        <div className="glass-panel" style={{ padding: '1rem', display: 'flex', gap: '0.7rem', alignItems: 'flex-start' }}>
+          <Trophy size={20} color="#38bdf8" style={{ flexShrink: 0, marginTop: '2px' }} />
+          <div style={{ fontSize: '0.84rem' }}>
+            <strong>Missões, Bestiário & Rankings</strong>
+            <div style={{ color: 'var(--text-secondary)' }}>Missões são desativadas; Bestiário, Ranking de Dano e Arcade são zerados e Rankings ficam ocultos até pontuarem.</div>
+          </div>
+        </div>
+        <div className="glass-panel" style={{ padding: '1rem', display: 'flex', gap: '0.7rem', alignItems: 'flex-start' }}>
+          <MessageSquareOff size={20} color="#22c55e" style={{ flexShrink: 0, marginTop: '2px' }} />
+          <div style={{ fontSize: '0.84rem' }}>
+            <strong>Chat Arquivado</strong>
+            <div style={{ color: 'var(--text-secondary)' }}>Mensagens de {closingYear} são arquivadas e o chat inicia limpo em {newYear}.</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Configuração dos anos e Promoção de Turmas */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1rem' }}>
+        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--gold-primary)' }}>1. Anos Letivos</h3>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
+                Ano que está encerrando (Nome do Baú)
+              </label>
+              <input
+                type="number"
+                value={closingYear}
+                onChange={e => setClosingYear(Number(e.target.value) || currentYear)}
+                style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
+                Novo Ano Letivo
+              </label>
+              <input
+                type="number"
+                value={newYear}
+                onChange={e => setNewYear(Number(e.target.value) || currentYear + 1)}
+                style={{ width: '100%', padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', color: 'white' }}
+              />
+            </div>
+          </div>
+
+          <div style={{ padding: '0.9rem', borderRadius: '10px', border: '1px solid rgba(245, 158, 11, 0.35)', background: 'rgba(245, 158, 11, 0.08)', fontSize: '0.84rem', color: '#fde68a', display: 'flex', gap: '0.6rem', alignItems: 'flex-start' }}>
+            <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+            <div>
+              As séries/turmas cadastradas continuam existindo. Alunos da última série (ex: <strong>9º ano</strong>) ficarão <strong>Sem Turma</strong>, e os novos alunos que vierem para a série inicial (ex: 6º ano) farão cadastro normalmente.
+            </div>
+          </div>
+
+          {running && (
+            <div style={{ padding: '0.9rem', borderRadius: '10px', border: '1px solid var(--gold-primary)', background: 'rgba(0,0,0,0.35)' }}>
+              <div style={{ fontSize: '0.86rem', color: 'var(--gold-primary)', marginBottom: '0.4rem' }}>{progressText} ({progressPct}%)</div>
+              <div style={{ height: '8px', borderRadius: '999px', background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+                <div style={{ width: `${progressPct}%`, height: '100%', background: 'var(--gold-primary)', transition: 'width 0.25s ease' }} />
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleExecuteRollover}
+            disabled={running}
+            className="login-btn"
+            style={{
+              marginTop: 'auto',
+              padding: '0.8rem 1.25rem',
+              background: running ? 'rgba(255,255,255,0.1)' : 'linear-gradient(135deg, #f59e0b, #b45309)',
+              color: running ? 'var(--text-secondary)' : '#000',
+              fontWeight: 'bold',
+              border: 'none',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <ShieldAlert size={18} />
+            {running ? 'Executando Virada de Ano...' : `Executar Virada de Ano (${closingYear} → ${newYear})`}
+          </button>
+        </div>
+
+        {/* Tabela de Promoção das Turmas */}
+        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--gold-primary)' }}>2. Mapeamento de Promoção das Turmas</h3>
+            <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{promotions.length} séries</span>
+          </div>
+
+          {promotions.length === 0 ? (
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem' }}>Nenhuma turma cadastrada neste Tenant.</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+              {promotions.map(p => (
+                <div
+                  key={p.sourceClassId}
+                  style={{
+                    padding: '0.65rem 0.8rem',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-glass)',
+                    background: 'rgba(0,0,0,0.2)',
+                    display: 'grid',
+                    gridTemplateColumns: '1fr auto 1fr',
+                    alignItems: 'center',
+                    gap: '0.6rem',
+                  }}
+                >
+                  <div style={{ fontWeight: 'bold', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <CheckCircle2 size={14} color="var(--gold-primary)" /> {p.sourceClassName}
+                  </div>
+                  <ArrowRight size={16} color="var(--text-secondary)" />
+                  <select
+                    value={p.targetClassId || '__none__'}
+                    onChange={e => updateTargetClass(p.sourceClassId, e.target.value === '__none__' ? '' : e.target.value)}
+                    style={{
+                      padding: '0.45rem 0.6rem',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-glass)',
+                      background: 'rgba(0,0,0,0.45)',
+                      color: p.targetClassId ? '#4ade80' : '#f87171',
+                      fontSize: '0.85rem',
+                      fontWeight: 'bold',
+                    }}
+                  >
+                    <option value="__none__">Sem Turma (Formado / Saiu)</option>
+                    {sortedClasses.map(c => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

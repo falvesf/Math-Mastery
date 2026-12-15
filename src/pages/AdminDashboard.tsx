@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { ShieldAlert, Users, BookOpen, Settings, LogOut, ArrowLeft, Plus, Star, X, GraduationCap, History, Trash2, Edit2, Medal, Swords, Save, Image as ImageIcon, Search, Store, RefreshCw, Box, Package, Play, UserCheck, Menu, CircleDollarSign, ChevronDown, MessageCircle, Gift, Filter, Eye, EyeOff, ShieldCheck, KeyRound, UserPlus, Copy, RefreshCcw, Volume2, Database, FileSpreadsheet, Map as MapIcon, Trophy } from 'lucide-react';
+import { ShieldAlert, Users, BookOpen, Settings, LogOut, ArrowLeft, Plus, Star, X, GraduationCap, History, Trash2, Edit2, Medal, Swords, Save, Image as ImageIcon, Search, Store, RefreshCw, Box, Package, Play, UserCheck, Menu, CircleDollarSign, ChevronDown, MessageCircle, Gift, Filter, Eye, EyeOff, ShieldCheck, KeyRound, UserPlus, Copy, RefreshCcw, Volume2, Database, FileSpreadsheet, Map as MapIcon, Trophy, CalendarClock } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth, mapUserToClient, type UserData } from '../contexts/AuthContext';
 import { useTenant, type Tenant } from '../contexts/TenantContext';
@@ -38,6 +38,7 @@ import { normalizeCombatCoinDrop } from '../lib/utils';
 import { createLocalAccount, generatePassword, resetLocalPassword, listLocalAccounts, deleteLocalAccount, type LocalAccountRow } from '../lib/localAuth';
 import GradebookManager from '../components/GradebookManager';
 import AdminGalaManager from '../components/AdminGalaManager';
+import AdminYearRolloverManager from '../components/AdminYearRolloverManager';
 import { loadPreAuthorizedStudentsAsUsers, savePreAuthXpMap } from '../lib/gradebook';
 import { sanitizeHistoryText } from '../lib/formatAdminName';
 
@@ -514,6 +515,7 @@ export default function AdminDashboard() {
     { key: 'roles', label: 'Hierarquias', icon: <ShieldCheck size={17} />, check: (userData?.role === 'admin' || userData?.role === 'superadmin') },
     { key: 'ranks', label: 'Patentes', icon: <Medal size={17} />, check: canView('ranks', 'view') },
     { key: 'gala', label: 'Premiação / Gala', icon: <Trophy size={17} />, check: canView('ranks', 'view') || canView('gradebook', 'view') || isSuperAdmin || userData?.role === 'admin' },
+    { key: 'rollover', label: 'Virada de Ano', icon: <CalendarClock size={17} />, check: isSuperAdmin || userData?.role === 'admin' },
     { key: 'classes', label: 'Turmas', icon: <BookOpen size={17} />, check: canView('classes', 'view') },
     { key: 'speeches', label: 'Falas', icon: <MessageCircle size={17} />, check: isSuperAdmin || userData?.role === 'admin' },
   ];
@@ -538,7 +540,7 @@ export default function AdminDashboard() {
       return 'general';
     }
   });
-  const [generalTab, setGeneralTab] = useState<'users' | 'classes' | 'config' | 'banks' | 'ranks' | 'gala' | 'roles' | 'tenants' | 'speeches' | 'gradebook'>(() => {
+  const [generalTab, setGeneralTab] = useState<'users' | 'classes' | 'config' | 'banks' | 'ranks' | 'gala' | 'rollover' | 'roles' | 'tenants' | 'speeches' | 'gradebook'>(() => {
     try {
       const saved = sessionStorage.getItem('admin_return_general_tab');
       if (saved) {
@@ -3956,6 +3958,10 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
           {/* Aba Premiação / Gala */}
           {activeTab === 'general' && generalTab === 'gala' && (
             <AdminGalaManager students={students} schoolClasses={schoolClasses} />
+          )}
+          {/* Aba Virada de Ano */}
+          {activeTab === 'general' && generalTab === 'rollover' && (isSuperAdmin || userData?.role === 'admin') && (
+            <AdminYearRolloverManager students={students} schoolClasses={schoolClasses} onRefreshStudents={fetchStudents} />
           )}
           {/* Aba Loja */}
           {activeTab === 'store' && (

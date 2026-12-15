@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 // @ts-ignore
 import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
-import { Package, Lock, Terminal, Search, LayoutGrid, Grid, List as ListIcon, Image as ImageIcon, Shield, Coins, Trash2, Zap, Hand, Sparkles, FlaskConical, Sword, Filter, X } from 'lucide-react';
+import { Package, Lock, Terminal, Search, LayoutGrid, Grid, List as ListIcon, Image as ImageIcon, Shield, Coins, Trash2, Zap, Hand, Sparkles, FlaskConical, Sword, Filter, X, Archive } from 'lucide-react';
 import CachedImage from './CachedImage';
 import SkinBuffIcon from './SkinBuffIcon';
 import ItemIcon from './ItemIcon';
@@ -12,7 +12,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
 import { fetchEconomySettings } from '../lib/economy';
 import { useDialog } from '../contexts/DialogContext';
-import { RANKS, getRankForXp, getMaxAddsLimit } from '../lib/ranks';
+import { RANKS, getRankForXp, getMaxAddsLimit, getMinRankIndex, resolveMinRankName } from '../lib/ranks';
+import MemoryChestsModal from './MemoryChestsModal';
 // @ts-ignore
 import { ATTRIBUTE_LABELS, rollExactAttributes, type ItemCategory, type AttributeType, type ItemAdd, calculateTotalStats, fetchGlobalGachaConfig, isStackableItemType, areItemsStackableMatch, getStackableItemSignature } from '../lib/gacha';
 import { BAZAR_LICENSE_EFFECT, processMyExpiredSales } from '../lib/bazar';
@@ -111,6 +112,7 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
   );
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [isMemoryChestsOpen, setIsMemoryChestsOpen] = useState(false);
   const [filterRarity, setFilterRarity] = useState<string>(userData.inventoryPreferences?.filterRarity || 'all');
   
   const [activeCategory, setActiveCategory] = useState<string>(sessionStorage.getItem('pendingCategory') || userData.inventoryPreferences?.activeCategory || 'Todos');
@@ -481,6 +483,19 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
     const docToUpdate = item.docIds ? item.docIds[0] : item.id;
 
     if (newState) {
+      // Verifica patente mínima exigida para equipar (ex.: após virada de ano com patente zerada)
+      const itemMinRank = (item as any).minRank ?? (item as any).rawData?.minRank;
+      const minIdx = getMinRankIndex(itemMinRank);
+      if (minIdx > 0 && userData) {
+        const curRank = getRankForXp(userData.xp || 0, userData.classId);
+        const curIdx = Math.max(0, RANKS.findIndex(r => r.name === curRank.name));
+        if (curIdx < minIdx) {
+          const reqName = resolveMinRankName(itemMinRank) || 'superior';
+          showToast(`"${item.itemTitle}" exige a patente "${reqName}" para ser equipado.`, 'error');
+          return;
+        }
+      }
+
       // Item equipável SEM representação (URL do modelo/sprite e textura Minecraft vazios)
       // ficaria invisível/bugando outros itens. Fundo e mascotes usam a imagem do item.
       const isBgPet = item.avatarPart === 'background' || item.avatarPart === 'pet';
@@ -1478,7 +1493,40 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
               {tab.icon} <span className="inventory-tab-text">{tab.id}</span>
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setIsMemoryChestsOpen(true)}
+            className="inventory-tab-btn"
+            style={{
+              display: 'flex', alignItems: 'center', gap: '0.3rem',
+              padding: '0.35rem 0.75rem',
+              borderRadius: '999px',
+              border: '1px solid rgba(251, 191, 36, 0.45)',
+              cursor: 'pointer',
+              fontWeight: 600,
+              fontSize: '0.8rem',
+              whiteSpace: 'nowrap',
+              background: 'rgba(251, 191, 36, 0.12)',
+              color: 'var(--gold-primary)',
+            }}
+            title="Baús de Lembranças dos anos anteriores"
+          >
+            <Archive size={14} /> <span className="inventory-tab-text">Baús</span>
+          </button>
         </div>
+
+        <MemoryChestsModal
+          isOpen={isMemoryChestsOpen}
+          onClose={() => setIsMemoryChestsOpen(false)}
+          studentId={userData?.uid || ''}
+          tenantId={tenantId || ''}
+          studentXp={userData?.xp || 0}
+          studentClassId={userData?.classId}
+          onItemRedeemed={() => {
+            fetchInventory();
+            if (onEquip) onEquip();
+          }}
+        />
 
         {/* Barra de Filtros Retrátil */}
         {isFiltersOpen && (

@@ -1709,6 +1709,20 @@ export default function Dashboard() {
   const renderRankingList = (fullList: UserData[], type: 'general' | 'class') => {
     if (loadingRankings) return <p style={{ color: 'var(--text-secondary)' }}>Calculando as posições...</p>;
     if (fullList.length === 0) return <p style={{ color: 'var(--text-secondary)' }}>Nenhum aluno no ranking.</p>;
+    const hasAnyYearPoints = fullList.some(s => (s.xp || 0) > 0);
+    if (!hasAnyYearPoints) {
+      return (
+        <div style={{ padding: '1.5rem', textAlign: 'center', borderRadius: '12px', border: '1px dashed var(--border-glass)', background: 'rgba(255,255,255,0.02)' }}>
+          <Trophy size={32} color="var(--gold-primary)" style={{ opacity: 0.6, marginBottom: '0.5rem' }} />
+          <div style={{ fontWeight: 'bold', color: 'var(--gold-primary)', marginBottom: '0.3rem' }}>
+            Rankings Indisponíveis no Início do Ano
+          </div>
+          <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+            As patentes foram zeradas para o novo ano letivo. Assim que novas missões forem liberadas e os alunos pontuarem, o Ranking será exibido aqui.
+          </p>
+        </div>
+      );
+    }
 
     const getClassHistoryData = (student: UserData) => {
       if (!rankingHistory?.classes) return null;
