@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { fetchStudentAchievementHistory, type AchievementItem } from './achievementHistory';
 import { getMinRankIndex, getRankForXp, initRanks, RANKS, resolveMinRankName } from './ranks';
+import type { ClassGradebook, GradebookWeights, StudentGradeRecord } from './gradebook';
 
 export interface MemoryChestItem {
   chestItemId: string;
@@ -25,6 +26,8 @@ export interface MemoryScrollData {
   finalXp: number;
   finalRank: string;
   achievements: AchievementItem[];
+  grades?: StudentGradeRecord | null;
+  gradeWeights?: GradebookWeights;
 }
 
 export interface YearMemoryChest {
@@ -311,6 +314,57 @@ export async function executeTenantYearRollover(params: {
     const storeMap = new Map<string, any>();
     (storeSnap || []).forEach((s: any) => storeMap.set(s.id, s));
 
+    // Carrega Planilhas de Notas atuais do tenant para arquivar e incluir no Pergaminho de cada aluno
+    onProgress?.('Lendo Planilhas de Notas do ano...', 8);
+    const { data: gbRows } = await supabase
+      .from('system_collections')
+      .select('*')
+      .eq('collection_name', 'gradebook')
+      .eq('tenant_id', tenantId);
+
+    const archivedGradebooks: ClassGradebook[] = [];
+    const gradesByStudentId = new Map<string, { record: StudentGradeRecord; weights: GradebookWeights }>();
+    const gradesByName = new Map<string, { record: StudentGradeRecord; weights: GradebookWeights }>();
+    const normName = (n: string) => (n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+    (gbRows || []).forEach((row: any) => {
+      const gb = row.data as ClassGradebook;
+      if (!gb) return;
+      archivedGradebooks.push(gb);
+      const weights = gb.weights || { pesoProva: 100, pesoTrabalho: 100, pesoExtra: 100 };
+      Object.values(gb.grades || {}).forEach(rec => {
+        if (!rec) return;
+        if (rec.studentId) gradesByStudentId.set(rec.studentId, { record: rec, weights });
+        if (rec.studentName) gradesByName.set(normName(rec.studentName), { record: rec, weights });
+      });
+    });
+
+    if (archivedGradebooks.length > 0) {
+      const gbArchDocId = `gb_archive_${tenantId}_${closingYear}`;
+      const { data: existingGbArch } = await supabase
+        .from('system_collections')
+        .select('id')
+        .eq('collection_name', 'gradebook_archives')
+        .eq('doc_id', gbArchDocId)
+        .maybeSingle();
+
+      const gbArchPayload = {
+        year: closingYear,
+        archivedAt: new Date().toISOString(),
+        gradebooks: archivedGradebooks,
+      };
+      if (existingGbArch?.id) {
+        await supabase.from('system_collections').update({ data: gbArchPayload, tenant_id: tenantId }).eq('id', existingGbArch.id);
+      } else {
+        await supabase.from('system_collections').insert({
+          collection_name: 'gradebook_archives',
+          doc_id: gbArchDocId,
+          tenant_id: tenantId,
+          data: gbArchPayload,
+        });
+      }
+    }
+
     // Processa aluno por aluno: Baú de Lembranças + Pergaminho + Reset + Promoção de Turma
     for (let i = 0; i < students.length; i++) {
       const st = students[i];
@@ -345,6 +399,8 @@ export async function executeTenantYearRollover(params: {
         };
       });
 
+      const studentGradeInfo = gradesByStudentId.get(st.id) || gradesByName.get(normName(st.name || ''));
+
       const existingChests = await loadStudentMemoryChests(st.id, tenantId);
       const newChest: YearMemoryChest = {
         year: closingYear,
@@ -361,6 +417,8 @@ export async function executeTenantYearRollover(params: {
           finalXp: currentXp,
           finalRank: currentRank,
           achievements,
+          grades: studentGradeInfo?.record || null,
+          gradeWeights: studentGradeInfo?.weights,
         },
       };
 
@@ -476,6 +534,12 @@ export async function executeTenantYearRollover(params: {
       .from('system_collections')
       .delete()
       .eq('collection_name', 'arcade_score_rankings')
+      .eq('tenant_id', tenantId);
+    // Limpa as planilhas ativas para o novo ano começar no 1º Bimestre (as anteriores foram arquivadas)
+    await supabase
+      .from('system_collections')
+      .delete()
+      .eq('collection_name', 'gradebook')
       .eq('tenant_id', tenantId);
 
     // Registra a virada de ano concluída

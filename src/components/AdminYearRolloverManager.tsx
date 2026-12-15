@@ -172,8 +172,8 @@ export default function AdminYearRolloverManager({
         <div className="glass-panel" style={{ padding: '1rem', display: 'flex', gap: '0.7rem', alignItems: 'flex-start' }}>
           <Trophy size={20} color="#38bdf8" style={{ flexShrink: 0, marginTop: '2px' }} />
           <div style={{ fontSize: '0.84rem' }}>
-            <strong>Missões, Bestiário & Rankings</strong>
-            <div style={{ color: 'var(--text-secondary)' }}>Missões são desativadas; Bestiário, Ranking de Dano e Arcade são zerados e Rankings ficam ocultos até pontuarem.</div>
+            <strong>Missões, Notas, Bestiário & Rankings</strong>
+            <div style={{ color: 'var(--text-secondary)' }}>Missões desativadas; Planilha de Notas arquivada e zerada (notas salvas no Pergaminho); Bestiário, Dano e Arcade zerados.</div>
           </div>
         </div>
         <div className="glass-panel" style={{ padding: '1rem', display: 'flex', gap: '0.7rem', alignItems: 'flex-start' }}>

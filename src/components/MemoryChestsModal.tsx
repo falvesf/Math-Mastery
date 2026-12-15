@@ -6,6 +6,7 @@ import {
   type MemoryChestItem,
   type YearMemoryChest,
 } from '../lib/yearRollover';
+import { calculateBimesterXp, DEFAULT_WEIGHTS, hasBimesterGrades } from '../lib/gradebook';
 import { getMinRankIndex, getRankForXp, RANKS, resolveMinRankName } from '../lib/ranks';
 
 interface MemoryChestsModalProps {
@@ -298,6 +299,52 @@ export default function MemoryChestsModal({
                           Turma: <strong>{activeChest.scroll.className}</strong> • Patente Alcançada: <strong>{activeChest.scroll.finalRank}</strong> • Total: <strong>{Math.round(activeChest.scroll.finalXp).toLocaleString('pt-BR')} XP</strong>
                         </p>
                       </div>
+
+                      {/* Notas dos Bimestres do Ano */}
+                      {activeChest.scroll.grades && (
+                        <div style={{ background: 'rgba(255,255,255,0.65)', borderRadius: '10px', padding: '0.85rem', border: '1px solid rgba(146, 64, 14, 0.25)' }}>
+                          <div style={{ fontWeight: 'bold', fontSize: '0.92rem', color: '#78350f', marginBottom: '0.5rem' }}>
+                            Notas dos Bimestres ({activeChest.year})
+                          </div>
+                          <div style={{ overflowX: 'auto' }}>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', color: '#451a03' }}>
+                              <thead>
+                                <tr style={{ borderBottom: '1px solid rgba(146,64,14,0.25)', textAlign: 'center' }}>
+                                  <th style={{ textAlign: 'left', padding: '0.35rem' }}>Bimestre</th>
+                                  <th style={{ padding: '0.35rem' }}>P1</th>
+                                  <th style={{ padding: '0.35rem' }}>P2</th>
+                                  <th style={{ padding: '0.35rem' }}>TB1</th>
+                                  <th style={{ padding: '0.35rem' }}>TB2</th>
+                                  <th style={{ padding: '0.35rem' }}>Extra</th>
+                                  <th style={{ textAlign: 'right', padding: '0.35rem' }}>XP</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {(['b1', 'b2', 'b3', 'b4'] as const).map((key, idx) => {
+                                  const bim = activeChest.scroll.grades?.[key];
+                                  const weights = activeChest.scroll.gradeWeights || DEFAULT_WEIGHTS;
+                                  const has = hasBimesterGrades(bim);
+                                  const bimXp = has ? calculateBimesterXp(bim, weights) : 0;
+                                  const fmt = (v: any) => (v !== null && v !== undefined && String(v).trim() !== '' ? String(v) : '-');
+                                  return (
+                                    <tr key={key} style={{ borderBottom: '1px solid rgba(146,64,14,0.12)', textAlign: 'center' }}>
+                                      <td style={{ textAlign: 'left', padding: '0.35rem', fontWeight: 'bold' }}>{idx + 1}º Bimestre</td>
+                                      <td style={{ padding: '0.35rem' }}>{fmt(bim?.p1)}</td>
+                                      <td style={{ padding: '0.35rem' }}>{fmt(bim?.p2)}</td>
+                                      <td style={{ padding: '0.35rem' }}>{fmt(bim?.tb1)}</td>
+                                      <td style={{ padding: '0.35rem' }}>{fmt(bim?.tb2)}</td>
+                                      <td style={{ padding: '0.35rem' }}>{fmt(bim?.extra)}</td>
+                                      <td style={{ textAlign: 'right', padding: '0.35rem', fontWeight: 'bold' }}>
+                                        {has ? `${Math.round(bimXp).toLocaleString('pt-BR')} XP` : '-'}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
 
                       {activeChest.scroll.achievements.length === 0 ? (
                         <p style={{ textAlign: 'center', color: '#92400e', fontStyle: 'italic' }}>
