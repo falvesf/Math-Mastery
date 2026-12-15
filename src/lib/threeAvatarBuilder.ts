@@ -59,12 +59,17 @@ function fitToTargetHeight(obj: THREE.Object3D, targetHeight: number) {
   const box = new THREE.Box3().setFromObject(obj);
   const size = new THREE.Vector3();
   box.getSize(size);
-  if (size.y > 0.001) {
-    const s = targetHeight / size.y;
-    obj.scale.multiplyScalar(s);
-  }
+  const maxHoriz = Math.max(size.x, size.z);
+  const scaleByY = size.y > 0.001 ? targetHeight / size.y : 1;
+  const scaleByHoriz = maxHoriz > 0.001 ? (targetHeight * 0.95) / maxHoriz : scaleByY;
+  const s = Math.min(scaleByY, scaleByHoriz);
+  obj.scale.multiplyScalar(s);
   obj.updateMatrixWorld(true);
   const box2 = new THREE.Box3().setFromObject(obj);
+  const center = new THREE.Vector3();
+  box2.getCenter(center);
+  obj.position.x -= center.x;
+  obj.position.z -= center.z;
   obj.position.y -= box2.min.y;
 }
 
@@ -291,8 +296,43 @@ export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 
   try {
     if (cfg.customModelUrl) {
       const loader = new GLTFLoader();
-      const gltf: any = await new Promise((resolve, reject) => loader.load(cfg.customModelUrl, resolve, undefined, reject));
+      if ((loader as any).setCrossOrigin) (loader as any).setCrossOrigin('anonymous');
+      const modelUrl = !/^(https?:|data:|blob:)/i.test(cfg.customModelUrl) ? `https://${cfg.customModelUrl}` : cfg.customModelUrl;
+      const gltf: any = await new Promise((resolve, reject) => loader.load(modelUrl, resolve, undefined, reject));
       const model = gltf.scene as THREE.Group;
+
+      if (cfg.customSkinUrl) {
+        try {
+          const tl = new THREE.TextureLoader();
+          if (tl.setCrossOrigin) tl.setCrossOrigin('anonymous');
+          const skinUrl = !/^(https?:|data:|blob:)/i.test(cfg.customSkinUrl) ? `https://${cfg.customSkinUrl}` : cfg.customSkinUrl;
+          const tex: any = await new Promise((res, rej) => tl.load(skinUrl, res, undefined, rej));
+          if (tex) {
+            tex.flipY = false;
+            try { tex.colorSpace = (THREE as any).SRGBColorSpace; } catch { /* noop */ }
+            tex.magFilter = THREE.NearestFilter;
+            tex.minFilter = THREE.NearestFilter;
+            model.traverse((ch: any) => {
+              if (!ch.isMesh || !ch.material) return;
+              const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+              mats.forEach((m: any) => {
+                if (m) {
+                  m.map = tex;
+                  m.transparent = false;
+                  m.alphaTest = 0.5;
+                  m.needsUpdate = true;
+                }
+              });
+            });
+          }
+        } catch (skinErr) {
+          console.warn('Falha ao aplicar skin sobre GLB do monstro:', skinErr);
+        }
+      }
+
+      if (typeof cfg.modelRotationY === 'number') {
+        model.rotation.y = cfg.modelRotationY;
+      }
       fitToTargetHeight(model, targetHeight);
       const group = new THREE.Group();
       group.add(model);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crown, RotateCcw, Trophy, Users, X } from 'lucide-react';
+import { Crown, RotateCcw, Timer, Trophy, Users, X } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import {
   applyChessMove,
@@ -23,8 +23,13 @@ import {
   updateAvatarRigAnimation,
   type ThreeAvatarRig,
 } from '../lib/threeAvatarBuilder';
-import { fetchChessRanking, recordChessMatchResult, type ChessRankingEntry } from '../lib/gameRankings';
+import { fetchChessRanking, formatStopwatchMs, recordChessMatchResult, type ChessRankingEntry } from '../lib/gameRankings';
 import { supabase } from '../lib/supabase';
+
+function boardToWorld(r: number, c: number): THREE.Vector3 {
+  // Brancas (r=7,6) ficam à esquerda (x=-3.5,-2.5), Pretas (r=1,0) ficam à direita (x=+2.5,+3.5)
+  return new THREE.Vector3(7 - r - 3.5, 0.04, c - 3.5);
+}
 
 interface Chess3DGameProps {
   userData: UserData;
@@ -134,10 +139,16 @@ export default function Chess3DGame({
   const [bannerText, setBannerText] = useState<string>('');
   const [pvpPeerJoined, setPvpPeerJoined] = useState(false);
   const [cpuMonsterName, setCpuMonsterName] = useState<string>('Monstro CPU');
+  const [elapsedMs, setElapsedMs] = useState(0);
 
   const isPvp = !!isPvpProp && !!roomId;
   const myColor: PieceColor = isPvp && isChallenger ? 'b' : 'w';
 
+  const userDataRef = useRef(userData);
+  userDataRef.current = userData;
+  const onQuestCompleteRef = useRef(onQuestComplete);
+  onQuestCompleteRef.current = onQuestComplete;
+  const matchStartRef = useRef<number>(Date.now());
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
   const selectedRef = useRef(selectedSq);
@@ -148,9 +159,66 @@ export default function Chess3DGame({
   const p1RigRef = useRef<ThreeAvatarRig | null>(null);
   const p2RigRef = useRef<ThreeAvatarRig | null>(null);
   const piecesGroupRef = useRef<THREE.Group | null>(null);
+  const pieceMeshMapRef = useRef<Map<string, THREE.Group>>(new Map());
   const highlightsGroupRef = useRef<THREE.Group | null>(null);
   const roomChannelRef = useRef<any>(null);
   const recordedEndRef = useRef(false);
+  const moveAnimRef = useRef<{
+    side: PieceColor;
+    pieceMesh: THREE.Group | null;
+    capturedMesh: THREE.Group | null;
+    fromPos: THREE.Vector3;
+    toPos: THREE.Vector3;
+    isKnight: boolean;
+    captured: boolean;
+    phase: 'walk_to_piece' | 'push_piece' | 'walk_back';
+    phaseElapsed: number;
+    homePos: THREE.Vector3;
+    homeRotY: number;
+    pushStartPos: THREE.Vector3;
+    pushEndPos: THREE.Vector3;
+    nextState: ChessGameState;
+    stateApplied: boolean;
+  } | null>(null);
+
+  const startNaturalMove = (nextState: ChessGameState, move: ChessMove, movingSide: PieceColor) => {
+    const keyFrom = `${move.from.r},${move.from.c}`;
+    const keyTo = `${move.to.r},${move.to.c}`;
+    const pieceMesh = pieceMeshMapRef.current.get(keyFrom) || null;
+    const capturedMesh = pieceMeshMapRef.current.get(keyTo) || null;
+    const fromPos = boardToWorld(move.from.r, move.from.c);
+    const toPos = boardToWorld(move.to.r, move.to.c);
+    const homePos = movingSide === 'w' ? new THREE.Vector3(-5.6, 0, 0) : new THREE.Vector3(5.6, 0, 0);
+    const homeRotY = movingSide === 'w' ? Math.PI / 2 : -Math.PI / 2;
+
+    const dir = new THREE.Vector3().subVectors(toPos, fromPos);
+    if (dir.lengthSq() > 0.001) dir.normalize();
+    else dir.set(movingSide === 'w' ? 1 : -1, 0, 0);
+
+    const pushStartPos = fromPos.clone().addScaledVector(dir, -0.75);
+    pushStartPos.y = 0;
+    const pushEndPos = toPos.clone().addScaledVector(dir, -0.75);
+    pushEndPos.y = 0;
+
+    const movedPiece = stateRef.current.board[move.from.r]?.[move.from.c];
+    moveAnimRef.current = {
+      side: movingSide,
+      pieceMesh,
+      capturedMesh,
+      fromPos,
+      toPos,
+      isKnight: movedPiece?.type === 'n',
+      captured: !!nextState.lastMove?.captured,
+      phase: 'walk_to_piece',
+      phaseElapsed: 0,
+      homePos,
+      homeRotY,
+      pushStartPos,
+      pushEndPos,
+      nextState,
+      stateApplied: false,
+    };
+  };
 
   // Sincroniza PvP via Supabase Realtime
   useEffect(() => {
@@ -158,23 +226,14 @@ export default function Chess3DGame({
     const ch = supabase.channel(`chess_room_${roomId}`, { config: { broadcast: { self: false } } });
     ch.on('broadcast', { event: 'chess_move' }, ({ payload }: any) => {
       if (payload?.move) {
-        setGameState(prev => {
-          const next = applyChessMove(prev, payload.move);
-          if (next.lastMove?.captured) {
-            if (next.lastMove.captured.color === 'b') {
-              if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'celebrate');
-              if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'stunned');
-            } else {
-              if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'celebrate');
-              if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'stunned');
-            }
-          }
-          return next;
-        });
+        const next = applyChessMove(stateRef.current, payload.move);
+        startNaturalMove(next, payload.move, stateRef.current.turn);
       }
     });
     ch.on('broadcast', { event: 'chess_reset' }, () => {
       recordedEndRef.current = false;
+      matchStartRef.current = Date.now();
+      setElapsedMs(0);
       setGameState(createInitialChessState());
       setSelectedSq(null);
       setLegalMoves([]);
@@ -194,24 +253,37 @@ export default function Chess3DGame({
     };
   }, [roomId, userData.name]);
 
-  // Registra vitória/derrota no Ranking de Xadrez ao terminar
+  // Cronômetro em tempo real da partida
+  useEffect(() => {
+    if (gameState.status === 'checkmate' || gameState.status === 'stalemate') return;
+    const id = window.setInterval(() => {
+      setElapsedMs(Date.now() - matchStartRef.current);
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [gameState.status]);
+
+  // Registra vitória/derrota e tempo no Ranking de Xadrez ao terminar
   useEffect(() => {
     if ((gameState.status === 'checkmate' || gameState.status === 'stalemate') && !recordedEndRef.current) {
       recordedEndRef.current = true;
+      const finalMs = Date.now() - matchStartRef.current;
+      setElapsedMs(finalMs);
       const won = gameState.winner === myColor;
       const myCaptures = myColor === 'w' ? gameState.capturedByWhite.length : gameState.capturedByBlack.length;
+      const u = userDataRef.current;
       recordChessMatchResult({
-        studentId: userData.uid,
-        studentName: userData.name,
-        classId: userData.classId,
-        photoURL: userData.photoURL,
+        studentId: u.uid,
+        studentName: u.name,
+        classId: u.classId,
+        photoURL: u.photoURL,
         won,
         captures: myCaptures,
+        durationMs: finalMs,
         tenantId,
       });
-      onQuestComplete?.(won, myCaptures * 20 + (won ? 100 : 20));
+      onQuestCompleteRef.current?.(won, myCaptures * 20 + (won ? 100 : 20));
     }
-  }, [gameState.status, gameState.winner, myColor, gameState.capturedByWhite.length, gameState.capturedByBlack.length, userData, tenantId, onQuestComplete]);
+  }, [gameState.status, gameState.winner, myColor, gameState.capturedByWhite.length, gameState.capturedByBlack.length, tenantId]);
 
   // Jogada da CPU quando modo Solo
   useEffect(() => {
@@ -220,17 +292,12 @@ export default function Chess3DGame({
     if (gameState.status === 'checkmate' || gameState.status === 'stalemate') return;
 
     const timer = window.setTimeout(() => {
+      if (moveAnimRef.current) return;
       const cpuMove = chooseBestCpuMove(stateRef.current);
       if (!cpuMove) return;
       const next = applyChessMove(stateRef.current, cpuMove);
-      if (next.lastMove?.captured) {
-        if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'celebrate');
-        if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'stunned');
-        setBannerText('O adversário capturou uma peça sua!');
-        window.setTimeout(() => setBannerText(''), 2000);
-      }
-      setGameState(next);
-    }, 550);
+      startNaturalMove(next, cpuMove, 'b');
+    }, 500);
 
     return () => window.clearTimeout(timer);
   }, [gameState.turn, gameState.status, isPvp]);
@@ -245,7 +312,7 @@ export default function Chess3DGame({
     scene.fog = new THREE.Fog('#0b1120', 18, 42);
 
     const camera = new THREE.PerspectiveCamera(44, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 100);
-    camera.position.set(0, 9.5, myColor === 'w' ? 9.5 : -9.5);
+    camera.position.set(0, 9.8, 10.6);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(el.clientWidth, el.clientHeight);
@@ -288,7 +355,8 @@ export default function Chess3DGame({
           new THREE.BoxGeometry(1, 0.08, 1),
           (r + c) % 2 === 0 ? lightMat : darkMat
         );
-        sq.position.set(c - 3.5, 0, r - 3.5);
+        const wp = boardToWorld(r, c);
+        sq.position.set(wp.x, 0, wp.z);
         sq.receiveShadow = true;
         sq.userData = { r, c };
         scene.add(sq);
@@ -304,13 +372,13 @@ export default function Chess3DGame({
     scene.add(highlightsGroup);
     highlightsGroupRef.current = highlightsGroup;
 
-    // Avatar Real Jogador 1 (Esquerda) e Monstro/Jogador 2 (Direita) na MESMA instância 3D
+    // Avatar Real Jogador 1 (Esquerda, atrás das Brancas) e Monstro/Jogador 2 (Direita, atrás das Pretas)
     let disposed = false;
-    loadRealPlayerAvatarRig(userData, 2.35).then(p1Rig => {
+    loadRealPlayerAvatarRig(userDataRef.current, 2.35).then(p1Rig => {
       if (disposed) return;
-      p1Rig.basePosition.set(-5.9, 0, 1.2);
+      p1Rig.basePosition.set(-5.6, 0, 0);
       p1Rig.group.position.copy(p1Rig.basePosition);
-      p1Rig.group.rotation.y = Math.PI / 3;
+      p1Rig.group.rotation.y = Math.PI / 2;
       scene.add(p1Rig.group);
       p1RigRef.current = p1Rig;
     });
@@ -320,9 +388,9 @@ export default function Chess3DGame({
         opponentAvatar || { skinColor: '#cbd5e1', hairColor: '#0f172a', shirtColor: '#dc2626', pantsColor: '#1e293b' },
         2.35
       );
-      p2Rig.basePosition.set(5.9, 0, -1.2);
+      p2Rig.basePosition.set(5.6, 0, 0);
       p2Rig.group.position.copy(p2Rig.basePosition);
-      p2Rig.group.rotation.y = -Math.PI * 0.65;
+      p2Rig.group.rotation.y = -Math.PI / 2;
       scene.add(p2Rig.group);
       p2RigRef.current = p2Rig;
     } else {
@@ -331,11 +399,11 @@ export default function Chess3DGame({
         const m = monsters[0];
         if (!m) return;
         setCpuMonsterName(m.name);
-        const mRig = await loadMonsterRig(m, 2.45);
+        const mRig = await loadMonsterRig(m, 2.4);
         if (disposed) return;
-        mRig.basePosition.set(5.9, 0, -1.2);
+        mRig.basePosition.set(5.6, 0, 0);
         mRig.group.position.copy(mRig.basePosition);
-        mRig.group.rotation.y = -Math.PI * 0.65;
+        mRig.group.rotation.y = -Math.PI / 2;
         scene.add(mRig.group);
         p2RigRef.current = mRig;
       });
@@ -356,7 +424,7 @@ export default function Chess3DGame({
 
       const st = stateRef.current;
       if (st.status === 'checkmate' || st.status === 'stalemate') return;
-      if (st.turn !== myColor) return;
+      if (st.turn !== myColor || moveAnimRef.current) return;
 
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -377,20 +445,9 @@ export default function Chess3DGame({
       const targetMove = legalMovesRef.current.find(m => m.to.r === r && m.to.c === c);
       if (targetMove) {
         const next = applyChessMove(st, targetMove);
-        if (next.lastMove?.captured) {
-          if (myColor === 'w') {
-            if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'celebrate');
-            if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'stunned');
-          } else {
-            if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'celebrate');
-            if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'stunned');
-          }
-          setBannerText('Você capturou uma peça!');
-          window.setTimeout(() => setBannerText(''), 1800);
-        }
-        setGameState(next);
         setSelectedSq(null);
         setLegalMoves([]);
+        startNaturalMove(next, targetMove, myColor);
         if (isPvp && roomChannelRef.current) {
           roomChannelRef.current.send({ type: 'broadcast', event: 'chess_move', payload: { move: targetMove } });
         }
@@ -424,8 +481,103 @@ export default function Chess3DGame({
     const animate = () => {
       const dt = clock.getDelta();
       const elapsed = clock.elapsedTime;
-      if (p1RigRef.current) updateAvatarRigAnimation(p1RigRef.current, dt, elapsed);
-      if (p2RigRef.current) updateAvatarRigAnimation(p2RigRef.current, dt, elapsed);
+
+      const anim = moveAnimRef.current;
+      if (anim) {
+        const activeRig = anim.side === 'w' ? p1RigRef.current : p2RigRef.current;
+        const oppRig = anim.side === 'w' ? p2RigRef.current : p1RigRef.current;
+        anim.phaseElapsed += dt;
+
+        if (anim.phase === 'walk_to_piece') {
+          const dur = 0.28;
+          const t = Math.min(1, anim.phaseElapsed / dur);
+          if (activeRig) {
+            activeRig.state = 'walk';
+            activeRig.basePosition.lerpVectors(anim.homePos, anim.pushStartPos, t);
+            activeRig.group.position.copy(activeRig.basePosition);
+            const dx = anim.pushStartPos.x - anim.homePos.x;
+            const dz = anim.pushStartPos.z - anim.homePos.z;
+            if (Math.hypot(dx, dz) > 0.05) activeRig.group.rotation.y = Math.atan2(dx, dz);
+          }
+          if (t >= 1) {
+            anim.phase = 'push_piece';
+            anim.phaseElapsed = 0;
+          }
+        } else if (anim.phase === 'push_piece') {
+          const dur = 0.42;
+          const t = Math.min(1, anim.phaseElapsed / dur);
+          const eased = 1 - Math.pow(1 - t, 2);
+          if (activeRig) {
+            activeRig.state = 'walk';
+            activeRig.basePosition.lerpVectors(anim.pushStartPos, anim.pushEndPos, eased);
+            activeRig.group.position.copy(activeRig.basePosition);
+            const dx = anim.toPos.x - anim.fromPos.x;
+            const dz = anim.toPos.z - anim.fromPos.z;
+            if (Math.hypot(dx, dz) > 0.05) activeRig.group.rotation.y = Math.atan2(dx, dz);
+          }
+          if (anim.pieceMesh) {
+            anim.pieceMesh.position.lerpVectors(anim.fromPos, anim.toPos, eased);
+            if (anim.isKnight) {
+              anim.pieceMesh.position.y = 0.04 + Math.sin(t * Math.PI) * 0.75;
+            }
+          }
+          if (anim.capturedMesh && t > 0.65) {
+            const ct = (t - 0.65) / 0.35;
+            anim.capturedMesh.scale.setScalar(Math.max(0.01, 1 - ct));
+            anim.capturedMesh.rotation.z = ct * 1.2;
+          }
+          if (t >= 1) {
+            if (!anim.stateApplied) {
+              anim.stateApplied = true;
+              setGameState(anim.nextState);
+              if (anim.captured) {
+                if (activeRig) triggerAvatarState(activeRig, 'celebrate');
+                if (oppRig) triggerAvatarState(oppRig, 'stunned');
+                setBannerText(anim.side === myColor ? 'Você capturou uma peça!' : 'O adversário capturou uma peça sua!');
+                window.setTimeout(() => setBannerText(''), 1800);
+              }
+            }
+            anim.phase = 'walk_back';
+            anim.phaseElapsed = 0;
+          }
+        } else if (anim.phase === 'walk_back') {
+          const dur = 0.28;
+          const t = Math.min(1, anim.phaseElapsed / dur);
+          if (activeRig) {
+            if (activeRig.state !== 'celebrate') activeRig.state = 'walk';
+            activeRig.basePosition.lerpVectors(anim.pushEndPos, anim.homePos, t);
+            activeRig.group.position.copy(activeRig.basePosition);
+            const dx = anim.homePos.x - anim.pushEndPos.x;
+            const dz = anim.homePos.z - anim.pushEndPos.z;
+            if (Math.hypot(dx, dz) > 0.05 && t < 0.85) activeRig.group.rotation.y = Math.atan2(dx, dz);
+            else activeRig.group.rotation.y = anim.homeRotY;
+          }
+          if (t >= 1) {
+            if (activeRig) {
+              if (activeRig.state === 'walk') activeRig.state = 'idle';
+              activeRig.basePosition.copy(anim.homePos);
+              activeRig.group.position.copy(anim.homePos);
+              activeRig.group.rotation.y = anim.homeRotY;
+            }
+            moveAnimRef.current = null;
+          }
+        }
+      }
+
+      if (p1RigRef.current) {
+        updateAvatarRigAnimation(p1RigRef.current, dt, elapsed);
+        if (moveAnimRef.current?.side === 'w' && moveAnimRef.current.phase === 'push_piece') {
+          if (p1RigRef.current.leftArm) p1RigRef.current.leftArm.rotation.x = -1.15;
+          if (p1RigRef.current.rightArm) p1RigRef.current.rightArm.rotation.x = -1.15;
+        }
+      }
+      if (p2RigRef.current) {
+        updateAvatarRigAnimation(p2RigRef.current, dt, elapsed);
+        if (moveAnimRef.current?.side === 'b' && moveAnimRef.current.phase === 'push_piece') {
+          if (p2RigRef.current.leftArm) p2RigRef.current.leftArm.rotation.x = -1.15;
+          if (p2RigRef.current.rightArm) p2RigRef.current.rightArm.rotation.x = -1.15;
+        }
+      }
       controls.update();
       renderer.render(scene, camera);
       animId = requestAnimationFrame(animate);
@@ -434,6 +586,7 @@ export default function Chess3DGame({
 
     return () => {
       disposed = true;
+      moveAnimRef.current = null;
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -442,7 +595,7 @@ export default function Chess3DGame({
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
-  }, [myColor, isPvp, questId, userData, opponentAvatar]);
+  }, [myColor, isPvp, questId, userData.uid]);
 
   // Atualiza malhas das peças e destaques quando o tabuleiro muda
   useEffect(() => {
@@ -452,16 +605,20 @@ export default function Chess3DGame({
 
     while (pg.children.length > 0) pg.remove(pg.children[0]);
     while (hg.children.length > 0) hg.remove(hg.children[0]);
+    pieceMeshMapRef.current.clear();
 
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
         const piece = gameState.board[r][c];
         if (piece) {
           const mesh = buildChessPieceMesh(piece.type, piece.color);
-          mesh.position.set(c - 3.5, 0.04, r - 3.5);
+          const wp = boardToWorld(r, c);
+          mesh.position.set(wp.x, wp.y, wp.z);
           mesh.userData = { r, c };
-          if (piece.color === 'b' && piece.type === 'n') mesh.rotation.y = Math.PI;
+          // Brancas olham para +X (direita), Pretas olham para -X (esquerda)
+          mesh.rotation.y = piece.color === 'w' ? Math.PI / 2 : -Math.PI / 2;
           pg.add(mesh);
+          pieceMeshMapRef.current.set(`${r},${c}`, mesh);
         }
       }
     }
@@ -472,7 +629,8 @@ export default function Chess3DGame({
         new THREE.MeshBasicMaterial({ color: '#fbbf24', side: THREE.DoubleSide })
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(selectedSq.c - 3.5, 0.06, selectedSq.r - 3.5);
+      const wp = boardToWorld(selectedSq.r, selectedSq.c);
+      ring.position.set(wp.x, 0.06, wp.z);
       hg.add(ring);
     }
 
@@ -482,7 +640,8 @@ export default function Chess3DGame({
         new THREE.MeshBasicMaterial({ color: m.captured ? '#ef4444' : '#22c55e', transparent: true, opacity: 0.78, side: THREE.DoubleSide })
       );
       marker.rotation.x = -Math.PI / 2;
-      marker.position.set(m.to.c - 3.5, 0.065, m.to.r - 3.5);
+      const wp = boardToWorld(m.to.r, m.to.c);
+      marker.position.set(wp.x, 0.065, wp.z);
       marker.userData = { r: m.to.r, c: m.to.c };
       hg.add(marker);
     }
@@ -490,6 +649,9 @@ export default function Chess3DGame({
 
   const handleReset = () => {
     recordedEndRef.current = false;
+    moveAnimRef.current = null;
+    matchStartRef.current = Date.now();
+    setElapsedMs(0);
     setGameState(createInitialChessState());
     setSelectedSq(null);
     setLegalMoves([]);
@@ -537,7 +699,10 @@ export default function Chess3DGame({
           )}
         </div>
 
-        <div style={{ pointerEvents: 'auto', display: 'flex', gap: '0.5rem' }}>
+        <div style={{ pointerEvents: 'auto', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <div style={{ padding: '0.5rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.18)', color: '#fbbf24', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem', fontFamily: 'monospace', fontSize: '0.96rem' }}>
+            <Timer size={15} /> {formatStopwatchMs(elapsedMs)}
+          </div>
           <button onClick={openRankingModal} className="login-btn" style={{ padding: '0.55rem 0.95rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
             <Trophy size={15} /> Ranking Xadrez
           </button>
@@ -576,7 +741,10 @@ export default function Chess3DGame({
                       <span style={{ fontWeight: 800, color: i < 3 ? '#fbbf24' : '#94a3b8', width: '24px' }}>{i + 1}º</span>
                       <div>
                         <div style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>{r.studentName}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>{r.wins}V • {r.losses}D • {r.captures} capturas</div>
+                        <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                          {r.wins} Xeque-Mates • {r.losses}D • {r.captures} capturas
+                          {r.bestTimeMs ? ` • Melhor tempo: ${formatStopwatchMs(r.bestTimeMs)}` : ''}
+                        </div>
                       </div>
                     </div>
                     <strong style={{ color: '#38bdf8' }}>{r.score} pts</strong>

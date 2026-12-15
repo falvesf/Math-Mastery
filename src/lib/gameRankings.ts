@@ -9,6 +9,7 @@ export interface ChessRankingEntry {
   wins: number;
   losses: number;
   captures: number;
+  bestTimeMs?: number;
   score: number;
   updatedAt: string;
 }
@@ -41,6 +42,7 @@ export async function recordChessMatchResult(params: {
   photoURL?: string;
   won: boolean;
   captures: number;
+  durationMs?: number;
   tenantId?: string | null;
 }): Promise<void> {
   if (!params.studentId) return;
@@ -64,6 +66,13 @@ export async function recordChessMatchResult(params: {
     const wins = (prev?.wins || 0) + (params.won ? 1 : 0);
     const losses = (prev?.losses || 0) + (params.won ? 0 : 1);
     const captures = (prev?.captures || 0) + params.captures;
+    const prevBest = prev?.bestTimeMs;
+    const bestTimeMs =
+      params.won && params.durationMs && params.durationMs > 0
+        ? prevBest
+          ? Math.min(prevBest, params.durationMs)
+          : params.durationMs
+        : prevBest;
     const score = wins * 100 + captures * 5 - losses * 15;
 
     const updated: ChessRankingEntry = {
@@ -74,6 +83,7 @@ export async function recordChessMatchResult(params: {
       wins,
       losses,
       captures,
+      bestTimeMs,
       score: Math.max(0, score),
       updatedAt: new Date().toISOString(),
     };
@@ -81,7 +91,13 @@ export async function recordChessMatchResult(params: {
     if (idx >= 0) entries[idx] = updated;
     else entries.push(updated);
 
-    entries.sort((a, b) => b.score - a.score || b.wins - a.wins);
+    entries.sort((a, b) => {
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      const aTime = a.bestTimeMs ?? Number.MAX_SAFE_INTEGER;
+      const bTime = b.bestTimeMs ?? Number.MAX_SAFE_INTEGER;
+      if (aTime !== bTime) return aTime - bTime;
+      return b.score - a.score;
+    });
     const trimmed = entries.slice(0, 50);
 
     if (existingRow?.id) {

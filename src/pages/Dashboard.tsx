@@ -983,7 +983,7 @@ export default function Dashboard() {
       for (const q of missing) {
         if (cancelled) return;
         // eslint-disable-next-line no-await-in-loop
-        results[q.id] = await fetchAiQuestFlavor(q.id, q.title, q.description);
+        results[q.id] = await fetchAiQuestFlavor(q.id, q.title, q.description, resolveMissionGameMode(q));
       }
       if (!cancelled) setAiQuestFlavors(prev => ({ ...prev, ...results }));
     })();
@@ -3288,16 +3288,38 @@ export default function Dashboard() {
                         </p>
 
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '1rem', borderTop: '1px solid var(--border-glass)' }}>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                              <ShieldAlert size={14} style={{ flexShrink: 0 }} />
-                              <span>{quest.allowRetries ? 'Vidas Extras' : 'Hardcore'}</span>
-                            </span>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                              <Clock size={14} style={{ flexShrink: 0 }} />
-                              <span>{quest.randomQuestionSelection && quest.randomQuestionCount ? quest.randomQuestionCount : (quest.questions?.length || 0)} Desafios</span>
-                            </span>
-                          </div>
+                          {(() => {
+                            const gmMode = resolveMissionGameMode(quest);
+                            if (gmMode === 'chess' || gmMode === 'rubik' || gmMode === 'board') {
+                              return (
+                                <div style={{ color: 'var(--text-secondary)', fontSize: '0.84rem', fontWeight: 600 }}>
+                                  {gmMode === 'chess' ? '♟️ Partida 3D' : gmMode === 'rubik' ? '🧩 Desafio 3D' : '🎲 Tabuleiro 3D'}
+                                </div>
+                              );
+                            }
+                            if (gmMode === 'arcade') {
+                              return (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                    <ShieldAlert size={14} style={{ flexShrink: 0 }} />
+                                    <span>{quest.allowRetries ? 'Vidas Extras (Tentativas)' : 'Hardcore (1 Vida)'}</span>
+                                  </span>
+                                </div>
+                              );
+                            }
+                            return (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                                <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                  <ShieldAlert size={14} style={{ flexShrink: 0 }} />
+                                  <span>{quest.allowRetries ? 'Vidas Extras' : 'Hardcore'}</span>
+                                </span>
+                                <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                  <Clock size={14} style={{ flexShrink: 0 }} />
+                                  <span>{quest.randomQuestionSelection && quest.randomQuestionCount ? quest.randomQuestionCount : (quest.questions?.length || 0)} Desafios</span>
+                                </span>
+                              </div>
+                            );
+                          })()}
                           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                             {isCompleted && !claimedChestIds.has(quest.id) && ((quest.chestConfig?.itemIds?.some((id: string) => id) || quest.chestConfig?.maxCoins) || (quest as any).liveChest1stPlace) && (
                               <button

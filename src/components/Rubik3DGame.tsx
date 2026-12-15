@@ -349,6 +349,8 @@ export default function Rubik3DGame({
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<RubikRankingEntry[]>([]);
 
+  const userDataRef = useRef(userData);
+  userDataRef.current = userData;
   const playStateRef = useRef({ mode, scrambled, timerRunning });
   playStateRef.current = { mode, scrambled, timerRunning };
 
@@ -524,12 +526,12 @@ export default function Rubik3DGame({
     const miniPuzzle = buildPuzzleGroup(category, 0.16);
     miniPuzzleRef.current = miniPuzzle;
 
-    loadRealPlayerAvatarRig(userData, 2.25).then(p1Rig => {
+    loadRealPlayerAvatarRig(userDataRef.current, 2.25).then(p1Rig => {
       if (disposed) return;
       p1Rig.basePosition.set(-3.8, -1.2, 0.5);
       p1Rig.group.position.copy(p1Rig.basePosition);
       p1Rig.group.rotation.y = Math.PI / 4;
-      p1Rig.rightArm.rotation.x = -0.95; // Braço erguido mostrando o mini cubo
+      if (p1Rig.rightArm) p1Rig.rightArm.rotation.x = -0.95; // Braço erguido mostrando o mini cubo
       p1Rig.handAnchor.add(miniPuzzle.root);
       scene.add(p1Rig.group);
       p1RigRef.current = p1Rig;
@@ -672,7 +674,7 @@ export default function Rubik3DGame({
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
-  }, [category, isPvp, questId, userData, opponentAvatar, getMoveSpec]);
+  }, [category, isPvp, questId, userData.uid, getMoveSpec]);
 
   // Atualiza seta 3D do tutorial conforme o passo atual
   useEffect(() => {

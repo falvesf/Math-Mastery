@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import type { MissionGameMode } from './gameModes';
 import { getGrokConfig } from './aiConfig';
 
 /**
@@ -33,23 +34,38 @@ async function saveStoredFlavor(questId: string, text: string) {
   } catch (e) { /* ignore */ }
 }
 
-export async function fetchAiQuestFlavor(questId: string, title: string, description?: string): Promise<string> {
+const MODE_PROMPT_CONTEXT: Record<MissionGameMode, string> = {
+  rpg: 'épica de RPG e pedagógica sobre uma batalha de matemática',
+  arcade: 'empolgante sobre uma fase de ação 3D estilo Arcade Beat Em Up enfrentando ondas de monstros e chefes',
+  chess: 'estratégica sobre uma partida de Xadrez 3D em busca do Xeque-Mate (NÃO mencione arena de contas ou perguntas)',
+  rubik: 'desafiadora sobre resolver o Cubo Mágico 3D (3x3, 2x2 ou Pyraminx) no menor tempo possível (NÃO mencione batalha ou perguntas)',
+  board: 'envolvente sobre uma partida de Banco Imobiliário 3D com dados, propriedades e estratégia financeira (NÃO mencione arena ou perguntas)',
+};
+
+export async function fetchAiQuestFlavor(
+  questId: string,
+  title: string,
+  description?: string,
+  gameMode: MissionGameMode = 'rpg'
+): Promise<string> {
   // Se o professor preencheu a descrição, ela prevalece — a IA não entra em cena.
   if (description && description.trim()) return description.trim();
 
-  if (cache.has(questId)) return cache.get(questId)!;
+  const cacheKey = gameMode === 'rpg' ? questId : `${questId}_${gameMode}`;
+  if (cache.has(cacheKey)) return cache.get(cacheKey)!;
 
   // Texto já gerado anteriormente? Reutiliza (não regenera).
-  const stored = await getStoredFlavor(questId);
+  const stored = await getStoredFlavor(cacheKey);
   if (stored) {
-    cache.set(questId, stored);
+    cache.set(cacheKey, stored);
     return stored;
   }
 
   const cfg = await getGrokConfig();
-  console.log('[questAi]', title, '| chave?', !!cfg?.apiKey, '| modelo:', cfg?.model);
+  console.log('[questAi]', title, '| mode:', gameMode, '| chave?', !!cfg?.apiKey, '| modelo:', cfg?.model);
   if (cfg?.apiKey) {
-    const userPrompt = `Escreva UMA frase curta (máximo 15 palavras), épica de RPG e pedagógica, sobre a missão de matemática "${title}". Não use aspas nem emojis.`;
+    const modeDesc = MODE_PROMPT_CONTEXT[gameMode] || MODE_PROMPT_CONTEXT.rpg;
+    const userPrompt = `Escreva UMA frase curta (máximo 15 palavras), ${modeDesc}, com o título "${title}". Não use aspas nem emojis.`;
 
     for (const model of [cfg.model || 'qwen/qwen3.8-27b', 'qwen/qwen3.8-27b', 'groq/compound-mini']) {
       try {
@@ -62,7 +78,7 @@ export async function fetchAiQuestFlavor(questId: string, title: string, descrip
           body: JSON.stringify({
             model,
             messages: [
-              { role: 'system', content: 'Você escreve frases curtas e épicas de RPG educacional para missões de matemática escolares, em português brasileiro.' },
+              { role: 'system', content: 'Você escreve frases curtas e coerentes com o modo de jogo da missão escolar, em português brasileiro.' },
               { role: 'user', content: userPrompt },
             ],
             max_tokens: 200,
@@ -75,8 +91,8 @@ export async function fetchAiQuestFlavor(questId: string, title: string, descrip
           const text = (msg.content || '').trim();
           console.log('[questAi] Groq OK (', model, '):', JSON.stringify(text).slice(0, 200));
           if (text) {
-            cache.set(questId, text);
-            await saveStoredFlavor(questId, text); // persiste para não regenerar
+            cache.set(cacheKey, text);
+            await saveStoredFlavor(cacheKey, text); // persiste para não regenerar
             return text;
           }
         } else {
@@ -88,6 +104,6 @@ export async function fetchAiQuestFlavor(questId: string, title: string, descrip
   }
 
   // Sem IA disponível/falhou: retorna vazio (sem fallback)
-  cache.set(questId, '');
+  cache.set(cacheKey, '');
   return '';
 }
