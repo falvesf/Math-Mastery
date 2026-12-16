@@ -674,6 +674,142 @@ function createDieFaceMaterial(value: number): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.25 });
 }
 
+type FaceMood = 'happy' | 'sad' | 'worried' | 'turn' | 'bankrupt' | 'idle';
+
+function PlayerFaceBadge({
+  player,
+  photoURL,
+  mood,
+}: {
+  player: BoardPlayer;
+  photoURL?: string;
+  mood: FaceMood;
+}) {
+  const cfg = player.avatarConfig || {};
+  const isModelFile = (u?: string) => !!u && /\.(glb|gltf)(\?|$)/i.test(u);
+  const modelUrl = cfg.customModelUrl || '';
+  const skinUrl = [cfg.customSkinUrl, cfg.modelTextureUrl].find((u: any) => u && !isModelFile(u)) || '';
+
+  const expr: 'normal' | 'serious' | 'sad' | 'happy' | 'smile' =
+    mood === 'happy'
+      ? 'happy'
+      : mood === 'sad' || mood === 'bankrupt'
+      ? 'sad'
+      : mood === 'worried'
+      ? 'serious'
+      : mood === 'turn'
+      ? 'smile'
+      : 'normal';
+
+  const animName =
+    mood === 'happy'
+      ? 'cheer'
+      : mood === 'sad'
+      ? 'hurt'
+      : mood === 'turn'
+      ? 'idle'
+      : 'none';
+
+  const badgeIcon =
+    mood === 'bankrupt'
+      ? '💀'
+      : mood === 'happy'
+      ? '😄'
+      : mood === 'sad'
+      ? '😥'
+      : player.skipTurns > 0
+      ? '⛓️'
+      : mood === 'worried'
+      ? '😰'
+      : mood === 'turn'
+      ? '🎲'
+      : '';
+
+  const animCss =
+    mood === 'happy'
+      ? 'faceHappyBounce 0.6s ease-in-out infinite alternate'
+      : mood === 'sad'
+      ? 'faceSadShake 0.45s ease-in-out infinite'
+      : mood === 'turn'
+      ? 'faceTurnPulse 1.6s ease-in-out infinite'
+      : 'none';
+
+  const borderCol =
+    mood === 'happy'
+      ? '#4ade80'
+      : mood === 'sad' || mood === 'bankrupt'
+      ? '#f87171'
+      : mood === 'worried'
+      ? '#fbbf24'
+      : mood === 'turn'
+      ? '#22c55e'
+      : `${player.shirtColor}99`;
+
+  return (
+    <div style={{ position: 'relative', width: 42, height: 42, flexShrink: 0 }}>
+      <div
+        style={{
+          width: 42,
+          height: 42,
+          borderRadius: 10,
+          overflow: 'hidden',
+          background: 'rgba(15,23,42,0.9)',
+          border: `2px solid ${borderCol}`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          filter: mood === 'bankrupt' ? 'grayscale(1) brightness(0.6)' : 'none',
+          animation: animCss,
+        }}
+      >
+        {player.isCpu ? (
+          modelUrl || skinUrl ? (
+            <div style={{ transform: 'scale(1.65) translateY(16%)', transformOrigin: 'center center' }}>
+              <MonsterThumb
+                thumbKey={`face_${player.id}_${modelUrl}_${skinUrl}_${cfg.customRotY || 0}`}
+                modelUrl={modelUrl}
+                skinUrl={skinUrl}
+                slim={cfg.gender === 'female'}
+                rotY={cfg.customRotY}
+                zoom={cfg.customZoom}
+                size={42}
+              />
+            </div>
+          ) : (
+            <div style={{ transform: 'scale(1.85) translateY(20%)', transformOrigin: 'center center' }}>
+              <AvatarCharacter config={cfg} size={42} interactive={false} expression={expr} animation={animName} />
+            </div>
+          )
+        ) : photoURL && !cfg.customModelUrl && !cfg.skinColor ? (
+          <img src={photoURL} alt={player.name} style={{ width: 42, height: 42, objectFit: 'cover' }} />
+        ) : (
+          <div style={{ transform: 'scale(1.85) translateY(20%)', transformOrigin: 'center center' }}>
+            <AvatarCharacter config={cfg} size={42} interactive={false} expression={expr} animation={animName} />
+          </div>
+        )}
+      </div>
+      {badgeIcon && (
+        <span
+          style={{
+            position: 'absolute',
+            bottom: '-4px',
+            right: '-5px',
+            fontSize: '0.72rem',
+            lineHeight: 1,
+            background: '#0f172a',
+            borderRadius: '999px',
+            padding: '2px',
+            border: `1px solid ${borderCol}`,
+            boxShadow: '0 2px 5px rgba(0,0,0,0.5)',
+          }}
+        >
+          {badgeIcon}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function OrderDice3DCanvas({ dice, rolling }: { dice: [number, number]; rolling: boolean }) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef({ dice, rolling });
@@ -846,7 +982,52 @@ export default function BoardMonopoly3DGame({
   const matchStartRef = useRef<number | null>(null);
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<BoardRankingEntry[]>([]);
+  const [playerMoods, setPlayerMoods] = useState<Record<string, { mood: 'happy' | 'sad'; until: number }>>({});
+  const prevSnapRef = useRef<{ money: number; skipTurns: number; props: number }[]>([]);
   const chanceDeckRef = useRef<ChanceCard[]>(createShuffledDeck());
+
+  useEffect(() => {
+    const now = Date.now();
+    const updates: Record<string, { mood: 'happy' | 'sad'; until: number }> = {};
+    const curSnap = players.map((pl, idx) => ({
+      money: pl.money,
+      skipTurns: pl.skipTurns,
+      props: tiles.filter(t => t.ownerIndex === idx).length,
+    }));
+
+    if (matchStarted && prevSnapRef.current.length === players.length) {
+      players.forEach((pl, idx) => {
+        const prev = prevSnapRef.current[idx];
+        const cur = curSnap[idx];
+        if (!prev) return;
+        if (cur.skipTurns > prev.skipTurns || cur.money < prev.money - 10) {
+          // Comprou terreno/imóvel não é tristeza — só é tristeza se perdeu dinheiro sem ganhar posse!
+          if (cur.props > prev.props) {
+            updates[pl.id] = { mood: 'happy', until: now + 2600 };
+          } else {
+            updates[pl.id] = { mood: 'sad', until: now + 2600 };
+          }
+        } else if (cur.money > prev.money || cur.props > prev.props) {
+          updates[pl.id] = { mood: 'happy', until: now + 2600 };
+        }
+      });
+    }
+    prevSnapRef.current = curSnap;
+    if (Object.keys(updates).length > 0) {
+      setPlayerMoods(prev => ({ ...prev, ...updates }));
+      const tid = window.setTimeout(() => {
+        const tNow = Date.now();
+        setPlayerMoods(prev => {
+          const next: Record<string, { mood: 'happy' | 'sad'; until: number }> = {};
+          Object.entries(prev).forEach(([k, v]) => {
+            if (v.until > tNow) next[k] = v;
+          });
+          return next;
+        });
+      }, 2700);
+      return () => window.clearTimeout(tid);
+    }
+  }, [players, tiles, matchStarted]);
 
   useEffect(() => {
     if (!matchStarted) return;
@@ -1837,7 +2018,19 @@ export default function BoardMonopoly3DGame({
   useEffect(() => {
     const active = players[turnIndex];
     if (!matchStarted || !active || !active.isCpu || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
-    const t = window.setTimeout(() => handleRollDice(), 1800);
+    const t = window.setTimeout(() => {
+      if (active.skipTurns > 0) {
+        if ((active.habeasCorpus || 0) > 0) {
+          handleUseHabeasCorpus();
+          return;
+        }
+        if (active.money >= 150 || (active.money >= 50 && Math.random() < 0.65)) {
+          handlePayBail();
+          return;
+        }
+      }
+      handleRollDice();
+    }, 1800);
     return () => window.clearTimeout(t);
   }, [matchStarted, turnIndex, players, rolling, winner, pendingBuyTile, pendingUpgradeTile, pendingChanceCard, pendingDebt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2079,21 +2272,53 @@ export default function BoardMonopoly3DGame({
         </div>
       </div>
 
-      {/* Placar dos até 4 Jogadores */}
-      <div style={{ position: 'fixed', left: '16px', top: '72px', display: 'flex', flexDirection: 'column', gap: '0.45rem', zIndex: 10, maxWidth: '240px' }}>
+      {/* Placar dos até 4 Jogadores com Rostos Expressivos */}
+      <style>{`
+        @keyframes faceHappyBounce {
+          0% { transform: translateY(0px) scale(1); }
+          100% { transform: translateY(-3px) scale(1.06); }
+        }
+        @keyframes faceSadShake {
+          0%, 100% { transform: translateX(0px); }
+          25% { transform: translateX(-2px) rotate(-2deg); }
+          75% { transform: translateX(2px) rotate(2deg); }
+        }
+        @keyframes faceTurnPulse {
+          0%, 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0.45); }
+          50% { box-shadow: 0 0 10px 2px rgba(34,197,94,0.55); }
+        }
+      `}</style>
+      <div style={{ position: 'fixed', left: '16px', top: '72px', display: 'flex', flexDirection: 'column', gap: '0.45rem', zIndex: 10, maxWidth: '275px' }}>
         {players.map((p, idx) => {
           const owned = tiles.filter(t => t.ownerIndex === idx);
           const builtCount = owned.reduce((acc, t) => acc + (t.houses || 0), 0);
+          const timed = playerMoods[p.id];
+          const activeTimed = timed && timed.until > Date.now() ? timed.mood : null;
+          const mood: FaceMood = p.bankrupt
+            ? 'bankrupt'
+            : winner?.id === p.id
+            ? 'happy'
+            : activeTimed
+            ? activeTimed
+            : p.skipTurns > 0 || p.money < 150 || (p.loanDebt || 0) > 0
+            ? 'worried'
+            : idx === turnIndex
+            ? 'turn'
+            : 'idle';
+
           return (
-            <div key={p.id} style={{ padding: '0.55rem 0.85rem', borderRadius: '10px', background: idx === turnIndex ? 'rgba(34,197,94,0.2)' : 'rgba(15,23,42,0.84)', border: idx === turnIndex ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.12)', opacity: p.bankrupt ? 0.45 : 1 }}>
-              <div style={{ fontWeight: 'bold', fontSize: '0.86rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: p.shirtColor, display: 'inline-block' }} />
-                {p.name} {p.bankrupt ? '(Faliu)' : ''}
-              </div>
-              <div style={{ fontSize: '0.78rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
-                <Coins size={12} /> {p.money.toLocaleString('pt-BR')} • {owned.length === 1 ? '1 terreno' : `${owned.length} terrenos`}
-                {builtCount > 0 ? <> • <Home size={12} /> {builtCount}</> : null}
-                {(p.loanDebt || 0) > 0 ? <span style={{ color: '#f87171', fontSize: '0.7rem' }}>• 🏦 -${p.loanDebt}</span> : null}
+            <div key={p.id} style={{ padding: '0.5rem 0.75rem', borderRadius: '10px', background: idx === turnIndex ? 'rgba(34,197,94,0.2)' : 'rgba(15,23,42,0.84)', border: idx === turnIndex ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.12)', opacity: p.bankrupt ? 0.52 : 1, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+              <PlayerFaceBadge player={p} photoURL={!p.isCpu ? userData.photoURL : undefined} mood={mood} />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontWeight: 'bold', fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: '0.35rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: p.shirtColor, display: 'inline-block', flexShrink: 0 }} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name} {p.bankrupt ? '(Faliu)' : ''}</span>
+                </div>
+                <div style={{ fontSize: '0.74rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.28rem', flexWrap: 'wrap', marginTop: '2px' }}>
+                  <Coins size={11} /> {p.money.toLocaleString('pt-BR')} • {owned.length === 1 ? '1 terreno' : `${owned.length} terrenos`}
+                  {builtCount > 0 ? <> • <Home size={11} /> {builtCount}</> : null}
+                  {(p.loanDebt || 0) > 0 ? <span style={{ color: '#f87171', fontSize: '0.68rem' }}>• 🏦 -${p.loanDebt}</span> : null}
+                </div>
               </div>
             </div>
           );
