@@ -28,6 +28,7 @@ interface Rubik3DGameProps {
   opponentAvatar?: any;
   battleMusicUrl?: string;
   battleMusicVolume?: number;
+  onCategoryChange?: (cat: RubikCategory) => void;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
 }
@@ -338,12 +339,20 @@ export default function Rubik3DGame({
   opponentAvatar,
   battleMusicUrl,
   battleMusicVolume = 0.5,
+  onCategoryChange,
   onExit,
   onQuestComplete,
 }: Rubik3DGameProps) {
   useBattleMusic(battleMusicUrl, battleMusicVolume);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [category, setCategory] = useState<RubikCategory>(lockedCategory || '3x3');
+
+  useEffect(() => {
+    if (lockedCategory) {
+      setCategory(lockedCategory);
+      setTutStep(0);
+    }
+  }, [lockedCategory]);
   const [mode, setMode] = useState<'tutorial' | 'play'>('tutorial');
   const [tutStep, setTutStep] = useState(0);
   const [movesCount, setMovesCount] = useState(0);
@@ -760,7 +769,9 @@ export default function Rubik3DGame({
             ← Sair
           </button>
 
-          {(['3x3', '2x2', 'pyraminx'] as RubikCategory[]).map(cat => {
+          {(['3x3', '2x2', 'pyraminx'] as RubikCategory[])
+            .filter(cat => !lockedCategory || lockedCategory === cat)
+            .map(cat => {
             const disabled = !!lockedCategory && lockedCategory !== cat;
             return (
               <button
@@ -768,6 +779,7 @@ export default function Rubik3DGame({
                 disabled={disabled}
                 onClick={() => {
                   setCategory(cat);
+                  onCategoryChange?.(cat);
                   setTutStep(0);
                   setMovesCount(0);
                   setElapsedMs(0);

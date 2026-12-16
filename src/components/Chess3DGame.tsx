@@ -227,9 +227,9 @@ export default function Chess3DGame({
   const [rankings, setRankings] = useState<ChessRankingEntry[]>([]);
   const [bannerText, setBannerText] = useState<string>('');
   const [pvpPeerJoined, setPvpPeerJoined] = useState(false);
-  const [cpuMonsterName, setCpuMonsterName] = useState<string>(() => savedMatch?.cpuMonster?.name || 'Monstro CPU');
+  const [cpuMonsterName, setCpuMonsterName] = useState<string>(() => (savedMatch?.matchStarted && savedMatch?.cpuMonster?.name) || 'Monstro CPU');
   const [elapsedMs, setElapsedMs] = useState<number>(() => savedMatch?.elapsedMs || 0);
-  const cpuMonsterRef = useRef<any>(savedMatch?.cpuMonster || null);
+  const cpuMonsterRef = useRef<any>(savedMatch?.matchStarted ? savedMatch?.cpuMonster || null : null);
   const sceneTheme: ChessSceneTheme =
     battleBiome === 'snow' || battleBiome === 'desert' || battleBiome === 'nether' || battleBiome === 'end'
       ? battleBiome
@@ -1251,12 +1251,6 @@ export default function Chess3DGame({
           ))}
         </div>
       )}
-
-      {/* Placar de Capturas */}
-      <div style={{ position: 'fixed', bottom: '16px', left: '50%', transform: 'translateX(-50%)', padding: '0.5rem 1.15rem', borderRadius: '12px', background: 'rgba(15,23,42,0.86)', border: '1px solid rgba(255,255,255,0.14)', color: '#e2e8f0', fontSize: '0.84rem', display: 'flex', gap: '1.5rem', zIndex: 10 }}>
-        <span><strong>{userData.name}</strong> (Capturas: {myColor === 'w' ? gameState.capturedByWhite.length : gameState.capturedByBlack.length})</span>
-        <span><strong>{isPvp ? opponentName || 'Jogador 2' : cpuMonsterName}</strong> (Capturas: {myColor === 'w' ? gameState.capturedByBlack.length : gameState.capturedByWhite.length})</span>
-      </div>
 
       {bannerText && (
         <div style={{ position: 'fixed', top: '72px', left: '50%', transform: 'translateX(-50%)', padding: '0.55rem 1.25rem', borderRadius: '10px', background: 'rgba(234, 179, 8, 0.92)', color: '#000', fontWeight: 'bold', zIndex: 15 }}>

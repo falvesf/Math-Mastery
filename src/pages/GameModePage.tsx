@@ -29,10 +29,12 @@ export default function GameModePage() {
     title: string;
     xpReward: number;
     boardPlayerCount: number;
+    rubikCategory?: RubikCategory;
     battleMusicUrl?: string;
     battleMusicVolume?: number;
     battleBiome?: string;
   } | null>(null);
+  const [activeRubikCat, setActiveRubikCat] = useState<RubikCategory>(lockedCatParam || '3x3');
   const [rewardBanner, setRewardBanner] = useState<MissionRewardResult | null>(null);
   const [roomId] = useState<string>(() => joinRoomId || `room_${gameMode}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
   const isSpectator = searchParams.get('spectate') === '1';
@@ -48,13 +50,16 @@ export default function GameModePage() {
       .maybeSingle()
       .then(({ data }) => {
         if (data) {
-          const cfg = (data.map_config || {}) as { boardPlayerCount?: number };
-          const cc = (data.chestconfig || {}) as { _boardPlayerCount?: number };
+          const cfg = (data.map_config || {}) as { boardPlayerCount?: number; rubikCategory?: RubikCategory };
+          const cc = (data.chestconfig || {}) as { _boardPlayerCount?: number; _rubikCategory?: RubikCategory };
           const bCount = Math.min(4, Math.max(2, Number(cfg.boardPlayerCount ?? cc._boardPlayerCount) || 4));
+          const rCat = (cfg.rubikCategory || cc._rubikCategory || '3x3') as RubikCategory;
+          setActiveRubikCat(rCat);
           setQuestInfo({
             title: data.title,
             xpReward: Number(data.xp_reward || 100),
             boardPlayerCount: bCount,
+            rubikCategory: rCat,
             battleMusicUrl: (data as any).battle_music_url || undefined,
             battleMusicVolume: (data as any).battle_music_volume ?? 0.5,
             battleBiome: (data as any).battleBiome || undefined,
@@ -75,7 +80,7 @@ export default function GameModePage() {
       return;
     }
     const maxP = GAME_MODES[gameMode]?.maxPlayers ?? 2;
-    const curP = !isPvpMode ? maxP : pvpPeerJoined ? maxP : 1;
+    const curP = !isPvpMode ? (gameMode === 'rubik' ? 1 : maxP) : pvpPeerJoined ? maxP : 1;
     setPlayingActivity({
       mode: gameMode,
       label: activityLabel,
@@ -83,12 +88,12 @@ export default function GameModePage() {
       joinable: GAME_MODES[gameMode]?.supportsPvp ?? false,
       maxPlayers: maxP,
       currentPlayers: curP,
-      rubikCategory: lockedCatParam || (gameMode === 'rubik' ? '3x3' : undefined),
+      rubikCategory: gameMode === 'rubik' ? (lockedCatParam || questInfo?.rubikCategory || activeRubikCat) : undefined,
     });
     return () => {
       setPlayingActivity(null);
     };
-  }, [gameMode, activityLabel, roomId, lockedCatParam, isPvpMode, pvpPeerJoined, isSpectator]);
+  }, [gameMode, activityLabel, roomId, lockedCatParam, questInfo?.rubikCategory, activeRubikCat, isPvpMode, pvpPeerJoined, isSpectator]);
 
   const handleExit = () => {
     setPlayingActivity(null);
@@ -157,7 +162,8 @@ export default function GameModePage() {
           questId={questId}
           isPvp={isPvpMode}
           roomId={isPvpMode ? (joinRoomId || roomId) : null}
-          lockedCategory={isPvpMode && lockedCatParam ? lockedCatParam : null}
+          lockedCategory={lockedCatParam || (questId ? (questInfo?.rubikCategory || '3x3') : null)}
+          onCategoryChange={cat => setActiveRubikCat(cat)}
           opponentName={opponentNameParam}
           battleMusicUrl={questInfo?.battleMusicUrl}
           battleMusicVolume={questInfo?.battleMusicVolume}

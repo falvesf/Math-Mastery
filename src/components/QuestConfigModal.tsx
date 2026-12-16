@@ -8,7 +8,7 @@ import { getSafeUrl } from '../lib/utils';
 // @ts-ignore
 import { VOXEL_BIOMES, type VoxelBiomeType } from '../lib/voxelTextures';
 import { supabase } from '../lib/supabase';
-import { GAME_MODES, type MissionGameMode } from '../lib/gameModes';
+import { GAME_MODES, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
 import MapExplorerPoC from './MapExplorerPoC';
 
 // @ts-ignore
@@ -256,7 +256,7 @@ export interface QuestConfigModalProps {
   questBattleBiome: 'plains' | 'nether' | 'desert' | 'snow' | 'end';
   setQuestBattleBiome: (v: 'plains' | 'nether' | 'desert' | 'snow' | 'end') => void;
   // Mapa explorável
-  questMapConfig: { mode: 'none' | 'scenario' | 'procedural'; scenarioId: string; monsters: string[]; bossId: string; gameMode?: MissionGameMode; boardPlayerCount?: number };
+  questMapConfig: { mode: 'none' | 'scenario' | 'procedural'; scenarioId: string; monsters: string[]; bossId: string; gameMode?: MissionGameMode; boardPlayerCount?: number; rubikCategory?: RubikCategory };
   setQuestMapConfig: (v: any) => void;
   questBattleBgPosX: number;
   setQuestBattleBgPosX: (v: number) => void;
@@ -1113,6 +1113,48 @@ function MapTab(p: QuestConfigModalProps) {
             );
           })}
         </div>
+
+        {selectedGameMode === 'rubik' && (
+          <div style={{ marginTop: '0.85rem', padding: '0.75rem 0.9rem', borderRadius: '10px', background: 'rgba(168,85,247,0.08)', border: '1px solid rgba(168,85,247,0.32)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#e9d5ff' }}>
+                Tipo de Cubo Mágico da Missão
+              </div>
+              <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                O aluno verá o tutorial e o desafio exclusivamente para o cubo escolhido aqui.
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '0.4rem' }}>
+              {([
+                { id: '3x3', label: 'Cubo 3x3' },
+                { id: '2x2', label: 'Cubo 2x2' },
+                { id: 'pyraminx', label: 'Pyraminx' },
+              ] as const).map(cat => {
+                const currentCat = mc.rubikCategory || '3x3';
+                const active = currentCat === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setMC({ rubikCategory: cat.id })}
+                    style={{
+                      padding: '0.38rem 0.78rem',
+                      borderRadius: '8px',
+                      border: `1px solid ${active ? '#a855f7' : 'rgba(255,255,255,0.14)'}`,
+                      background: active ? 'rgba(168,85,247,0.28)' : 'rgba(255,255,255,0.04)',
+                      color: active ? '#f3e8ff' : '#cbd5e1',
+                      fontWeight: 'bold',
+                      fontSize: '0.8rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {selectedGameMode === 'board' && (
           <div style={{ marginTop: '0.85rem', padding: '0.75rem 0.9rem', borderRadius: '10px', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.28)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>

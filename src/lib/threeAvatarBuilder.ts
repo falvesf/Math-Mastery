@@ -262,6 +262,17 @@ export async function fetchMissionOrRandomMonsters(questId?: string | null, coun
       config: typeof m.config === 'string' ? (() => { try { return JSON.parse(m.config); } catch { return {}; } })() : (m.config || {}),
     }));
 
+    // Atualiza o monstro da missão com a orientação mais recente de Entidades 3D > Monstros
+    if (result.length > 0) {
+      const qm = result[0];
+      const match = pool.find(
+        p => (qm.config?.presetSkinId && p.id === qm.config.presetSkinId) || p.name.toLowerCase() === qm.name.toLowerCase()
+      );
+      if (match?.config?.modelForward) {
+        qm.config = { ...qm.config, modelForward: match.config.modelForward };
+      }
+    }
+
     // Embaralha o pool para escolher monstros aleatórios
     for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));

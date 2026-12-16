@@ -915,10 +915,11 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
             ...raw,
             gameMode: raw.gameMode || cc?._gameMode || 'rpg',
             boardPlayerCount: raw.boardPlayerCount ?? cc?._boardPlayerCount ?? 4,
+            rubikCategory: raw.rubikCategory || cc?._rubikCategory || '3x3',
           };
         }
         if (cc?._gameMode) {
-          return { mode: 'none', scenarioId: '', monsters: [], bossId: '', gameMode: cc._gameMode, boardPlayerCount: cc._boardPlayerCount ?? 4 };
+          return { mode: 'none', scenarioId: '', monsters: [], bossId: '', gameMode: cc._gameMode, boardPlayerCount: cc._boardPlayerCount ?? 4, rubikCategory: cc._rubikCategory || '3x3' };
         }
         return null;
       })(),
@@ -2044,6 +2045,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         ...(questChestConfig || { itemIds: ['', '', '', ''], itemQuantities: [1, 1, 1, 1], slotChances: [50, 25, 10, 5], dropChance: 100 }),
         _gameMode: (questMapConfig as any)?.gameMode || 'rpg',
         _boardPlayerCount: (questMapConfig as any)?.boardPlayerCount || 4,
+        _rubikCategory: (questMapConfig as any)?.rubikCategory || '3x3',
       },
       mode: questMode,
       liveChest1stPlace: questLiveChest1st,
@@ -2117,6 +2119,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         ...(questChestConfig || { itemIds: ['', '', '', ''], itemQuantities: [1, 1, 1, 1], slotChances: [50, 25, 10, 5], dropChance: 100 }),
         _gameMode: (questMapConfig as any)?.gameMode || 'rpg',
         _boardPlayerCount: (questMapConfig as any)?.boardPlayerCount || 4,
+        _rubikCategory: (questMapConfig as any)?.rubikCategory || '3x3',
       };
       await supabase.from('quests').update({ chestconfig: chestPayload }).eq('id', questId);
       sessionCache.invalidateByPrefix('quests');
@@ -2165,6 +2168,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         bossId: '',
         gameMode: (quest as any).chestConfig?._gameMode || 'rpg',
         boardPlayerCount: (quest as any).chestConfig?._boardPlayerCount || 4,
+        rubikCategory: (quest as any).chestConfig?._rubikCategory || '3x3',
       }
     );
     setQuestBattleBgPosX(quest.battleBgPosX ?? 50);
