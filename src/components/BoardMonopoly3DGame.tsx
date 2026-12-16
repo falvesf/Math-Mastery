@@ -736,38 +736,56 @@ export default function BoardMonopoly3DGame({
           const ownerColor = players[t.ownerIndex]?.shirtColor || '#fbbf24';
           const level = t.houses || 0;
           if (level === 0) {
-            // Apenas placa de posse do terreno (sem construção ainda)
-            const plaque = new THREE.Mesh(
-              new THREE.BoxGeometry(0.32, 0.06, 0.32),
+            // Apenas faixa fina de posse na borda do terreno (terreno vazio, sem construção)
+            const borderStrip = new THREE.Mesh(
+              new THREE.BoxGeometry(1.42, 0.02, 0.14),
               new THREE.MeshStandardMaterial({ color: ownerColor, roughness: 0.35 })
             );
-            plaque.position.set(pos.x, 0.12, pos.z + 0.54);
-            hg.add(plaque);
+            borderStrip.position.set(pos.x, 0.095, pos.z + 0.65);
+            hg.add(borderStrip);
           } else if (level <= 3) {
             for (let h = 0; h < level; h++) {
+              const bx = pos.x - 0.34 + h * 0.32;
               const house = new THREE.Mesh(
-                new THREE.BoxGeometry(0.22, 0.22, 0.22),
+                new THREE.BoxGeometry(0.2, 0.18, 0.2),
                 new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.4 })
               );
-              house.position.set(pos.x - 0.34 + h * 0.32, 0.2, pos.z + 0.52);
-              hg.add(house);
+              house.position.set(bx, 0.18, pos.z + 0.52);
+              const roof = new THREE.Mesh(
+                new THREE.ConeGeometry(0.16, 0.12, 4),
+                new THREE.MeshStandardMaterial({ color: ownerColor, roughness: 0.35 })
+              );
+              roof.rotation.y = Math.PI / 4;
+              roof.position.set(bx, 0.33, pos.z + 0.52);
+              hg.add(house, roof);
             }
           } else if (level === 4) {
-            // Hotel
+            // Hotel (prédio vermelho com topo dourado)
             const hotel = new THREE.Mesh(
-              new THREE.BoxGeometry(0.38, 0.42, 0.28),
+              new THREE.BoxGeometry(0.36, 0.42, 0.28),
               new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35 })
             );
             hotel.position.set(pos.x, 0.3, pos.z + 0.52);
-            hg.add(hotel);
+            const crown = new THREE.Mesh(
+              new THREE.BoxGeometry(0.38, 0.07, 0.3),
+              new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.3 })
+            );
+            crown.position.set(pos.x, 0.54, pos.z + 0.52);
+            hg.add(hotel, crown);
           } else {
-            // Shopping
+            // Shopping (torre roxa com cúpula ciano)
             const shop = new THREE.Mesh(
               new THREE.BoxGeometry(0.46, 0.58, 0.34),
               new THREE.MeshStandardMaterial({ color: '#9333ea', roughness: 0.3 })
             );
             shop.position.set(pos.x, 0.38, pos.z + 0.52);
-            hg.add(shop);
+            const dome = new THREE.Mesh(
+              new THREE.ConeGeometry(0.26, 0.18, 4),
+              new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.25 })
+            );
+            dome.rotation.y = Math.PI / 4;
+            dome.position.set(pos.x, 0.76, pos.z + 0.52);
+            hg.add(shop, dome);
           }
         }
       });
