@@ -563,7 +563,6 @@ export function attachEquippedItemsToPlayer(player: any, config: any, items: any
   if (!player) return;
   attachHeadAddonsToPlayer(player, config, items || []);
   if (!items?.length) return;
-  console.log('[ARENA-ITEM] total de itens recebidos:', items.length, items.map((i: any) => `${i.avatarPart}:${i.itemTitle}`));
   const isLeftHanded = config?.handedness === 'left';
   const inv = isLeftHanded ? -1 : 1;
   const IMG_EXT_RE = /\.(png|gif|jpe?g|webp|avif)$/i;
