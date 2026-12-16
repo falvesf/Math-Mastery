@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import ArcadeBeatEmUp from '../components/ArcadeBeatEmUp';
+import BattleTransition from '../components/BattleTransition';
+import { fadeOutAllSounds } from '../lib/audioBank';
 import { claimFirstTimeMissionRewards, type MissionRewardResult } from '../lib/missionRewards';
 
 export default function ArcadePage() {
@@ -10,6 +12,7 @@ export default function ArcadePage() {
   const [searchParams] = useSearchParams();
   const questId = searchParams.get('questId');
   const [rewardBanner, setRewardBanner] = useState<MissionRewardResult | null>(null);
+  const [transition, setTransition] = useState<'enter' | 'exit' | 'none'>('enter');
 
   if (!userData?.uid) {
     return (
@@ -30,8 +33,23 @@ export default function ArcadePage() {
     setRewardBanner(res);
   };
 
+  const handleExit = () => {
+    if (transition === 'exit') return;
+    window.dispatchEvent(new CustomEvent('battle-music-fadeout', { detail: { durationMs: 850 } }));
+    try { fadeOutAllSounds(850); } catch { /* noop */ }
+    setTransition('exit');
+  };
+
   return (
     <>
+      <BattleTransition
+        active={transition !== 'none'}
+        direction={transition === 'exit' ? 'exit' : 'enter'}
+        onComplete={() => {
+          if (transition === 'enter') setTransition('none');
+          else if (transition === 'exit') navigate(-1);
+        }}
+      />
       {rewardBanner && (
         <div style={{ position: 'fixed', top: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: 999, padding: '0.75rem 1.35rem', borderRadius: '12px', background: rewardBanner.firstTime ? 'rgba(16,185,129,0.95)' : 'rgba(30,41,59,0.95)', color: rewardBanner.firstTime ? '#022c22' : '#e2e8f0', fontWeight: 'bold', fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           {rewardBanner.firstTime ? (
@@ -48,7 +66,7 @@ export default function ArcadePage() {
       )}
       <ArcadeBeatEmUp
         userData={userData}
-        onExit={() => navigate(-1)}
+        onExit={handleExit}
         onCampaignComplete={handleCampaignComplete}
       />
     </>

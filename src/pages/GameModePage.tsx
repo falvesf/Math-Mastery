@@ -6,6 +6,8 @@ import { supabase } from '../lib/supabase';
 import { GAME_MODES, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
 import { setPlayingActivity } from '../lib/onlinePresence';
 import { claimFirstTimeMissionRewards, type MissionRewardResult } from '../lib/missionRewards';
+import BattleTransition from '../components/BattleTransition';
+import { fadeOutAllSounds } from '../lib/audioBank';
 import Chess3DGame from '../components/Chess3DGame';
 import Rubik3DGame from '../components/Rubik3DGame';
 import BoardMonopoly3DGame from '../components/BoardMonopoly3DGame';
@@ -25,6 +27,7 @@ export default function GameModePage() {
   const opponentNameParam = searchParams.get('oppName') || undefined;
   const [pvpPeerJoined, setPvpPeerJoined] = useState(false);
 
+  const [questLoaded, setQuestLoaded] = useState<boolean>(!questId);
   const [questInfo, setQuestInfo] = useState<{
     title: string;
     xpReward: number;
@@ -37,6 +40,7 @@ export default function GameModePage() {
   } | null>(null);
   const [activeRubikCat, setActiveRubikCat] = useState<RubikCategory>(lockedCatParam || '3x3');
   const [rewardBanner, setRewardBanner] = useState<MissionRewardResult | null>(null);
+  const [transition, setTransition] = useState<'enter' | 'exit' | 'none'>('enter');
 
   useEffect(() => {
     if (!rewardBanner) return;
@@ -49,12 +53,18 @@ export default function GameModePage() {
   const isPvpMode = (!!joinRoomId || searchParams.get('pvp') === '1') && !isSpectator;
 
   useEffect(() => {
-    if (!questId) return;
-    supabase
-      .from('quests')
-      .select('*')
-      .eq('id', questId)
-      .maybeSingle()
+    if (!questId) {
+      setQuestLoaded(true);
+      return;
+    }
+    setQuestLoaded(false);
+    Promise.resolve(
+      supabase
+        .from('quests')
+        .select('*')
+        .eq('id', questId)
+        .maybeSingle()
+    )
       .then(({ data }) => {
         if (data) {
           const cfg = (data.map_config || {}) as { boardPlayerCount?: number; rubikCategory?: RubikCategory };
@@ -73,7 +83,8 @@ export default function GameModePage() {
             combatCoinDrop: (data as any).combatcoindrop || (data as any).combatCoinDrop || undefined,
           });
         }
-      });
+      })
+      .finally(() => setQuestLoaded(true));
   }, [questId]);
 
   const activityLabel = useMemo(() => {
@@ -104,8 +115,10 @@ export default function GameModePage() {
   }, [gameMode, activityLabel, roomId, lockedCatParam, questInfo?.rubikCategory, activeRubikCat, isPvpMode, pvpPeerJoined, isSpectator]);
 
   const handleExit = () => {
-    setPlayingActivity(null);
-    navigate('/dashboard');
+    if (transition === 'exit') return;
+    window.dispatchEvent(new CustomEvent('battle-music-fadeout', { detail: { durationMs: 850 } }));
+    try { fadeOutAllSounds(850); } catch { /* noop */ }
+    setTransition('exit');
   };
 
   const handleQuestComplete = async (won: boolean, _score: number) => {
@@ -120,6 +133,14 @@ export default function GameModePage() {
   };
 
   if (!userData) return null;
+
+  if (questId && !questLoaded) {
+    return (
+      <div style={{ width: '100%', height: '100vh', background: '#0f172a', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#e2e8f0', fontWeight: 'bold', fontSize: '1rem' }}>
+        Carregando desafio 3D...
+      </div>
+    );
+  }
 
   const rewardOverlay = rewardBanner && (
     <div style={{ position: 'fixed', top: '112px', left: '50%', transform: 'translateX(-50%)', zIndex: 60, padding: '0.75rem 1.35rem', borderRadius: '12px', background: rewardBanner.firstTime ? 'rgba(16,185,129,0.95)' : 'rgba(30,41,59,0.95)', border: '1px solid rgba(255,255,255,0.25)', color: rewardBanner.firstTime ? '#022c22' : '#e2e8f0', fontWeight: 'bold', fontSize: '0.88rem', boxShadow: '0 8px 24px rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', gap: '0.75rem', pointerEvents: 'auto' }}>
@@ -136,9 +157,25 @@ export default function GameModePage() {
     </div>
   );
 
+  const transitionOverlay = (
+    <BattleTransition
+      active={transition !== 'none'}
+      direction={transition === 'exit' ? 'exit' : 'enter'}
+      onComplete={() => {
+        if (transition === 'enter') {
+          setTransition('none');
+        } else if (transition === 'exit') {
+          setPlayingActivity(null);
+          navigate('/dashboard');
+        }
+      }}
+    />
+  );
+
   if (gameMode === 'chess') {
     return (
       <>
+        {transitionOverlay}
         {rewardOverlay}
         <Chess3DGame
           userData={userData}
@@ -165,6 +202,7 @@ export default function GameModePage() {
   if (gameMode === 'rubik') {
     return (
       <>
+        {transitionOverlay}
         {rewardOverlay}
         <Rubik3DGame
           userData={userData}
@@ -190,6 +228,7 @@ export default function GameModePage() {
 
   return (
     <>
+      {transitionOverlay}
       {rewardOverlay}
       <BoardMonopoly3DGame
         userData={userData}
