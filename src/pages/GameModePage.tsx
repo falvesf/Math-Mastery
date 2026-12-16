@@ -232,6 +232,7 @@ export default function GameModePage() {
       {rewardOverlay}
       <BoardMonopoly3DGame
         userData={userData}
+        tenantId={tenantId}
         questId={questId}
         isPvp={isPvpMode}
         roomId={isPvpMode ? (joinRoomId || roomId) : null}

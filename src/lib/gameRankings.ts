@@ -32,6 +32,11 @@ export interface BoardRankingEntry {
   photoURL?: string;
   wins: number;
   bestNetWorth: number;
+  bestTimeMs?: number;
+  propertiesOwned: number;
+  housesBuilt: number;
+  hotelsBuilt: number;
+  shoppingsBuilt: number;
   updatedAt: string;
 }
 
@@ -216,6 +221,106 @@ export async function fetchRubikRanking(category: RubikCategory, tenantId?: stri
       .select('data')
       .eq('collection_name', 'rubik_rankings')
       .eq('doc_id', `rubik_top_${category}`);
+    if (tenantId) q = q.eq('tenant_id', tenantId);
+    const { data } = await q.limit(1);
+    const entries = (data?.[0]?.data as any)?.entries;
+    return Array.isArray(entries) ? entries : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function recordBoardMatchResult(params: {
+  studentId: string;
+  studentName: string;
+  classId?: string;
+  photoURL?: string;
+  won: boolean;
+  netWorth: number;
+  durationMs?: number;
+  propertiesOwned: number;
+  housesBuilt: number;
+  hotelsBuilt: number;
+  shoppingsBuilt: number;
+  tenantId?: string | null;
+}): Promise<void> {
+  if (!params.studentId) return;
+  const docId = 'board_top';
+  try {
+    let q = supabase
+      .from('system_collections')
+      .select('id, data')
+      .eq('collection_name', 'board_rankings')
+      .eq('doc_id', docId);
+    if (params.tenantId) q = q.eq('tenant_id', params.tenantId);
+
+    const { data: rows } = await q.limit(1);
+    const existingRow = rows?.[0];
+    const entries: BoardRankingEntry[] = Array.isArray((existingRow?.data as any)?.entries)
+      ? [...(existingRow?.data as any).entries]
+      : [];
+
+    const idx = entries.findIndex(e => e.studentId === params.studentId);
+    const prev = idx >= 0 ? entries[idx] : null;
+    const wins = (prev?.wins || 0) + (params.won ? 1 : 0);
+    const bestNetWorth = Math.max(prev?.bestNetWorth || 0, Math.round(params.netWorth));
+    const prevBestTime = prev?.bestTimeMs;
+    const bestTimeMs =
+      params.won && params.durationMs && params.durationMs > 0
+        ? prevBestTime
+          ? Math.min(prevBestTime, params.durationMs)
+          : params.durationMs
+        : prevBestTime;
+
+    const updated: BoardRankingEntry = {
+      studentId: params.studentId,
+      studentName: params.studentName,
+      classId: params.classId,
+      photoURL: params.photoURL,
+      wins,
+      bestNetWorth,
+      bestTimeMs,
+      propertiesOwned: Math.max(prev?.propertiesOwned || 0, params.propertiesOwned),
+      housesBuilt: (prev?.housesBuilt || 0) + params.housesBuilt,
+      hotelsBuilt: (prev?.hotelsBuilt || 0) + params.hotelsBuilt,
+      shoppingsBuilt: (prev?.shoppingsBuilt || 0) + params.shoppingsBuilt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (idx >= 0) entries[idx] = updated;
+    else entries.push(updated);
+
+    entries.sort((a, b) => {
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      if (b.bestNetWorth !== a.bestNetWorth) return b.bestNetWorth - a.bestNetWorth;
+      const aTime = a.bestTimeMs ?? Number.MAX_SAFE_INTEGER;
+      const bTime = b.bestTimeMs ?? Number.MAX_SAFE_INTEGER;
+      return aTime - bTime;
+    });
+    const trimmed = entries.slice(0, 50);
+
+    if (existingRow?.id) {
+      await supabase.from('system_collections').update({ data: { entries: trimmed } }).eq('id', existingRow.id);
+    } else {
+      await supabase.from('system_collections').insert({
+        collection_name: 'board_rankings',
+        doc_id: docId,
+        tenant_id: params.tenantId || null,
+        data: { entries: trimmed },
+      });
+    }
+  } catch (err) {
+    console.error('Erro ao salvar ranking do Banco Imobiliário:', err);
+  }
+}
+
+export async function fetchBoardRanking(tenantId?: string | null): Promise<BoardRankingEntry[]> {
+  try {
+    let q = supabase
+      .from('system_collections')
+      .select('data')
+      .eq('collection_name', 'board_rankings')
+      .eq('doc_id', 'board_top');
     if (tenantId) q = q.eq('tenant_id', tenantId);
     const { data } = await q.limit(1);
     const entries = (data?.[0]?.data as any)?.entries;

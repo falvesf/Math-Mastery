@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Building2, Coins, Dices, Home, Sparkles, Trophy } from 'lucide-react';
+import { Building2, Coins, Dices, Home, Sparkles, Timer, Trophy, X } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
+import { fetchBoardRanking, formatStopwatchMs, recordBoardMatchResult, type BoardRankingEntry } from '../lib/gameRankings';
 import {
   THREE,
   OrbitControls,
@@ -17,6 +18,7 @@ import { useBattleMusic } from '../lib/useBattleMusic';
 
 interface BoardMonopoly3DGameProps {
   userData: UserData;
+  tenantId?: string | null;
   questId?: string | null;
   isPvp?: boolean;
   roomId?: string | null;
@@ -138,19 +140,32 @@ function getBuildingLabel(houses = 0): string {
   return 'Shopping';
 }
 
+// Cédulas clássicas do Banco Imobiliário (cores e nomes reais)
 const BANKNOTE_DENOMS = [
-  { value: 500, bg: 'linear-gradient(135deg, #7e22ce, #581c87)', border: '#d8b4fe', text: '#faf5ff' },
-  { value: 100, bg: 'linear-gradient(135deg, #0284c7, #0369a1)', border: '#7dd3fc', text: '#f0f9ff' },
-  { value: 50, bg: 'linear-gradient(135deg, #16a34a, #15803d)', border: '#86efac', text: '#f0fdf4' },
-  { value: 20, bg: 'linear-gradient(135deg, #ea580c, #c2410c)', border: '#fdba74', text: '#fff7ed' },
-  { value: 10, bg: 'linear-gradient(135deg, #db2777, #9d174d)', border: '#f9a8d4', text: '#fdf2f8' },
-  { value: 5, bg: 'linear-gradient(135deg, #ca8a04, #a16207)', border: '#fde047', text: '#fefce8' },
-  { value: 1, bg: 'linear-gradient(135deg, #475569, #334155)', border: '#cbd5e1', text: '#f8fafc' },
+  { value: 500, word: 'QUINHENTOS', bg: 'linear-gradient(135deg, #f3e8ff, #e9d5ff)', border: '#7c3aed', ink: '#4c1d95' },
+  { value: 200, word: 'DUZENTOS', bg: 'linear-gradient(135deg, #ffedd5, #fed7aa)', border: '#c2410c', ink: '#7c2d12' },
+  { value: 100, word: 'CEM', bg: 'linear-gradient(135deg, #a7f3d0, #99f6e4)', border: '#047857', ink: '#064e3b' },
+  { value: 50, word: 'CINQUENTA', bg: 'linear-gradient(135deg, #fef3c7, #fde68a)', border: '#b45309', ink: '#78350f' },
+  { value: 20, word: 'VINTE', bg: 'linear-gradient(135deg, #fed7aa, #fdba74)', border: '#ea580c', ink: '#7c2d12' },
+  { value: 10, word: 'DEZ', bg: 'linear-gradient(135deg, #fef08a, #fde047)', border: '#a16207', ink: '#713f12' },
+  { value: 5, word: 'CINCO', bg: 'linear-gradient(135deg, #fbcfe8, #f9a8d4)', border: '#be185d', ink: '#831843' },
+  { value: 1, word: 'UM', bg: 'linear-gradient(135deg, #bae6fd, #93c5fd)', border: '#0369a1', ink: '#0c4a6e' },
 ];
 
-function breakdownBanknotes(amount: number): { value: number; count: number; bg: string; border: string; text: string }[] {
+// Pacote inicial enxuto distribuído pelo Banqueiro antes da partida ($1.200)
+const STARTING_BILL_PACKET = [
+  { value: 500, count: 1 },
+  { value: 100, count: 3 },
+  { value: 50, count: 4 },
+  { value: 10, count: 10 },
+  { value: 5, count: 14 },
+  { value: 1, count: 30 },
+];
+const STARTING_MONEY = STARTING_BILL_PACKET.reduce((acc, b) => acc + b.value * b.count, 0);
+
+function breakdownBanknotes(amount: number): { value: number; word: string; count: number; bg: string; border: string; ink: string }[] {
   let rem = Math.max(0, Math.floor(amount));
-  const out: { value: number; count: number; bg: string; border: string; text: string }[] = [];
+  const out: { value: number; word: string; count: number; bg: string; border: string; ink: string }[] = [];
   for (const d of BANKNOTE_DENOMS) {
     const count = Math.floor(rem / d.value);
     if (count > 0) {
@@ -159,6 +174,183 @@ function breakdownBanknotes(amount: number): { value: number; count: number; bg:
     }
   }
   return out;
+}
+
+function BanknotePaymentPicker({
+  targetAmount,
+  availableMoney,
+  confirmLabel,
+  cancelLabel = 'Passar',
+  onConfirm,
+  onCancel,
+}: {
+  targetAmount: number;
+  availableMoney: number;
+  confirmLabel: string;
+  cancelLabel?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const [selected, setSelected] = useState<Record<number, number>>({});
+  const bills = breakdownBanknotes(availableMoney);
+  const paidTotal = Object.entries(selected).reduce((sum, [val, cnt]) => sum + Number(val) * cnt, 0);
+  const remaining = Math.max(0, targetAmount - paidTotal);
+  const change = Math.max(0, paidTotal - targetAmount);
+  const canConfirm = paidTotal >= targetAmount;
+
+  const addBill = (val: number, maxCount: number) => {
+    setSelected(prev => {
+      const cur = prev[val] || 0;
+      if (cur >= maxCount) return prev;
+      return { ...prev, [val]: cur + 1 };
+    });
+  };
+
+  const removeBill = (val: number) => {
+    setSelected(prev => {
+      const cur = prev[val] || 0;
+      if (cur <= 1) {
+        const next = { ...prev };
+        delete next[val];
+        return next;
+      }
+      return { ...prev, [val]: cur - 1 };
+    });
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem', textAlign: 'left' }}>
+      <div style={{ padding: '0.6rem 0.75rem', borderRadius: '10px', background: 'rgba(15,23,42,0.75)', border: '1px solid rgba(255,255,255,0.12)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.84rem' }}>
+        <span>Total a pagar: <strong style={{ color: '#fbbf24' }}>${targetAmount}</strong></span>
+        <span>
+          Pago: <strong style={{ color: canConfirm ? '#4ade80' : '#f87171' }}>${paidTotal}</strong>
+          {change > 0 && <span style={{ color: '#38bdf8', marginLeft: '6px' }}>(Troco: ${change})</span>}
+          {!canConfirm && <span style={{ color: '#94a3b8', marginLeft: '6px' }}>(Falta: ${remaining})</span>}
+        </span>
+      </div>
+
+      <div>
+        <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#94a3b8', marginBottom: '0.35rem' }}>
+          Clique nas suas cédulas para pagar:
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', justifyContent: 'center' }}>
+          {bills.map(b => {
+            const used = selected[b.value] || 0;
+            const left = b.count - used;
+            return (
+              <button
+                key={b.value}
+                type="button"
+                disabled={left <= 0}
+                onClick={() => addBill(b.value, b.count)}
+                style={{ background: 'transparent', border: 'none', padding: 0, cursor: left > 0 ? 'pointer' : 'not-allowed', opacity: left > 0 ? 1 : 0.35 }}
+                title={`Adicionar $${b.value} ao pagamento`}
+              >
+                <RealisticBanknote {...b} count={left} compact />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {paidTotal > 0 && (
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
+            <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#4ade80' }}>Cédulas entregues ao banco (clique p/ devolver):</span>
+            <button type="button" onClick={() => setSelected({})} style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '0.7rem', cursor: 'pointer', textDecoration: 'underline' }}>
+              Limpar
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', justifyContent: 'center', padding: '0.45rem', borderRadius: '8px', background: 'rgba(34,197,94,0.08)', border: '1px dashed rgba(34,197,94,0.4)' }}>
+            {Object.entries(selected).map(([valStr, cnt]) => {
+              const denom = BANKNOTE_DENOMS.find(d => d.value === Number(valStr));
+              if (!denom || cnt <= 0) return null;
+              return (
+                <button
+                  key={valStr}
+                  type="button"
+                  onClick={() => removeBill(Number(valStr))}
+                  style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer' }}
+                >
+                  <RealisticBanknote {...denom} count={cnt} compact />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: '0.6rem', marginTop: '0.2rem' }}>
+        <button type="button" onClick={onCancel} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: 'transparent', border: '1px solid rgba(255,255,255,0.2)' }}>
+          {cancelLabel}
+        </button>
+        <button
+          type="button"
+          disabled={!canConfirm}
+          onClick={onConfirm}
+          className="login-btn"
+          style={{ flex: 1.4, padding: '0.65rem', background: canConfirm ? '#22c55e' : 'rgba(255,255,255,0.12)', color: canConfirm ? '#000' : '#94a3b8', fontWeight: 800, border: 'none', cursor: canConfirm ? 'pointer' : 'not-allowed' }}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function RealisticBanknote({ value, word, count, bg, border, ink, compact = false }: {
+  value: number; word: string; count: number; bg: string; border: string; ink: string; compact?: boolean;
+}) {
+  return (
+    <div
+      style={{
+        position: 'relative',
+        minWidth: compact ? '66px' : '80px',
+        padding: compact ? '0.28rem 0.36rem' : '0.36rem 0.48rem',
+        borderRadius: '5px',
+        background: bg,
+        border: `1.5px solid ${border}`,
+        color: ink,
+        boxShadow: '0 2px 6px rgba(0,0,0,0.42)',
+        fontFamily: 'Georgia, serif',
+        textAlign: 'center',
+        userSelect: 'none',
+      }}
+    >
+      <div style={{ border: `1px solid ${border}88`, borderRadius: '3px', padding: compact ? '2px 3px' : '3px 4px', position: 'relative' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.46rem', fontWeight: 900, letterSpacing: '0.03em', opacity: 0.9 }}>
+          <span>$</span>
+          <span>BANCO IMOBILIÁRIO</span>
+          <span>$</span>
+        </div>
+        <div style={{ fontSize: compact ? '0.95rem' : '1.15rem', fontWeight: 900, lineHeight: 1.05, margin: '1px 0' }}>
+          {value}
+        </div>
+        <div style={{ fontSize: '0.46rem', fontWeight: 800, letterSpacing: '0.06em' }}>
+          {word}
+        </div>
+      </div>
+      <span
+        style={{
+          position: 'absolute',
+          top: '-6px',
+          right: '-6px',
+          background: '#0f172a',
+          color: '#fde047',
+          border: '1px solid rgba(250,204,21,0.75)',
+          borderRadius: '999px',
+          fontSize: '0.6rem',
+          fontWeight: 900,
+          fontFamily: 'sans-serif',
+          padding: '0 5px',
+          lineHeight: 1.35,
+          boxShadow: '0 2px 4px rgba(0,0,0,0.5)',
+        }}
+      >
+        ×{count}
+      </span>
+    </div>
+  );
 }
 
 function getTileWorldPos(index: number): THREE.Vector3 {
@@ -344,6 +536,7 @@ function getDieRotationForValue(value: number): [number, number, number] {
 
 export default function BoardMonopoly3DGame({
   userData,
+  tenantId,
   questId,
   isPvp: isPvpProp = false,
   roomId,
@@ -366,7 +559,7 @@ export default function BoardMonopoly3DGame({
         id: userData.uid,
         name: userData.name || 'Você',
         isCpu: false,
-        money: 1500,
+        money: STARTING_MONEY,
         position: 0,
         skipTurns: 0,
         bankrupt: false,
@@ -378,7 +571,7 @@ export default function BoardMonopoly3DGame({
         id: `cpu_${i}`,
         name: isPvp ? `Jogador ${i + 1}` : `Monstro ${i}`,
         isCpu: !isPvp,
-        money: 1500,
+        money: STARTING_MONEY,
         position: 0,
         skipTurns: 0,
         bankrupt: false,
@@ -400,13 +593,38 @@ export default function BoardMonopoly3DGame({
     playerIndex: number;
     card: ChanceCard;
     revealed: boolean;
+    boardPickPending?: boolean;
     nextTiles: BoardTile[];
     nextPlayers: BoardPlayer[];
     baseLog: string;
     keepTurn?: boolean;
   } | null>(null);
+  const pendingChanceCardRef = useRef(pendingChanceCard);
+  pendingChanceCardRef.current = pendingChanceCard;
   const [winner, setWinner] = useState<BoardPlayer | null>(null);
+  const [matchStarted, setMatchStarted] = useState(false);
+  const [preGameStep, setPreGameStep] = useState<'bills' | 'order'>('bills');
+  const [billSelection, setBillSelection] = useState<Record<number, number>>(() => {
+    const init: Record<number, number> = {};
+    STARTING_BILL_PACKET.forEach(p => { init[p.value] = p.count; });
+    return init;
+  });
+  const [orderRolls, setOrderRolls] = useState<Record<string, { d1: number; d2: number; total: number }>>({});
+  const [rollingOrder, setRollingOrder] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const matchStartRef = useRef<number | null>(null);
+  const [showRanking, setShowRanking] = useState(false);
+  const [rankings, setRankings] = useState<BoardRankingEntry[]>([]);
   const chanceDeckRef = useRef<ChanceCard[]>(createShuffledDeck());
+
+  useEffect(() => {
+    if (!matchStarted || winner) return;
+    if (!matchStartRef.current) matchStartRef.current = Date.now();
+    const id = window.setInterval(() => {
+      if (matchStartRef.current) setElapsedMs(Date.now() - matchStartRef.current);
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [matchStarted, winner]);
 
   const rigsRef = useRef<(ThreeAvatarRig | null)[]>([]);
   const diceRefs = useRef<[THREE.Mesh | null, THREE.Mesh | null]>([null, null]);
@@ -537,20 +755,44 @@ export default function BoardMonopoly3DGame({
     scene.add(housesGroup);
     housesGroupRef.current = housesGroup;
 
-    // Monte de Cartas "Sorte ou Revés" no centro do tabuleiro
+    // Monte de Cartas "Sorte ou Revés" no centro do tabuleiro (clicável pelo jogador!)
     const deckGroup = new THREE.Group();
     deckGroup.position.set(-2.45, 0.08, -1.65);
     deckGroup.rotation.y = 0.35;
+    let deckTopCard: THREE.Mesh | null = null;
     for (let c = 0; c < 4; c++) {
+      const cardMat = new THREE.MeshStandardMaterial({
+        color: c === 3 ? '#f59e0b' : '#fef3c7',
+        emissive: '#000000',
+        roughness: 0.45,
+      });
       const cardMesh = new THREE.Mesh(
         new THREE.BoxGeometry(1.35, 0.04, 0.9),
-        new THREE.MeshStandardMaterial({ color: c === 3 ? '#f59e0b' : '#fef3c7', roughness: 0.45 })
+        cardMat
       );
       cardMesh.position.y = c * 0.042;
       cardMesh.castShadow = true;
       deckGroup.add(cardMesh);
+      if (c === 3) deckTopCard = cardMesh;
     }
     scene.add(deckGroup);
+
+    const deckRaycaster = new THREE.Raycaster();
+    const onCanvasPointerDown = (e: PointerEvent) => {
+      const pc = pendingChanceCardRef.current;
+      if (!pc?.boardPickPending) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      deckRaycaster.setFromCamera(ndc, camera);
+      const hits = deckRaycaster.intersectObject(deckGroup, true);
+      if (hits.length > 0) {
+        setPendingChanceCard(prev => (prev ? { ...prev, boardPickPending: false, revealed: true } : null));
+      }
+    };
+    renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
 
     // Cria até 4 Avatares reais / Monstros como Pinos no Tabuleiro
     let disposed = false;
@@ -698,6 +940,14 @@ export default function BoardMonopoly3DGame({
         updateAvatarRigAnimation(rig, dt, elapsed);
       });
 
+      // Destaca a carta do topo quando o jogador humano precisa clicar no monte Sorte ou Revés
+      if (deckTopCard) {
+        const waitingDeck = !!pendingChanceCardRef.current?.boardPickPending;
+        deckTopCard.position.y = waitingDeck ? 0.126 + Math.abs(Math.sin(elapsed * 5)) * 0.16 : 3 * 0.042;
+        const mat = deckTopCard.material as THREE.MeshStandardMaterial;
+        mat.emissive.set(waitingDeck ? '#b45309' : '#000000');
+      }
+
       controls.update();
       renderer.render(scene, camera);
       animId = requestAnimationFrame(animate);
@@ -708,6 +958,7 @@ export default function BoardMonopoly3DGame({
       disposed = true;
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
+      renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
       controls.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
@@ -872,9 +1123,35 @@ export default function BoardMonopoly3DGame({
 
     const alive = resolvedPlayers.filter(p => !p.bankrupt);
     if (alive.length === 1) {
-      setWinner(alive[0]);
-      pushLog(`${alive[0].name} venceu o Banco Imobiliário 3D!`);
-      onQuestComplete?.(alive[0].id === userData.uid, Math.max(100, alive[0].money));
+      const champ = alive[0];
+      const finalMs = matchStartRef.current ? Date.now() - matchStartRef.current : elapsedMs;
+      setElapsedMs(finalMs);
+      setWinner(champ);
+      pushLog(`${champ.name} venceu o Banco Imobiliário 3D!`);
+      const myIdx = resolvedPlayers.findIndex(p => p.id === userData.uid);
+      const myPlayer = myIdx >= 0 ? resolvedPlayers[myIdx] : resolvedPlayers[0];
+      const myOwned = resolvedTiles.filter(t => t.ownerIndex === myIdx);
+      const myHouses = myOwned.reduce((acc, t) => acc + ((t.houses || 0) <= 3 ? (t.houses || 0) : 0), 0);
+      const myHotels = myOwned.filter(t => (t.houses || 0) === 4).length;
+      const myShoppings = myOwned.filter(t => (t.houses || 0) === 5).length;
+      const myNetWorth =
+        (myPlayer?.money || 0) +
+        myOwned.reduce((acc, t) => acc + (t.price || 0) + (t.houses || 0) * getBuildCost(t), 0);
+      recordBoardMatchResult({
+        studentId: userData.uid,
+        studentName: userData.name,
+        classId: userData.classId,
+        photoURL: userData.photoURL,
+        won: champ.id === userData.uid,
+        netWorth: myNetWorth,
+        durationMs: finalMs,
+        propertiesOwned: myOwned.length,
+        housesBuilt: myHouses,
+        hotelsBuilt: myHotels,
+        shoppingsBuilt: myShoppings,
+        tenantId,
+      });
+      onQuestComplete?.(champ.id === userData.uid, Math.max(100, champ.money));
     } else {
       const nextTurn = keepTurn && !resolvedPlayers[turnIndex].bankrupt ? turnIndex : advanceTurn(turnIndex, resolvedPlayers);
       setTurnIndex(nextTurn);
@@ -907,7 +1184,64 @@ export default function BoardMonopoly3DGame({
 
   const handleRollDice = () => {
     if (rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard) return;
-    const activePlayer = players[turnIndex];
+    const openRankingModal = async () => {
+    setShowRanking(true);
+    const list = await fetchBoardRanking(tenantId);
+    setRankings(list);
+  };
+
+  const chosenBillTotal = Object.entries(billSelection).reduce((sum, [val, cnt]) => sum + Number(val) * cnt, 0);
+
+  const handleRollTurnOrder = () => {
+    if (rollingOrder) return;
+    setRollingOrder(true);
+    setOrderRolls({});
+
+    const usedTotals = new Set<number>();
+    const results: Record<string, { d1: number; d2: number; total: number }> = {};
+
+    players.forEach((pl, idx) => {
+      window.setTimeout(() => {
+        let d1 = 1 + Math.floor(Math.random() * 6);
+        let d2 = 1 + Math.floor(Math.random() * 6);
+        let total = d1 + d2;
+        // Garante desempate limpo para definir 1º, 2º, 3º e 4º
+        let guard = 0;
+        while (usedTotals.has(total) && guard < 20) {
+          d1 = 1 + Math.floor(Math.random() * 6);
+          d2 = 1 + Math.floor(Math.random() * 6);
+          total = d1 + d2;
+          guard += 1;
+        }
+        usedTotals.add(total);
+        results[pl.id] = { d1, d2, total };
+        diceTargetRef.current = [d1, d2];
+        setDiceValues([d1, d2]);
+        setOrderRolls({ ...results });
+        if (idx === players.length - 1) {
+          setRollingOrder(false);
+        }
+      }, idx * 550);
+    });
+  };
+
+  const handleStartMatchWithOrder = () => {
+    const indexed = players.map((pl, idx) => ({
+      pl,
+      origIdx: idx,
+      total: orderRolls[pl.id]?.total ?? 0,
+    }));
+    indexed.sort((a, b) => b.total - a.total);
+    const sortedPlayers = indexed.map(item => item.pl);
+    rigsRef.current = indexed.map(item => rigsRef.current[item.origIdx]);
+    setPlayers(sortedPlayers);
+    setTurnIndex(0);
+    matchStartRef.current = Date.now();
+    setMatchStarted(true);
+    pushLog(`Ordem definida nos dados! ${sortedPlayers[0]?.name} começa jogando.`);
+  };
+
+  const activePlayer = players[turnIndex];
     if (!activePlayer || activePlayer.bankrupt) return;
 
     setRolling(true);
@@ -973,12 +1307,17 @@ export default function BoardMonopoly3DGame({
           playerIndex: turnIndex,
           card,
           revealed: mover.isCpu,
+          boardPickPending: !mover.isCpu,
           nextTiles,
           nextPlayers,
           baseLog: log,
           keepTurn: allowExtraTurn,
         });
-        setEventLog(`🃏 ${mover.name} caiu em Sorte ou Revés e vai tirar uma carta!`);
+        setEventLog(
+          mover.isCpu
+            ? `🃏 ${mover.name} caiu em Sorte ou Revés e vai tirar uma carta!`
+            : `🃏 Você caiu em Sorte ou Revés! Clique no monte de cartas sobre o tabuleiro para pegar sua carta.`
+        );
         return;
       } else if (landed.type === 'property') {
         if (landed.ownerIndex === null || landed.ownerIndex === undefined) {
@@ -1163,13 +1502,13 @@ export default function BoardMonopoly3DGame({
     return () => window.clearTimeout(t);
   }, [pendingChanceCard]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Turno automático da CPU (ritmo humano para o jogador acompanhar)
+  // Turno automático da CPU (só inicia após distribuição das cédulas e início da partida)
   useEffect(() => {
     const active = players[turnIndex];
-    if (!active || !active.isCpu || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard) return;
+    if (!matchStarted || !active || !active.isCpu || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard) return;
     const t = window.setTimeout(() => handleRollDice(), 1800);
     return () => window.clearTimeout(t);
-  }, [turnIndex, players, rolling, winner, pendingBuyTile, pendingUpgradeTile, pendingChanceCard]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [matchStarted, turnIndex, players, rolling, winner, pendingBuyTile, pendingUpgradeTile, pendingChanceCard]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleBuyProperty = (buy: boolean) => {
     if (!pendingBuyTile) return;
@@ -1238,6 +1577,63 @@ export default function BoardMonopoly3DGame({
     setPlayers(nextPlayers);
   };
 
+  const openRankingModal = async () => {
+    setShowRanking(true);
+    const list = await fetchBoardRanking(tenantId);
+    setRankings(list);
+  };
+
+  const chosenBillTotal = Object.entries(billSelection).reduce((sum, [val, cnt]) => sum + Number(val) * cnt, 0);
+
+  const handleRollTurnOrder = () => {
+    if (rollingOrder) return;
+    setRollingOrder(true);
+    setOrderRolls({});
+
+    const usedTotals = new Set<number>();
+    const results: Record<string, { d1: number; d2: number; total: number }> = {};
+
+    players.forEach((pl, idx) => {
+      window.setTimeout(() => {
+        let d1 = 1 + Math.floor(Math.random() * 6);
+        let d2 = 1 + Math.floor(Math.random() * 6);
+        let total = d1 + d2;
+        // Garante desempate limpo para definir 1º, 2º, 3º e 4º
+        let guard = 0;
+        while (usedTotals.has(total) && guard < 20) {
+          d1 = 1 + Math.floor(Math.random() * 6);
+          d2 = 1 + Math.floor(Math.random() * 6);
+          total = d1 + d2;
+          guard += 1;
+        }
+        usedTotals.add(total);
+        results[pl.id] = { d1, d2, total };
+        diceTargetRef.current = [d1, d2];
+        setDiceValues([d1, d2]);
+        setOrderRolls({ ...results });
+        if (idx === players.length - 1) {
+          setRollingOrder(false);
+        }
+      }, idx * 550);
+    });
+  };
+
+  const handleStartMatchWithOrder = () => {
+    const indexed = players.map((pl, idx) => ({
+      pl,
+      origIdx: idx,
+      total: orderRolls[pl.id]?.total ?? 0,
+    }));
+    indexed.sort((a, b) => b.total - a.total);
+    const sortedPlayers = indexed.map(item => item.pl);
+    rigsRef.current = indexed.map(item => rigsRef.current[item.origIdx]);
+    setPlayers(sortedPlayers);
+    setTurnIndex(0);
+    matchStartRef.current = Date.now();
+    setMatchStarted(true);
+    pushLog(`Ordem definida nos dados! ${sortedPlayers[0]?.name} começa jogando.`);
+  };
+
   const activePlayer = players[turnIndex];
   const isMyTurn = !activePlayer?.isCpu && (!isPvp || activePlayer?.id === userData.uid);
 
@@ -1255,8 +1651,18 @@ export default function BoardMonopoly3DGame({
           <Building2 size={17} /> Banco Imobiliário 3D • Vez de {activePlayer?.name}
         </div>
 
-        <div style={{ padding: '0.5rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(251,191,36,0.4)', color: '#fbbf24', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-          <Dices size={17} /> {diceValues[0]} + {diceValues[1]} = {diceValues[0] + diceValues[1]}
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <div style={{ padding: '0.5rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.18)', color: '#fbbf24', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem', fontFamily: 'monospace', fontSize: '0.95rem' }}>
+            <Timer size={16} /> {formatStopwatchMs(elapsedMs)}
+          </div>
+          <div style={{ padding: '0.5rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(251,191,36,0.4)', color: '#fbbf24', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <Dices size={17} /> {diceValues[0]} + {diceValues[1]} = {diceValues[0] + diceValues[1]}
+          </div>
+          {winner && (
+            <button onClick={openRankingModal} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.5)', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 'bold' }}>
+              <Trophy size={15} /> Ranking
+            </button>
+          )}
         </div>
       </div>
 
@@ -1305,15 +1711,12 @@ export default function BoardMonopoly3DGame({
               <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#4ade80', letterSpacing: '0.04em' }}>💵 SUAS CÉDULAS</span>
               <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#fbbf24' }}>${me.money.toLocaleString('pt-BR')}</span>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginTop: '0.25rem' }}>
               {bills.length === 0 ? (
                 <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Sem cédulas disponíveis</span>
               ) : (
                 bills.map(b => (
-                  <div key={b.value} style={{ position: 'relative', minWidth: '50px', padding: '0.3rem 0.45rem', borderRadius: '6px', background: b.bg, border: `1px solid ${b.border}`, color: b.text, fontWeight: 800, fontSize: '0.74rem', textAlign: 'center', boxShadow: '0 2px 6px rgba(0,0,0,0.35)' }}>
-                    ${b.value}
-                    <span style={{ display: 'block', fontSize: '0.62rem', opacity: 0.9 }}>×{b.count}</span>
-                  </div>
+                  <RealisticBanknote key={b.value} {...b} compact />
                 ))
               )}
             </div>
@@ -1321,8 +1724,215 @@ export default function BoardMonopoly3DGame({
         );
       })()}
 
-      {/* Modal Carta de Sorte ou Revés */}
-      {pendingChanceCard && (
+      {/* Modal Pré-Partida: 1) Escolha de Cédulas ($1.200) -> 2) Disputa nos Dados pela Ordem */}
+      {!matchStarted && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(5px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40, padding: '1rem' }}>
+          <div className="glass-panel" style={{ maxWidth: '610px', width: '100%', padding: '1.5rem', border: '2px solid rgba(34,197,94,0.55)', textAlign: 'center', maxHeight: '92vh', overflowY: 'auto' }}>
+            {preGameStep === 'bills' ? (
+              <>
+                <div style={{ fontSize: '0.75rem', fontWeight: 900, color: '#4ade80', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.3rem' }}>
+                  🏦 Passo 1 de 2 · Banco
+                </div>
+                <h3 style={{ margin: '0 0 0.35rem 0', fontSize: '1.2rem' }}>Escolha suas Cédulas Iniciais (${STARTING_MONEY.toLocaleString('pt-BR')})</h3>
+                <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.83rem', color: '#cbd5e1' }}>
+                  Monte seu pacote de <strong style={{ color: '#fbbf24' }}>${STARTING_MONEY.toLocaleString('pt-BR')}</strong> com as notas que preferir (lembre de separar notas menores para troco!):
+                </p>
+
+                <div style={{ display: 'flex', gap: '0.45rem', justifyContent: 'center', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const init: Record<number, number> = {};
+                      STARTING_BILL_PACKET.forEach(p => { init[p.value] = p.count; });
+                      setBillSelection(init);
+                    }}
+                    className="login-btn"
+                    style={{ padding: '0.35rem 0.7rem', fontSize: '0.74rem', background: 'rgba(34,197,94,0.18)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac' }}
+                  >
+                    ⚖️ Troco Fácil ($1.200)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBillSelection({ 500: 2, 200: 1 })}
+                    className="login-btn"
+                    style={{ padding: '0.35rem 0.7rem', fontSize: '0.74rem', background: 'rgba(168,85,247,0.18)', border: '1px solid rgba(168,85,247,0.4)', color: '#e9d5ff' }}
+                  >
+                    💎 Notas Altas ($1.200)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBillSelection({ 100: 12 })}
+                    className="login-btn"
+                    style={{ padding: '0.35rem 0.7rem', fontSize: '0.74rem', background: 'rgba(56,189,248,0.18)', border: '1px solid rgba(56,189,248,0.4)', color: '#bae6fd' }}
+                  >
+                    💵 12× $100
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBillSelection({})}
+                    className="login-btn"
+                    style={{ padding: '0.35rem 0.7rem', fontSize: '0.74rem', background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5' }}
+                  >
+                    Limpar
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: '0.6rem', marginBottom: '0.95rem', padding: '0.75rem', borderRadius: '12px', background: 'rgba(15,23,42,0.7)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  {BANKNOTE_DENOMS.map(denom => {
+                    const cnt = billSelection[denom.value] || 0;
+                    const canAdd1 = chosenBillTotal + denom.value <= STARTING_MONEY;
+                    const canAdd5 = chosenBillTotal + denom.value * 5 <= STARTING_MONEY;
+                    return (
+                      <div key={denom.value} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', padding: '0.4rem', borderRadius: '8px', background: 'rgba(255,255,255,0.03)' }}>
+                        <RealisticBanknote {...denom} count={cnt} compact />
+                        <div style={{ display: 'flex', gap: '0.25rem' }}>
+                          <button
+                            type="button"
+                            disabled={cnt <= 0}
+                            onClick={() => setBillSelection(prev => ({ ...prev, [denom.value]: Math.max(0, (prev[denom.value] || 0) - 1) }))}
+                            style={{ width: '24px', height: '24px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: '#fff', fontWeight: 900, cursor: cnt > 0 ? 'pointer' : 'not-allowed', opacity: cnt > 0 ? 1 : 0.35 }}
+                          >
+                            -
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canAdd1}
+                            onClick={() => setBillSelection(prev => ({ ...prev, [denom.value]: (prev[denom.value] || 0) + 1 }))}
+                            style={{ width: '24px', height: '24px', borderRadius: '6px', border: '1px solid rgba(34,197,94,0.45)', background: 'rgba(34,197,94,0.2)', color: '#86efac', fontWeight: 900, cursor: canAdd1 ? 'pointer' : 'not-allowed', opacity: canAdd1 ? 1 : 0.35 }}
+                          >
+                            +
+                          </button>
+                          {denom.value <= 50 && (
+                            <button
+                              type="button"
+                              disabled={!canAdd5}
+                              onClick={() => setBillSelection(prev => ({ ...prev, [denom.value]: (prev[denom.value] || 0) + 5 }))}
+                              style={{ padding: '0 5px', height: '24px', borderRadius: '6px', border: '1px solid rgba(34,197,94,0.45)', background: 'rgba(34,197,94,0.14)', color: '#86efac', fontSize: '0.68rem', fontWeight: 800, cursor: canAdd5 ? 'pointer' : 'not-allowed', opacity: canAdd5 ? 1 : 0.35 }}
+                            >
+                              +5
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div style={{ marginBottom: '0.9rem', fontSize: '0.92rem', fontWeight: 800 }}>
+                  Total escolhido:{' '}
+                  <span style={{ color: chosenBillTotal === STARTING_MONEY ? '#4ade80' : '#fbbf24' }}>
+                    ${chosenBillTotal.toLocaleString('pt-BR')}
+                  </span>{' '}
+                  / ${STARTING_MONEY.toLocaleString('pt-BR')}
+                  {chosenBillTotal < STARTING_MONEY && (
+                    <span style={{ color: '#94a3b8', fontSize: '0.78rem', marginLeft: '6px' }}>
+                      (Faltam ${(STARTING_MONEY - chosenBillTotal).toLocaleString('pt-BR')})
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  disabled={chosenBillTotal !== STARTING_MONEY}
+                  onClick={() => setPreGameStep('order')}
+                  className="login-btn"
+                  style={{ width: '100%', padding: '0.8rem', background: chosenBillTotal === STARTING_MONEY ? 'linear-gradient(135deg, #22c55e, #15803d)' : 'rgba(255,255,255,0.12)', color: chosenBillTotal === STARTING_MONEY ? '#fff' : '#94a3b8', fontWeight: 800, fontSize: '0.98rem', border: 'none', cursor: chosenBillTotal === STARTING_MONEY ? 'pointer' : 'not-allowed' }}
+                >
+                  💵 Confirmar Cédulas e Sortear Ordem nos Dados →
+                </button>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: '0.75rem', fontWeight: 900, color: '#fbbf24', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.3rem' }}>
+                  🎲 Passo 2 de 2 · Disputa de Início
+                </div>
+                <h3 style={{ margin: '0 0 0.35rem 0', fontSize: '1.2rem' }}>Quem tirar mais pontos nos dados começa!</h3>
+                <p style={{ margin: '0 0 1rem 0', fontSize: '0.83rem', color: '#cbd5e1' }}>
+                  A ordem de jogada vai do maior para o menor resultado nos 2 dados.
+                </p>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '1.15rem' }}>
+                  {[...players]
+                    .sort((a, b) => (orderRolls[b.id]?.total ?? -1) - (orderRolls[a.id]?.total ?? -1))
+                    .map((pl, rankIdx) => {
+                      const roll = orderRolls[pl.id];
+                      return (
+                        <div key={pl.id} style={{ padding: '0.6rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.78)', border: roll && rankIdx === 0 ? '1.5px solid #fbbf24' : '1px solid rgba(255,255,255,0.12)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                            <span style={{ fontWeight: 900, color: roll ? (rankIdx === 0 ? '#fbbf24' : '#94a3b8') : '#64748b', width: '28px', textAlign: 'left' }}>
+                              {roll ? `${rankIdx + 1}º` : '—'}
+                            </span>
+                            <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: pl.shirtColor }} />
+                            <strong style={{ fontSize: '0.9rem' }}>{pl.name}</strong>
+                          </div>
+                          <span style={{ fontWeight: 800, color: roll ? '#4ade80' : '#64748b', fontSize: '0.88rem' }}>
+                            {roll ? `🎲 ${roll.d1} + ${roll.d2} = ${roll.total}` : 'Aguardando...'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                </div>
+
+                {Object.keys(orderRolls).length < players.length ? (
+                  <button
+                    disabled={rollingOrder}
+                    onClick={handleRollTurnOrder}
+                    className="login-btn"
+                    style={{ width: '100%', padding: '0.8rem', background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#000', fontWeight: 900, fontSize: '1rem', border: 'none' }}
+                  >
+                    {rollingOrder ? '🎲 Rolando dados dos participantes...' : '🎲 Rolar Dados para Definir Ordem!'}
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleStartMatchWithOrder}
+                    className="login-btn"
+                    style={{ width: '100%', padding: '0.8rem', background: 'linear-gradient(135deg, #22c55e, #15803d)', color: '#fff', fontWeight: 800, fontSize: '1rem', border: 'none' }}
+                  >
+                    🎮 Iniciar Partida nesta Ordem!
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Ranking do Banco Imobiliário (disponível após finalizar a partida) */}
+      {showRanking && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: '1rem' }} onClick={() => setShowRanking(false)}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '580px', width: '100%', padding: '1.4rem', border: '1px solid rgba(251,191,36,0.45)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <h3 style={{ margin: 0, color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Trophy size={20} /> Ranking — Banco Imobiliário 3D
+              </h3>
+              <button onClick={() => setShowRanking(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}><X size={20} /></button>
+            </div>
+            {rankings.length === 0 ? (
+              <p style={{ color: '#94a3b8', textAlign: 'center', padding: '1.5rem 0' }}>Nenhuma partida registrada ainda.</p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '380px', overflowY: 'auto' }}>
+                {rankings.slice(0, 15).map((r, i) => (
+                  <div key={r.studentId} style={{ padding: '0.65rem 0.85rem', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                      <span style={{ fontWeight: 800, color: i < 3 ? '#fbbf24' : '#94a3b8', width: '24px' }}>{i + 1}º</span>
+                      <div>
+                        <div style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>{r.studentName}</div>
+                        <div style={{ fontSize: '0.73rem', color: '#94a3b8' }}>
+                          {r.wins}V · {r.propertiesOwned} terrenos · 🏠 {r.housesBuilt} · 🏨 {r.hotelsBuilt} · 🏬 {r.shoppingsBuilt}
+                          {r.bestTimeMs ? ` · ⏱️ ${formatStopwatchMs(r.bestTimeMs)}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <strong style={{ color: '#4ade80', fontSize: '0.92rem' }}>${r.bestNetWorth.toLocaleString('pt-BR')}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Carta de Sorte ou Revés (só abre após pegar a carta do monte no tabuleiro) */}
+      {pendingChanceCard && !pendingChanceCard.boardPickPending && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.68)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 32, padding: '1rem' }}>
           <div className="glass-panel" style={{ maxWidth: '390px', width: '100%', padding: '1.5rem', border: '2px solid #f59e0b', textAlign: 'center', background: 'linear-gradient(160deg, rgba(30,41,59,0.98), rgba(15,23,42,0.98))' }}>
             <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#fbbf24', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
@@ -1367,24 +1977,23 @@ export default function BoardMonopoly3DGame({
         </div>
       )}
 
-      {/* Modal de Construção / Expansão de Propriedade */}
+      {/* Modal de Construção / Expansão de Propriedade (com pagamento em cédulas) */}
       {pendingUpgradeTile && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30, padding: '1rem' }}>
-          <div className="glass-panel" style={{ maxWidth: '390px', width: '100%', padding: '1.35rem', border: `2px solid ${pendingUpgradeTile.color}`, textAlign: 'center' }}>
-            <Building2 size={28} color="#22c55e" style={{ marginBottom: '0.4rem' }} />
-            <h3 style={{ margin: '0 0 0.35rem 0' }}>Expandir {pendingUpgradeTile.name}</h3>
-            <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.86rem', color: '#cbd5e1' }}>
-              Nível atual: <strong>{getBuildingLabel(pendingUpgradeTile.houses)}</strong><br />
-              Próximo nível: <strong style={{ color: '#4ade80' }}>{getBuildingLabel((pendingUpgradeTile.houses || 0) + 1)}</strong> (custo: <strong style={{ color: '#fbbf24' }}>{getBuildCost(pendingUpgradeTile)} moedas</strong>)
+          <div className="glass-panel" style={{ maxWidth: '470px', width: '100%', padding: '1.35rem', border: `2px solid ${pendingUpgradeTile.color}`, textAlign: 'center' }}>
+            <Building2 size={28} color="#22c55e" style={{ marginBottom: '0.35rem' }} />
+            <h3 style={{ margin: '0 0 0.3rem 0' }}>Expandir {pendingUpgradeTile.name}</h3>
+            <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.84rem', color: '#cbd5e1' }}>
+              Nível atual: <strong>{getBuildingLabel(pendingUpgradeTile.houses)}</strong> → Próximo: <strong style={{ color: '#4ade80' }}>{getBuildingLabel((pendingUpgradeTile.houses || 0) + 1)}</strong>
             </p>
-            <div style={{ display: 'flex', gap: '0.6rem' }}>
-              <button onClick={() => handleUpgradeProperty(false)} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: 'transparent', border: '1px solid rgba(255,255,255,0.2)' }}>
-                Agora não
-              </button>
-              <button onClick={() => handleUpgradeProperty(true)} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: '#22c55e', color: '#000', fontWeight: 'bold', border: 'none' }}>
-                Construir!
-              </button>
-            </div>
+            <BanknotePaymentPicker
+              targetAmount={getBuildCost(pendingUpgradeTile)}
+              availableMoney={activePlayer?.money || 0}
+              cancelLabel="Agora não"
+              confirmLabel="🏗️ Pagar e Construir!"
+              onCancel={() => handleUpgradeProperty(false)}
+              onConfirm={() => handleUpgradeProperty(true)}
+            />
           </div>
         </div>
       )}
@@ -1431,23 +2040,23 @@ export default function BoardMonopoly3DGame({
         </div>
       )}
 
-      {/* Modal de Compra de Propriedade */}
+      {/* Modal de Compra de Propriedade (com pagamento em cédulas) */}
       {pendingBuyTile && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30, padding: '1rem' }}>
-          <div className="glass-panel" style={{ maxWidth: '380px', width: '100%', padding: '1.35rem', border: `2px solid ${pendingBuyTile.color}`, textAlign: 'center' }}>
-            <Sparkles size={28} color="#fbbf24" style={{ marginBottom: '0.4rem' }} />
-            <h3 style={{ margin: '0 0 0.35rem 0' }}>{pendingBuyTile.name}</h3>
-            <p style={{ margin: '0 0 1rem 0', fontSize: '0.88rem', color: '#cbd5e1' }}>
-              Preço: <strong style={{ color: '#fbbf24' }}>{pendingBuyTile.price} moedas</strong> • Aluguel base: <strong>{pendingBuyTile.rent}</strong>
+          <div className="glass-panel" style={{ maxWidth: '470px', width: '100%', padding: '1.35rem', border: `2px solid ${pendingBuyTile.color}`, textAlign: 'center' }}>
+            <Sparkles size={28} color="#fbbf24" style={{ marginBottom: '0.35rem' }} />
+            <h3 style={{ margin: '0 0 0.3rem 0' }}>Comprar Terreno: {pendingBuyTile.name}</h3>
+            <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.84rem', color: '#cbd5e1' }}>
+              Aluguel inicial do terreno: <strong style={{ color: '#fbbf24' }}>${pendingBuyTile.rent}</strong>
             </p>
-            <div style={{ display: 'flex', gap: '0.6rem' }}>
-              <button onClick={() => handleBuyProperty(false)} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: 'transparent', border: '1px solid rgba(255,255,255,0.2)' }}>
-                Passar
-              </button>
-              <button onClick={() => handleBuyProperty(true)} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: '#22c55e', color: '#000', fontWeight: 'bold', border: 'none' }}>
-                Comprar!
-              </button>
-            </div>
+            <BanknotePaymentPicker
+              targetAmount={pendingBuyTile.price || 0}
+              availableMoney={activePlayer?.money || 0}
+              cancelLabel="Passar"
+              confirmLabel="💵 Pagar e Comprar!"
+              onCancel={() => handleBuyProperty(false)}
+              onConfirm={() => handleBuyProperty(true)}
+            />
           </div>
         </div>
       )}
@@ -1457,7 +2066,16 @@ export default function BoardMonopoly3DGame({
         <div style={{ padding: '0.55rem 1rem', borderRadius: '10px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.14)', color: '#e2e8f0', fontSize: '0.85rem', textAlign: 'center', width: '100%' }}>
           {eventLog}
         </div>
-        {!winner && isMyTurn && !pendingBuyTile && !pendingUpgradeTile && !pendingChanceCard && (
+        {pendingChanceCard?.boardPickPending && (
+          <button
+            onClick={() => setPendingChanceCard(prev => (prev ? { ...prev, boardPickPending: false, revealed: true } : null))}
+            className="login-btn"
+            style={{ padding: '0.75rem 1.8rem', borderRadius: '999px', background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#000', fontWeight: 800, border: '2px solid #fde68a', boxShadow: '0 6px 20px rgba(245,158,11,0.45)' }}
+          >
+            🃏 Pegar Carta do Tabuleiro
+          </button>
+        )}
+        {matchStarted && !winner && isMyTurn && !pendingBuyTile && !pendingUpgradeTile && !pendingChanceCard && (
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
             {activePlayer.skipTurns > 0 && (
               <>
