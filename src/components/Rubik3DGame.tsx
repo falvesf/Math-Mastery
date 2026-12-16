@@ -384,6 +384,9 @@ export default function Rubik3DGame({
   const [solvedBanner, setSolvedBanner] = useState('');
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<RubikRankingEntry[]>([]);
+  const [dragMode, setDragMode] = useState<'layer' | 'rotate'>('layer');
+  const dragModeRef = useRef<'layer' | 'rotate'>('layer');
+  dragModeRef.current = dragMode;
 
   const userDataRef = useRef(userData);
   userDataRef.current = userData;
@@ -474,7 +477,14 @@ export default function Rubik3DGame({
     const prime = move.includes("'");
     if (category === 'pyraminx') {
       const axes = getPyraminxAxes();
-      const upper = base.toUpperCase() as keyof typeof axes;
+      const upper = base.toUpperCase() as keyof typeof axes | 'Y';
+      if (upper === 'Y') {
+        const axis = axes.U.clone();
+        const angle = ((2 * Math.PI) / 3) * (prime ? 1 : -1);
+        const R = unitSize * 1.75;
+        const selected = puzzle.cubies.filter(c => c.mesh.position.dot(axis) < 0.05 * R);
+        return { axis, angle, selected };
+      }
       const isTipOnly = base === base.toLowerCase() && base !== upper;
       const axis = (axes[upper] || axes.U).clone();
       const angle = ((2 * Math.PI) / 3) * (prime ? 1 : -1);
@@ -509,6 +519,15 @@ export default function Rubik3DGame({
     } else if (base === 'B') {
       axis = new THREE.Vector3(0, 0, -1);
       selector = c => c.gz < -maxCoord + eps;
+    } else if (base === 'M') {
+      axis = new THREE.Vector3(1, 0, 0);
+      selector = c => Math.abs(c.gx) < 0.4;
+    } else if (base === 'E') {
+      axis = new THREE.Vector3(0, 1, 0);
+      selector = c => Math.abs(c.gy) < 0.4;
+    } else if (base === 'S') {
+      axis = new THREE.Vector3(0, 0, 1);
+      selector = c => Math.abs(c.gz) < 0.4;
     }
     return { axis, angle, selected: puzzle.cubies.filter(selector) };
   }, [category]);
@@ -555,12 +574,12 @@ export default function Rubik3DGame({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [category]);
 
-  // Verifica se todas as peças voltaram à orientação e posição originais
+  // Verifica se todas as peças estão alinhadas entre si (mesma orientação relativa)
   const checkIsSolved = useCallback((): boolean => {
     const puzzle = mainPuzzleRef.current;
     if (!puzzle || puzzle.cubies.length === 0) return false;
-    const identity = new THREE.Quaternion();
-    return puzzle.cubies.every(c => c.mesh.quaternion.angleTo(identity) < 0.08);
+    const refQ = puzzle.cubies[0].mesh.quaternion;
+    return puzzle.cubies.every(c => c.mesh.quaternion.angleTo(refQ) < 0.08);
   }, []);
 
   const computePuzzleProgress = useCallback((puzzle: { cubies: CubieRecord[] } | null): number => {
@@ -743,12 +762,11 @@ export default function Rubik3DGame({
       if (category === 'pyraminx') {
         const axes = getPyraminxAxes();
         const R = MAIN_UNIT * 1.75;
-        let bestKey: keyof typeof axes | null = null;
+        let bestMoveBase: string | null = null;
         let bestAlign = 0;
 
         (Object.keys(axes) as (keyof typeof axes)[]).forEach(k => {
           const ax = axes[k];
-          // Ignora o eixo perpendicular à face tocada ou que não contém a peça tocada
           if (Math.abs(ax.dot(faceNormalLocal)) > 0.85) return;
           if (hitLocalPos.dot(ax) < 0.05 * R) return;
           const tangentLocal = new THREE.Vector3().crossVectors(ax, faceNormalLocal);
@@ -759,14 +777,29 @@ export default function Rubik3DGame({
           const align = swipe2D.dot(tangentScreen.normalize());
           if (Math.abs(align) > Math.abs(bestAlign)) {
             bestAlign = align;
-            bestKey = k;
+            const isTip = hitLocalPos.dot(ax) > 0.42 * R;
+            bestMoveBase = isTip ? k.toLowerCase() : k;
           }
         });
 
-        if (!bestKey || Math.abs(bestAlign) < 0.15) return null;
-        const isTip = hitLocalPos.dot(axes[bestKey]) > 0.42 * R;
-        const letter = isTip ? bestKey.toLowerCase() : bestKey;
-        return bestAlign >= 0 ? `${letter}'` : letter;
+        // Se tocou na base do Pyraminx (camada inferior oposta ao topo U), permite girar a base na horizontal
+        if (hitLocalPos.dot(axes.U) < 0.05 * R && Math.abs(axes.U.dot(faceNormalLocal)) <= 0.85) {
+          const baseTan = new THREE.Vector3().crossVectors(axes.U, faceNormalLocal);
+          if (baseTan.lengthSq() >= 0.01) {
+            baseTan.normalize();
+            const baseScreen = projectVecToScreen(worldOrigin, baseTan.clone().applyQuaternion(rootQuat));
+            if (baseScreen.lengthSq() >= 1e-4) {
+              const alignBase = swipe2D.dot(baseScreen.normalize());
+              if (Math.abs(alignBase) > Math.abs(bestAlign)) {
+                bestAlign = alignBase;
+                bestMoveBase = 'Y';
+              }
+            }
+          }
+        }
+
+        if (!bestMoveBase || Math.abs(bestAlign) < 0.15) return null;
+        return bestAlign >= 0 ? `${bestMoveBase}'` : bestMoveBase;
       }
 
       // 3x3 e 2x2: identifica eixo tangente na face mais alinhado ao gesto do usuário
@@ -806,17 +839,33 @@ export default function Rubik3DGame({
       const ry = Math.round(rotAxisLocal.y);
       const rz = Math.round(rotAxisLocal.z);
 
-      let faceLetter: 'R' | 'L' | 'U' | 'D' | 'F' | 'B' = 'U';
+      const midThreshold = category === '3x3' ? MAIN_UNIT * 0.5 : 0;
+      let faceLetter: 'R' | 'L' | 'U' | 'D' | 'F' | 'B' | 'M' | 'E' | 'S' = 'U';
       let faceAxisSign = 1;
       if (rx !== 0) {
-        faceLetter = hitLocalPos.x >= 0 ? 'R' : 'L';
-        faceAxisSign = faceLetter === 'R' ? rx : -rx;
+        if (midThreshold > 0 && Math.abs(hitLocalPos.x) < midThreshold) {
+          faceLetter = 'M';
+          faceAxisSign = rx;
+        } else {
+          faceLetter = hitLocalPos.x >= 0 ? 'R' : 'L';
+          faceAxisSign = faceLetter === 'R' ? rx : -rx;
+        }
       } else if (ry !== 0) {
-        faceLetter = hitLocalPos.y >= 0 ? 'U' : 'D';
-        faceAxisSign = faceLetter === 'U' ? ry : -ry;
+        if (midThreshold > 0 && Math.abs(hitLocalPos.y) < midThreshold) {
+          faceLetter = 'E';
+          faceAxisSign = ry;
+        } else {
+          faceLetter = hitLocalPos.y >= 0 ? 'U' : 'D';
+          faceAxisSign = faceLetter === 'U' ? ry : -ry;
+        }
       } else if (rz !== 0) {
-        faceLetter = hitLocalPos.z >= 0 ? 'F' : 'B';
-        faceAxisSign = faceLetter === 'F' ? rz : -rz;
+        if (midThreshold > 0 && Math.abs(hitLocalPos.z) < midThreshold) {
+          faceLetter = 'S';
+          faceAxisSign = rz;
+        } else {
+          faceLetter = hitLocalPos.z >= 0 ? 'F' : 'B';
+          faceAxisSign = faceLetter === 'F' ? rz : -rz;
+        }
       } else {
         return null;
       }
@@ -828,6 +877,12 @@ export default function Rubik3DGame({
     const onPointerDown = (e: PointerEvent) => {
       lastPt = { x: e.clientX, y: e.clientY };
       swipeState = null;
+
+      // Botão direito do mouse ou modo "Girar Cubo" sempre gira o cubo inteiro em 3D
+      if (e.button === 2 || dragModeRef.current === 'rotate') {
+        dragging = true;
+        return;
+      }
 
       const puzzle = mainPuzzleRef.current;
       if (puzzle && !activeAnimRef.current) {
@@ -892,7 +947,9 @@ export default function Rubik3DGame({
       }
     };
     const onPointerUp = () => { dragging = false; swipeState = null; };
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
 
@@ -1253,6 +1310,7 @@ export default function Rubik3DGame({
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       renderer.dispose();
@@ -1529,6 +1587,22 @@ export default function Rubik3DGame({
             </button>
           </>
         )}
+        <button
+          type="button"
+          onClick={() => setDragMode(m => (m === 'layer' ? 'rotate' : 'layer'))}
+          className="login-btn"
+          style={{
+            padding: '0.4rem 0.72rem',
+            fontSize: '0.8rem',
+            fontWeight: 'bold',
+            background: dragMode === 'rotate' ? '#0ea5e9' : 'rgba(255,255,255,0.1)',
+            color: dragMode === 'rotate' ? '#042f2e' : '#e2e8f0',
+            border: '1px solid rgba(56,189,248,0.45)',
+          }}
+          title="Alterna entre arrastar para girar camadas ou girar o cubo inteiro (ou use o botão direito do mouse)"
+        >
+          {dragMode === 'rotate' ? '🔄 Girar Cubo' : '✋ Mover Camada'}
+        </button>
         {moveButtons.map(mv => (
           <button
             key={mv}
@@ -1540,7 +1614,7 @@ export default function Rubik3DGame({
           </button>
         ))}
         <span style={{ width: '100%', textAlign: 'center', fontSize: '0.68rem', color: '#94a3b8', marginTop: '2px' }}>
-          Teclado: W/↑ U · S/↓ D · A/← L · D/→ R · E F · Q B · Z L&apos; · X R&apos; · Shift=Inverso | Arraste no cubo p/ girar camada
+          Teclado: W/↑ U · S/↓ D · A/← L · D/→ R · E F · Q B · Z L&apos; · X R&apos; · Shift=Inverso | Botão direito ou 🔄 gira o cubo inteiro
         </span>
       </div>
 
