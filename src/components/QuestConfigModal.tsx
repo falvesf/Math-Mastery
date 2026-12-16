@@ -8,7 +8,7 @@ import { getSafeUrl } from '../lib/utils';
 // @ts-ignore
 import { VOXEL_BIOMES, type VoxelBiomeType } from '../lib/voxelTextures';
 import { supabase } from '../lib/supabase';
-import { GAME_MODES, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
+import type { MissionGameMode, RubikCategory } from '../lib/gameModes';
 import MapExplorerPoC from './MapExplorerPoC';
 
 // @ts-ignore
@@ -317,12 +317,21 @@ export default function QuestConfigModal(props: QuestConfigModalProps) {
   const [activeTab, setActiveTab] = useState<ConfigTab>('monster');
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
+  const selectedGameMode = (props.questMapConfig as any)?.gameMode || 'rpg';
+  const isRpg = selectedGameMode === 'rpg';
+
+  useEffect(() => {
+    if (!isRpg && activeTab === 'map') {
+      setActiveTab('monster');
+    }
+  }, [isRpg, activeTab]);
+
   if (!isOpen) return null;
 
   const tabs: { id: ConfigTab; label: string; icon: any; color: string }[] = [
     { id: 'monster', label: 'Monstro / Oponente', icon: Swords, color: 'var(--accent-red)' },
     { id: 'arena', label: 'Arena', icon: ImageIcon, color: '#8b5cf6' },
-    { id: 'map', label: 'Mapa', icon: MapIcon, color: '#10b981' },
+    ...(isRpg ? [{ id: 'map' as ConfigTab, label: 'Mapa', icon: MapIcon, color: '#10b981' }] : []),
     { id: 'rewards', label: 'Recompensas', icon: Gift, color: 'var(--gold-primary)' },
   ];
 
@@ -382,7 +391,7 @@ export default function QuestConfigModal(props: QuestConfigModalProps) {
           <div style={{ flex: 1, overflowY: 'auto', padding: '1.5rem' }}>
             {activeTab === 'monster' && <MonsterTab {...props} />}
             {activeTab === 'arena' && <ArenaTab {...props} />}
-            {activeTab === 'map' && <MapTab {...props} />}
+            {isRpg && activeTab === 'map' && <MapTab {...props} />}
             {activeTab === 'rewards' && <RewardsTab {...props} />}
           </div>
         </div>
@@ -402,6 +411,7 @@ export default function QuestConfigModal(props: QuestConfigModalProps) {
 }
 
 function MonsterTab(p: QuestConfigModalProps) {
+  const isRpg = ((p.questMapConfig as any)?.gameMode || 'rpg') === 'rpg';
   // Identifica com precisão qual monstro está selecionado
   const selectedMonsterId = (() => {
     const pId = (p.questMonsterConfig as any)?.presetSkinId;
@@ -618,7 +628,9 @@ function MonsterTab(p: QuestConfigModalProps) {
         </div>
       </div>
 
-      {/* Sons do Monstro nesta Missão */}
+      {/* Sons do Monstro nesta Missão (apenas RPG) */}
+      {isRpg && (
+      <>
       <div style={{ marginTop: '2rem', paddingTop: '1.5rem', borderTop: '1px solid var(--border-glass)' }}>
         <h5 style={{ color: 'var(--gold-primary)', marginBottom: '0.4rem', fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
           <Volume2 size={18} /> Sons do Monstro nesta Missão
@@ -706,18 +718,25 @@ function MonsterTab(p: QuestConfigModalProps) {
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }
 
 function ArenaTab(p: QuestConfigModalProps) {
   // 2D e 3D são INDEPENDENTES: agora coexistem (uma imagem 2D e um bioma 3D salvos juntos).
+  const gameMode = (p.questMapConfig as any)?.gameMode || 'rpg';
+  const isRpg = gameMode === 'rpg';
+  const usesBiome3D = gameMode === 'chess' || gameMode === 'rubik';
   const is3D = p.questArena3D;
   const currentBiomeId = p.questBattleBiome || 'plains';
   const currentBiome = VOXEL_BIOMES.find(b => b.id === currentBiomeId) || VOXEL_BIOMES[0];
 
   return (
     <div style={{ background: 'rgba(139, 92, 246, 0.05)', padding: '1.5rem', borderRadius: '12px', border: '1px solid rgba(139, 92, 246, 0.3)' }}>
+      {isRpg && (
+      <>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.8rem', marginBottom: '1rem' }}>
         <h4 style={{ color: '#8b5cf6', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <ImageIcon size={20} /> Cenário da Arena de Batalha
@@ -952,9 +971,63 @@ function ArenaTab(p: QuestConfigModalProps) {
           </div>
         </div>
       )}
+      </>
+      )}
+
+      {!isRpg && usesBiome3D && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          <h4 style={{ color: '#2dd4bf', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Box size={20} /> Cenário 3D da Partida
+          </h4>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: 0 }}>
+            Escolha o bioma 3D de fundo onde a partida será exibida.
+          </p>
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+            gap: '0.75rem',
+          }}>
+            {VOXEL_BIOMES.map((b) => {
+              const isSelected = currentBiomeId === b.id;
+              return (
+                <div
+                  key={b.id}
+                  onClick={() => p.setQuestBattleBiome(b.id as any)}
+                  style={{
+                    background: isSelected ? 'rgba(45, 212, 191, 0.16)' : 'rgba(255, 255, 255, 0.03)',
+                    border: isSelected ? '2px solid #2dd4bf' : '1px solid var(--border-glass)',
+                    borderRadius: '10px',
+                    padding: '0.85rem',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.35rem',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: '1.6rem' }}>{b.icon}</span>
+                    {isSelected && (
+                      <span style={{ fontSize: '0.62rem', background: '#2dd4bf', color: '#000', fontWeight: '900', padding: '2px 6px', borderRadius: '4px' }}>
+                        ATIVO
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontWeight: 'bold', fontSize: '0.88rem', color: isSelected ? '#2dd4bf' : 'var(--text-primary)' }}>
+                    {b.title}
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', lineHeight: '1.25' }}>
+                    {b.description}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* SEÇÃO DA MÚSICA DA BATALHA */}
-      <hr style={{ borderColor: 'rgba(255, 255, 255, 0.1)', margin: '1.5rem 0' }} />
+      {(isRpg || usesBiome3D) && <hr style={{ borderColor: 'rgba(255, 255, 255, 0.1)', margin: '1.5rem 0' }} />}
       <h4 style={{ color: 'var(--gold-primary)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         <Volume2 size={20} /> Música Ambiente da Batalha (Opcional)
       </h4>
@@ -969,7 +1042,9 @@ function ArenaTab(p: QuestConfigModalProps) {
         </div>
       </div>
 
-      {/* SEÇÃO DO CENÁRIO DO PÓDIO */}
+      {/* SEÇÃO DO CENÁRIO DO PÓDIO (apenas RPG) */}
+      {isRpg && (
+      <>
       <hr style={{ borderColor: 'rgba(255, 255, 255, 0.1)', margin: '1.5rem 0' }} />
 
       <h4 style={{ color: 'var(--gold-primary)', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -1034,6 +1109,8 @@ function ArenaTab(p: QuestConfigModalProps) {
           />
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }
@@ -1049,7 +1126,6 @@ function MapTab(p: QuestConfigModalProps) {
 
   const mc = p.questMapConfig || { mode: 'none' as const, scenarioId: '', monsters: [], bossId: '' };
   const setMC = (patch: any) => p.setQuestMapConfig({ ...mc, ...patch });
-  const selectedGameMode: MissionGameMode = (mc as any).gameMode || 'rpg';
 
   const buildPreviewConfig = () => {
     if (mc.mode === 'scenario') {
@@ -1075,126 +1151,6 @@ function MapTab(p: QuestConfigModalProps) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
-      {/* Seletor de Modo de Jogo da Missão */}
-      <div style={{ background: 'rgba(251, 191, 36, 0.06)', padding: '1.25rem', borderRadius: '12px', border: '1px solid rgba(251, 191, 36, 0.35)' }}>
-        <h4 style={{ color: '#fbbf24', margin: '0 0 0.5rem', fontSize: '1.05rem' }}>
-          🎮 Modo de Jogo da Missão
-        </h4>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '0.84rem', margin: '0 0 0.9rem' }}>
-          Escolha qual experiência o aluno abrirá ao iniciar esta missão (o card da missão exibirá este modo).
-        </p>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: '0.6rem' }}>
-          {(Object.keys(GAME_MODES) as MissionGameMode[]).map(gmKey => {
-            const gm = GAME_MODES[gmKey];
-            const active = selectedGameMode === gmKey;
-            return (
-              <button
-                key={gmKey}
-                type="button"
-                onClick={() => setMC({ gameMode: gmKey })}
-                style={{
-                  padding: '0.7rem 0.85rem',
-                  borderRadius: '10px',
-                  border: active ? `2px solid ${gm.color}` : '1px solid var(--border-glass)',
-                  background: active ? `${gm.color}22` : 'rgba(0,0,0,0.25)',
-                  color: active ? '#ffffff' : 'var(--text-secondary)',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.25rem',
-                }}
-              >
-                <div style={{ fontWeight: 'bold', fontSize: '0.9rem', color: active ? gm.color : 'var(--text-primary)' }}>
-                  {gm.badgeIcon} {gm.shortLabel}
-                </div>
-                <div style={{ fontSize: '0.74rem', lineHeight: 1.3 }}>{gm.description}</div>
-              </button>
-            );
-          })}
-        </div>
-
-        {selectedGameMode === 'rubik' && (
-          <div style={{ marginTop: '0.85rem', padding: '0.75rem 0.9rem', borderRadius: '10px', background: 'rgba(168,85,247,0.08)', border: '1px solid rgba(168,85,247,0.32)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div>
-              <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#e9d5ff' }}>
-                Tipo de Cubo Mágico da Missão
-              </div>
-              <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                O aluno verá o tutorial e o desafio exclusivamente para o cubo escolhido aqui.
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: '0.4rem' }}>
-              {([
-                { id: '3x3', label: 'Cubo 3x3' },
-                { id: '2x2', label: 'Cubo 2x2' },
-                { id: 'pyraminx', label: 'Pyraminx' },
-              ] as const).map(cat => {
-                const currentCat = mc.rubikCategory || '3x3';
-                const active = currentCat === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setMC({ rubikCategory: cat.id })}
-                    style={{
-                      padding: '0.38rem 0.78rem',
-                      borderRadius: '8px',
-                      border: `1px solid ${active ? '#a855f7' : 'rgba(255,255,255,0.14)'}`,
-                      background: active ? 'rgba(168,85,247,0.28)' : 'rgba(255,255,255,0.04)',
-                      color: active ? '#f3e8ff' : '#cbd5e1',
-                      fontWeight: 'bold',
-                      fontSize: '0.8rem',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {cat.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {selectedGameMode === 'board' && (
-          <div style={{ marginTop: '0.85rem', padding: '0.75rem 0.9rem', borderRadius: '10px', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.28)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div>
-              <div style={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#34d399' }}>
-                Número de Participantes (Jogador + Monstros CPU)
-              </div>
-              <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                Jogador 1 é o aluno; os demais serão o monstro da missão e monstros aleatórios.
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: '0.4rem' }}>
-              {[2, 3, 4].map(cnt => {
-                const currentCount = mc.boardPlayerCount || 4;
-                const active = currentCount === cnt;
-                return (
-                  <button
-                    key={cnt}
-                    type="button"
-                    onClick={() => setMC({ boardPlayerCount: cnt })}
-                    style={{
-                      padding: '0.38rem 0.78rem',
-                      borderRadius: '8px',
-                      border: `1px solid ${active ? '#10b981' : 'rgba(255,255,255,0.14)'}`,
-                      background: active ? 'rgba(16,185,129,0.25)' : 'rgba(255,255,255,0.04)',
-                      color: active ? '#6ee7b7' : '#cbd5e1',
-                      fontWeight: 'bold',
-                      fontSize: '0.8rem',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {cnt} Jogadores
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
-
       <div style={{ background: 'rgba(16, 185, 129, 0.05)', padding: '1.5rem', borderRadius: '12px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
       <h4 style={{ color: '#10b981', margin: '0 0 0.8rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         <MapIcon size={20} /> Mapa Explorável da Missão

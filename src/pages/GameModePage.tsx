@@ -33,6 +33,7 @@ export default function GameModePage() {
     battleMusicUrl?: string;
     battleMusicVolume?: number;
     battleBiome?: string;
+    combatCoinDrop?: any;
   } | null>(null);
   const [activeRubikCat, setActiveRubikCat] = useState<RubikCategory>(lockedCatParam || '3x3');
   const [rewardBanner, setRewardBanner] = useState<MissionRewardResult | null>(null);
@@ -45,7 +46,7 @@ export default function GameModePage() {
     if (!questId) return;
     supabase
       .from('quests')
-      .select('title, xp_reward, map_config, chestconfig, battle_music_url, battle_music_volume, battleBiome')
+      .select('*')
       .eq('id', questId)
       .maybeSingle()
       .then(({ data }) => {
@@ -63,6 +64,7 @@ export default function GameModePage() {
             battleMusicUrl: (data as any).battle_music_url || undefined,
             battleMusicVolume: (data as any).battle_music_volume ?? 0.5,
             battleBiome: (data as any).battleBiome || undefined,
+            combatCoinDrop: (data as any).combatcoindrop || (data as any).combatCoinDrop || undefined,
           });
         }
       });
@@ -144,6 +146,8 @@ export default function GameModePage() {
           battleMusicUrl={questInfo?.battleMusicUrl}
           battleMusicVolume={questInfo?.battleMusicVolume}
           battleBiome={questInfo?.battleBiome || themeParam}
+          combatCoinDrop={questInfo?.combatCoinDrop}
+          onCoinsUpdated={(coins) => updateUserDataLocally({ coins })}
           onPeerJoined={() => setPvpPeerJoined(true)}
           onExit={handleExit}
           onQuestComplete={handleQuestComplete}
@@ -168,6 +172,8 @@ export default function GameModePage() {
           battleMusicUrl={questInfo?.battleMusicUrl}
           battleMusicVolume={questInfo?.battleMusicVolume}
           battleBiome={questInfo?.battleBiome || themeParam}
+          combatCoinDrop={questInfo?.combatCoinDrop}
+          onCoinsUpdated={(coins) => updateUserDataLocally({ coins })}
           onExit={handleExit}
           onQuestComplete={handleQuestComplete}
         />

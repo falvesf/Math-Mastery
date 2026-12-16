@@ -235,17 +235,21 @@ export async function fetchMissionOrRandomMonsters(questId?: string | null, coun
     if (questId) {
       const { data: q } = await supabase
         .from('quests')
-        .select('monster_name, monster_avatar_config, map_config')
+        .select('*')
         .eq('id', questId)
         .maybeSingle();
 
       if (q) {
-        const cfg = typeof q.monster_avatar_config === 'string' ? JSON.parse(q.monster_avatar_config) : q.monster_avatar_config;
-        if (cfg || q.monster_name) {
+        const rawCfg = (q as any).monster_avatar_config ?? (q as any).monsterAvatarConfig;
+        const cfg = typeof rawCfg === 'string' ? JSON.parse(rawCfg) : (rawCfg || {});
+        const mName = (q as any).monster_name || (q as any).monsterName;
+        const mModelUrl = (q as any).monster_model_url || (q as any).monsterModelUrl;
+        if (mModelUrl && !cfg.customModelUrl) cfg.customModelUrl = mModelUrl;
+        if (Object.keys(cfg).length > 0 || mName) {
           result.push({
             id: `quest_monster_${questId}`,
-            name: q.monster_name || 'Guardião da Missão',
-            config: cfg || {},
+            name: mName || 'Guardião da Missão',
+            config: cfg,
           });
         }
       }

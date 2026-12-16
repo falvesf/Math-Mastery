@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, Play, RotateCcw, Shuffle, Timer, Trophy, Users, Volume2, VolumeX, X } from 'lucide-react';
+import { ArenaDroppedCoins, useArenaCoinDrops } from './ArenaDroppedCoins';
 import type { UserData } from '../contexts/AuthContext';
 import type { RubikCategory } from '../lib/gameModes';
 import { fetchRubikRanking, formatStopwatchMs, recordRubikBestTime, type RubikRankingEntry } from '../lib/gameRankings';
@@ -31,6 +32,8 @@ interface Rubik3DGameProps {
   battleMusicUrl?: string;
   battleMusicVolume?: number;
   battleBiome?: string;
+  combatCoinDrop?: any;
+  onCoinsUpdated?: (coins: number) => void;
   onCategoryChange?: (cat: RubikCategory) => void;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
@@ -347,11 +350,19 @@ export default function Rubik3DGame({
   battleMusicUrl,
   battleMusicVolume = 0.5,
   battleBiome,
+  combatCoinDrop,
+  onCoinsUpdated,
   onCategoryChange,
   onExit,
   onQuestComplete,
 }: Rubik3DGameProps) {
   const { muted, toggleMute, hasMusic } = useBattleMusic(battleMusicUrl, battleMusicVolume);
+  const coinDrops = useArenaCoinDrops({
+    userId: userData?.uid,
+    combatCoinDrop,
+    onCoinsUpdated,
+  });
+  const bestPlayerProgressRef = useRef<number>(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [category, setCategory] = useState<RubikCategory>(lockedCategory || '3x3');
 
@@ -510,6 +521,22 @@ export default function Rubik3DGame({
     return puzzle.cubies.every(c => c.mesh.quaternion.angleTo(identity) < 0.08);
   }, []);
 
+  const computePuzzleProgress = useCallback((puzzle: { cubies: CubieRecord[] } | null): number => {
+    if (!puzzle || puzzle.cubies.length === 0) return 0;
+    const identity = new THREE.Quaternion();
+    let aligned = 0;
+    for (const c of puzzle.cubies) {
+      if (c.mesh.quaternion.angleTo(identity) < 0.08) aligned += 1;
+    }
+    return aligned / puzzle.cubies.length;
+  }, []);
+
+  useEffect(() => {
+    if (!scrambled) {
+      bestPlayerProgressRef.current = 0;
+    }
+  }, [scrambled]);
+
   useEffect(() => {
     if (mode !== 'play' || !scrambled || !timerRunning) return;
     if (checkIsSolved()) {
@@ -520,6 +547,7 @@ export default function Rubik3DGame({
       oppSolutionRef.current = [];
       if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'celebrate', 2.4);
       setSolvedBanner(`Resolvido em ${formatStopwatchMs(finalMs)}!`);
+      coinDrops.triggerCoinDrop(1.5);
 
       // Evolui levemente a habilidade da CPU conforme o aluno vence (aprendendo junto)
       if (!isPvp && !oppSolvedRef.current) {
@@ -545,8 +573,17 @@ export default function Rubik3DGame({
         roomChannelRef.current.send({ type: 'broadcast', event: 'rubik_solved', payload: { name: userData.name, timeMs: finalMs } });
       }
       onQuestComplete?.(true, Math.max(50, 300 - Math.floor(finalMs / 1000)));
+      return;
     }
-  }, [movesCount, mode, scrambled, timerRunning, checkIsSolved, elapsedMs, userData, category, tenantId, isPvp, onQuestComplete]);
+
+    // Dropa moedas quando o jogador avança na resolução e está à frente do oponente
+    const pProg = computePuzzleProgress(mainPuzzleRef.current);
+    const oProg = computePuzzleProgress(oppMainPuzzleRef.current);
+    if (pProg > bestPlayerProgressRef.current + 0.05 && pProg > oProg) {
+      bestPlayerProgressRef.current = pProg;
+      coinDrops.triggerCoinDrop(1);
+    }
+  }, [movesCount, mode, scrambled, timerRunning, checkIsSolved, computePuzzleProgress, coinDrops, elapsedMs, userData, category, tenantId, isPvp, onQuestComplete]);
 
   // CPU humana progressiva (Solo/Missão no modo Jogar Valendo): acompanha o nível do aluno sem ser apelona
   useEffect(() => {
@@ -1125,6 +1162,12 @@ export default function Rubik3DGame({
   return (
     <div style={{ position: 'relative', width: '100%', height: '100vh', background: '#0f172a', overflow: 'hidden' }}>
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+      <ArenaDroppedCoins
+        droppedCoins={coinDrops.droppedCoins}
+        collectPopups={coinDrops.collectPopups}
+        activeCoinImageUrl={coinDrops.activeCoinImageUrl}
+        onCollect={coinDrops.collectCoin}
+      />
 
       {/* Barra Superior */}
       <div style={{ position: 'fixed', top: '14px', left: '16px', right: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem', zIndex: 10 }}>

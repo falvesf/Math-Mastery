@@ -5,6 +5,7 @@ import { useAuth, mapUserToClient, type UserData } from '../contexts/AuthContext
 import { useTenant, type Tenant } from '../contexts/TenantContext';
 import { supabase } from '../lib/supabase';
 import { sessionCache } from '../lib/sessionCache';
+import { GAME_MODES, resolveMissionGameMode, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
 import { getRankForXp } from '../lib/ranks';
 import { DEFAULT_EVALUATIONS, type EvaluationType } from '../lib/evaluations';
 import ImageGalleryModal from '../components/ImageGalleryModal';
@@ -1951,6 +1952,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
     setQuestCreatedBy(null); setQuestCreatorRole(null); setQuestTargetClasses([]);
     setQuestShuffleQuestions(false); setQuestShuffleAnswers(false);
     setQuestRandomSelection(false); setQuestRandomCount(10);
+    setQuestMapConfig({ mode: 'none', scenarioId: '', monsters: [], bossId: '', gameMode: 'rpg', boardPlayerCount: 4, rubikCategory: '3x3' } as any);
     setQuestQuestions([{ title: '', imageUrl: '', timeLimit: 30, options: [{text: ''}, {text: ''}, {text: ''}, {text: ''}], correctIndex: 0 }]);
   };
 
@@ -3561,14 +3563,46 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                     <div>
                                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
                                         <h3 style={{ fontSize: '1.3rem', margin: 0, wordBreak: 'break-word', minWidth: 0 }}>{quest.title}</h3>
-                                        <span className="quest-card-mode-badge" style={{ padding: '0.2rem 0.6rem', background: quest.mode === 'live' ? 'rgba(251, 191, 36, 0.2)' : 'rgba(59, 130, 246, 0.2)', color: quest.mode === 'live' ? 'var(--gold-primary)' : 'var(--accent-blue)', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                                          {quest.mode === 'live' ? 'Tempo Real' : 'Atividade'}
-                                        </span>
+                                        {(() => {
+                                          const gmId = resolveMissionGameMode(quest);
+                                          const gm = GAME_MODES[gmId];
+                                          return (
+                                            <span style={{ padding: '0.2rem 0.65rem', background: `${gm.color}22`, color: gm.color, border: `1px solid ${gm.color}55`, borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                                              {gm.badgeIcon} {gm.shortLabel}
+                                            </span>
+                                          );
+                                        })()}
+                                        {resolveMissionGameMode(quest) === 'rpg' && (
+                                          <span className="quest-card-mode-badge" style={{ padding: '0.2rem 0.6rem', background: quest.mode === 'live' ? 'rgba(251, 191, 36, 0.2)' : 'rgba(59, 130, 246, 0.2)', color: quest.mode === 'live' ? 'var(--gold-primary)' : 'var(--accent-blue)', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                                            {quest.mode === 'live' ? 'Tempo Real' : 'Atividade'}
+                                          </span>
+                                        )}
                                       </div>
                                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
                                         <span>Recompensa: <strong style={{ color: 'var(--gold-primary)' }}>{quest.baseXp} XP</strong></span>
-                                        <span>Modo: {quest.allowRetries ? `Vidas Extras` : 'Hardcore'}</span>
-                                        <span>{quest.randomQuestionSelection && quest.randomQuestionCount ? `${quest.randomQuestionCount} de ${quest.questions.length}` : quest.questions.length} Perguntas</span>
+                                        {(() => {
+                                          const gmId = resolveMissionGameMode(quest);
+                                          if (gmId === 'rpg') {
+                                            return (
+                                              <>
+                                                <span>Modo: {quest.allowRetries ? 'Vidas Extras' : 'Hardcore'}</span>
+                                                <span>{quest.randomQuestionSelection && quest.randomQuestionCount ? `${quest.randomQuestionCount} de ${quest.questions.length}` : quest.questions.length} Perguntas</span>
+                                              </>
+                                            );
+                                          }
+                                          if (gmId === 'arcade') {
+                                            return <span>Tentativas: {quest.allowRetries ? 'Vidas Extras' : '1 Vida (Hardcore)'}</span>;
+                                          }
+                                          if (gmId === 'rubik') {
+                                            const rCat = (quest as any).mapConfig?.rubikCategory || quest.chestConfig?._rubikCategory || '3x3';
+                                            return <span>Cubo: {String(rCat).toUpperCase()}</span>;
+                                          }
+                                          if (gmId === 'board') {
+                                            const bCnt = (quest as any).mapConfig?.boardPlayerCount || quest.chestConfig?._boardPlayerCount || 4;
+                                            return <span>Participantes: {bCnt} jogadores</span>;
+                                          }
+                                          return <span>Partida 3D • Xeque-Mate</span>;
+                                        })()}
 
                                         {/* Selos / Badges de Turmas */}
                                         {isForAll ? (
@@ -3662,24 +3696,125 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                     </div>
                   </div>
 
+                  {(() => {
+                    const selectedGameMode: MissionGameMode = (questMapConfig as any)?.gameMode || 'rpg';
+                    const isRpg = selectedGameMode === 'rpg';
+                    const hasLives = selectedGameMode === 'rpg' || selectedGameMode === 'arcade';
+                    return (
+                    <>
                   <div className="glass-panel" style={{ padding: '2rem', marginBottom: '2rem' }}>
+                    {/* Seletor principal do Tipo de Jogo da Missão */}
+                    <div style={{ marginBottom: '1.75rem', padding: '1rem 1.25rem', borderRadius: '12px', background: 'rgba(251,191,36,0.06)', border: '1px solid rgba(251,191,36,0.28)' }}>
+                      <label style={{ display: 'block', marginBottom: '0.65rem', color: 'var(--gold-primary)', fontWeight: 'bold', fontSize: '0.95rem' }}>
+                        Tipo / Modo de Jogo da Missão
+                      </label>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: '0.55rem' }}>
+                        {(Object.keys(GAME_MODES) as MissionGameMode[]).map(gmKey => {
+                          const gm = GAME_MODES[gmKey];
+                          const active = selectedGameMode === gmKey;
+                          return (
+                            <button
+                              key={gmKey}
+                              type="button"
+                              onClick={() => setQuestMapConfig((prev: any) => ({ ...(prev || { mode: 'none', scenarioId: '', monsters: [], bossId: '' }), gameMode: gmKey }))}
+                              style={{
+                                textAlign: 'left',
+                                padding: '0.6rem 0.75rem',
+                                borderRadius: '10px',
+                                border: `1px solid ${active ? gm.color : 'rgba(255,255,255,0.12)'}`,
+                                background: active ? `${gm.color}22` : 'rgba(0,0,0,0.25)',
+                                color: active ? '#fff' : '#94a3b8',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.45rem',
+                                fontWeight: active ? 'bold' : 600,
+                                fontSize: '0.84rem',
+                              }}
+                            >
+                              <span>{gm.badgeIcon}</span>
+                              <span>{gm.shortLabel}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {selectedGameMode === 'rubik' && (
+                        <div style={{ marginTop: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '0.82rem', color: '#e9d5ff', fontWeight: 'bold' }}>Tipo de Cubo:</span>
+                          {(['3x3', '2x2', 'pyraminx'] as RubikCategory[]).map(cat => {
+                            const active = ((questMapConfig as any)?.rubikCategory || '3x3') === cat;
+                            return (
+                              <button
+                                key={cat}
+                                type="button"
+                                onClick={() => setQuestMapConfig((prev: any) => ({ ...(prev || {}), rubikCategory: cat }))}
+                                style={{
+                                  padding: '0.32rem 0.75rem',
+                                  borderRadius: '8px',
+                                  border: `1px solid ${active ? '#a855f7' : 'rgba(255,255,255,0.14)'}`,
+                                  background: active ? 'rgba(168,85,247,0.28)' : 'rgba(0,0,0,0.25)',
+                                  color: active ? '#f3e8ff' : '#cbd5e1',
+                                  fontWeight: 'bold',
+                                  fontSize: '0.8rem',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {cat === 'pyraminx' ? 'Pyraminx' : `Cubo ${cat}`}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {selectedGameMode === 'board' && (
+                        <div style={{ marginTop: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '0.82rem', color: '#6ee7b7', fontWeight: 'bold' }}>Participantes (Jogador + Monstros CPU):</span>
+                          {[2, 3, 4].map(cnt => {
+                            const active = ((questMapConfig as any)?.boardPlayerCount || 4) === cnt;
+                            return (
+                              <button
+                                key={cnt}
+                                type="button"
+                                onClick={() => setQuestMapConfig((prev: any) => ({ ...(prev || {}), boardPlayerCount: cnt }))}
+                                style={{
+                                  padding: '0.32rem 0.75rem',
+                                  borderRadius: '8px',
+                                  border: `1px solid ${active ? '#10b981' : 'rgba(255,255,255,0.14)'}`,
+                                  background: active ? 'rgba(16,185,129,0.28)' : 'rgba(0,0,0,0.25)',
+                                  color: active ? '#6ee7b7' : '#cbd5e1',
+                                  fontWeight: 'bold',
+                                  fontSize: '0.8rem',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {cnt} Jogadores
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="quest-edit-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem', marginBottom: '2rem' }}>
                       
                       {/* Lado Esquerdo: Textos */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                        <div>
-                          <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--gold-primary)', fontWeight: 'bold' }}>Modo de Jogo</label>
-                          <div style={{ display: 'flex', gap: '1rem' }}>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-                              <input type="radio" name="questMode" checked={questMode === 'classic'} onChange={() => setQuestMode('classic')} />
-                              <span style={{ color: questMode === 'classic'  ? 'var(--gold-primary)'  : 'var(--text-primary)' }}>Atividade Individual</span>
-                            </label>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-                              <input type="radio" name="questMode" checked={questMode === 'live'} onChange={() => setQuestMode('live')} />
-                              <span style={{ color: questMode === 'live'  ? 'var(--gold-primary)'  : 'var(--text-primary)' }}>Em Tempo Real (Kahoot RPG)</span>
-                            </label>
+                        {isRpg && (
+                          <div>
+                            <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--gold-primary)', fontWeight: 'bold' }}>Formato do RPG</label>
+                            <div style={{ display: 'flex', gap: '1rem' }}>
+                              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                                <input type="radio" name="questMode" checked={questMode === 'classic'} onChange={() => setQuestMode('classic')} />
+                                <span style={{ color: questMode === 'classic'  ? 'var(--gold-primary)'  : 'var(--text-primary)' }}>Atividade Individual</span>
+                              </label>
+                              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                                <input type="radio" name="questMode" checked={questMode === 'live'} onChange={() => setQuestMode('live')} />
+                                <span style={{ color: questMode === 'live'  ? 'var(--gold-primary)'  : 'var(--text-primary)' }}>Em Tempo Real (Kahoot RPG)</span>
+                              </label>
+                            </div>
                           </div>
-                        </div>
+                        )}
 
                         <div>
                           <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Nome da Missão</label>
@@ -3745,63 +3880,75 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                           )}
                         </div>
 
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1rem', background: 'rgba(0,0,0,0.2)', padding: '1.5rem', borderRadius: '8px', border: '1px solid var(--border-glass)', marginBottom: '2rem' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                            <input type="checkbox" id="questRetries" checked={questRetries} onChange={e => setQuestRetries(e.target.checked)} style={{ width: '1.2rem', height: '1.2rem', accentColor: 'var(--accent-blue)' }} />
-                            <label htmlFor="questRetries" style={{ color: 'white', cursor: 'pointer' }}>
-                              <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Modo Vidas Extras (Retries)</strong>
-                              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Se ativado, o aluno não falha na primeira resposta errada. Ele perde corações e pode continuar.</span>
-                            </label>
-                          </div>
-                          {questRetries && (
-                            <div style={{ marginLeft: '2.2rem' }}>
-                              <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Penalidade de XP por vida perdida</label>
-                              <input type="number" value={questPenalty} onChange={e => setQuestPenalty(e.target.value)} placeholder="Ex: 50" style={{ width: '150px', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'inherit' }} />
-                            </div>
-                          )}
-                          <hr style={{ border: 'none', borderTop: '1px solid var(--border-glass)', margin: '0.5rem 0' }} />
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                            <input type="checkbox" id="questShuffleQ" checked={questShuffleQuestions} onChange={e => setQuestShuffleQuestions(e.target.checked)} style={{ width: '1.2rem', height: '1.2rem', accentColor: 'var(--accent-blue)' }} />
-                            <label htmlFor="questShuffleQ" style={{ color: 'white', cursor: 'pointer' }}>
-                              <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Embaralhar Questões</strong>
-                              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>A ordem das perguntas será aleatória para cada aluno.</span>
-                            </label>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                            <input type="checkbox" id="questShuffleA" checked={questShuffleAnswers} onChange={e => setQuestShuffleAnswers(e.target.checked)} style={{ width: '1.2rem', height: '1.2rem', accentColor: 'var(--accent-blue)' }} />
-                            <label htmlFor="questShuffleA" style={{ color: 'white', cursor: 'pointer' }}>
-                              <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Embaralhar Respostas</strong>
-                              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>A ordem das opções (A, B, C, D) será aleatória para cada aluno.</span>
-                            </label>
-                          </div>
-                          <hr style={{ border: 'none', borderTop: '1px solid var(--border-glass)', margin: '0.5rem 0' }} />
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                            <input type="checkbox" id="questRandomSel" checked={questRandomSelection} onChange={e => setQuestRandomSelection(e.target.checked)} style={{ width: '1.2rem', height: '1.2rem', accentColor: 'var(--accent-blue)' }} />
-                            <label htmlFor="questRandomSel" style={{ color: 'white', cursor: 'pointer' }}>
-                              <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Seleção Aleatória de Questões</strong>
-                              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Cada aluno recebe um subconjunto aleatório das questões. Evita cola entre colegas.</span>
-                            </label>
-                          </div>
-                          {questRandomSelection && (
-                            <div style={{ marginLeft: '2.2rem', marginTop: '0.5rem' }}>
-                              <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-                                Número de questões por aluno (total: {questQuestions.length})
+                        {hasLives && (
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1rem', background: 'rgba(0,0,0,0.2)', padding: '1.5rem', borderRadius: '8px', border: '1px solid var(--border-glass)', marginBottom: '2rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                              <input type="checkbox" id="questRetries" checked={questRetries} onChange={e => setQuestRetries(e.target.checked)} style={{ width: '1.2rem', height: '1.2rem', accentColor: 'var(--accent-blue)' }} />
+                              <label htmlFor="questRetries" style={{ color: 'white', cursor: 'pointer' }}>
+                                <strong style={{ display: 'block', marginBottom: '0.25rem' }}>
+                                  {selectedGameMode === 'arcade' ? 'Modo Vidas Extras (Tentativas no Arcade)' : 'Modo Vidas Extras (Retries)'}
+                                </strong>
+                                <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                                  {selectedGameMode === 'arcade'
+                                    ? 'Define se o aluno terá vidas extras para tentar novamente durante a partida.'
+                                    : 'Se ativado, o aluno não falha na primeira resposta errada. Ele perde corações e pode continuar.'}
+                                </span>
                               </label>
-                              <input 
-                                type="number" 
-                                value={questRandomCount} 
-                                onChange={e => setQuestRandomCount(Math.max(1, Math.min(questQuestions.length, parseInt(e.target.value) || 1)))} 
-                                min={1} 
-                                max={questQuestions.length}
-                                placeholder="Ex: 10" 
-                                style={{ width: '150px', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'inherit' }} 
-                              />
-                              <span style={{ marginLeft: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                                questões aleatórias de {questQuestions.length} disponíveis
-                              </span>
                             </div>
-                          )}
-                        </div>
+                            {questRetries && isRpg && (
+                              <div style={{ marginLeft: '2.2rem' }}>
+                                <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Penalidade de XP por vida perdida</label>
+                                <input type="number" value={questPenalty} onChange={e => setQuestPenalty(e.target.value)} placeholder="Ex: 50" style={{ width: '150px', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'inherit' }} />
+                              </div>
+                            )}
+                            {isRpg && (
+                              <>
+                                <hr style={{ border: 'none', borderTop: '1px solid var(--border-glass)', margin: '0.5rem 0' }} />
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                                  <input type="checkbox" id="questShuffleQ" checked={questShuffleQuestions} onChange={e => setQuestShuffleQuestions(e.target.checked)} style={{ width: '1.2rem', height: '1.2rem', accentColor: 'var(--accent-blue)' }} />
+                                  <label htmlFor="questShuffleQ" style={{ color: 'white', cursor: 'pointer' }}>
+                                    <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Embaralhar Questões</strong>
+                                    <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>A ordem das perguntas será aleatória para cada aluno.</span>
+                                  </label>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                                  <input type="checkbox" id="questShuffleA" checked={questShuffleAnswers} onChange={e => setQuestShuffleAnswers(e.target.checked)} style={{ width: '1.2rem', height: '1.2rem', accentColor: 'var(--accent-blue)' }} />
+                                  <label htmlFor="questShuffleA" style={{ color: 'white', cursor: 'pointer' }}>
+                                    <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Embaralhar Respostas</strong>
+                                    <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>A ordem das opções (A, B, C, D) será aleatória para cada aluno.</span>
+                                  </label>
+                                </div>
+                                <hr style={{ border: 'none', borderTop: '1px solid var(--border-glass)', margin: '0.5rem 0' }} />
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                                  <input type="checkbox" id="questRandomSel" checked={questRandomSelection} onChange={e => setQuestRandomSelection(e.target.checked)} style={{ width: '1.2rem', height: '1.2rem', accentColor: 'var(--accent-blue)' }} />
+                                  <label htmlFor="questRandomSel" style={{ color: 'white', cursor: 'pointer' }}>
+                                    <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Seleção Aleatória de Questões</strong>
+                                    <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Cada aluno recebe um subconjunto aleatório das questões. Evita cola entre colegas.</span>
+                                  </label>
+                                </div>
+                                {questRandomSelection && (
+                                  <div style={{ marginLeft: '2.2rem', marginTop: '0.5rem' }}>
+                                    <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                                      Número de questões por aluno (total: {questQuestions.length})
+                                    </label>
+                                    <input 
+                                      type="number" 
+                                      value={questRandomCount} 
+                                      onChange={e => setQuestRandomCount(Math.max(1, Math.min(questQuestions.length, parseInt(e.target.value) || 1)))} 
+                                      min={1} 
+                                      max={questQuestions.length}
+                                      placeholder="Ex: 10" 
+                                      style={{ width: '150px', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'inherit' }} 
+                                    />
+                                    <span style={{ marginLeft: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                                      questões aleatórias de {questQuestions.length} disponíveis
+                                    </span>
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                     </div>
@@ -3841,29 +3988,36 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                    <h3 style={{ fontSize: '1.5rem', margin: 0 }}>Perguntas do Desafio</h3>
-                    <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.9rem' }}>Deixe o texto e a imagem em branco se quiser ocultar uma opção (mínimo de 2 opções).</p>
-                  </div>
+                  {isRpg && (
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                        <h3 style={{ fontSize: '1.5rem', margin: 0 }}>Perguntas do Desafio</h3>
+                        <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.9rem' }}>Deixe o texto e a imagem em branco se quiser ocultar uma opção (mínimo de 2 opções).</p>
+                      </div>
 
-                  {/* Card resumo + botão abrir editor */}
-                  <div className="glass-panel" style={{ padding: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-                    <div>
-                      <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1.1rem', color: 'var(--gold-primary)' }}>
-                        {questQuestions.length} pergunta{questQuestions.length !== 1 ? 's' : ''} configurada{questQuestions.length !== 1 ? 's' : ''}
-                      </h4>
-                      <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                        Clique em "Editar Perguntas" para abrir o editor completo (lista à esquerda, edição à direita).
-                      </p>
-                    </div>
-                    <button
-                      className="login-btn"
-                      onClick={() => setShowQuestQuestionsEditor(true)}
-                      style={{ padding: '0.75rem 1.5rem', background: 'var(--accent-blue)', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.95rem' }}
-                    >
-                      <Edit2 size={18} style={{ marginRight: '0.5rem', verticalAlign: 'middle' }} /> Editar Perguntas
-                    </button>
-                  </div>
+                      {/* Card resumo + botão abrir editor */}
+                      <div className="glass-panel" style={{ padding: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
+                        <div>
+                          <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1.1rem', color: 'var(--gold-primary)' }}>
+                            {questQuestions.length} pergunta{questQuestions.length !== 1 ? 's' : ''} configurada{questQuestions.length !== 1 ? 's' : ''}
+                          </h4>
+                          <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                            Clique em "Editar Perguntas" para abrir o editor completo (lista à esquerda, edição à direita).
+                          </p>
+                        </div>
+                        <button
+                          className="login-btn"
+                          onClick={() => setShowQuestQuestionsEditor(true)}
+                          style={{ padding: '0.75rem 1.5rem', background: 'var(--accent-blue)', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.95rem' }}
+                        >
+                          <Edit2 size={18} style={{ marginRight: '0.5rem', verticalAlign: 'middle' }} /> Editar Perguntas
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  </>
+                  );
+                  })()}
 
                   <div className="quest-edit-footer" style={{ display: 'flex', gap: '1rem', marginTop: 'auto', flexShrink: 0, position: 'sticky', bottom: 0, zIndex: 10, background: 'var(--bg-card)', padding: '0.75rem 0', borderTop: '1px solid var(--border-glass)' }}>
                     <button className="login-btn" onClick={handleSaveQuest} style={{ flex: 1, padding: '1rem', background: 'var(--gold-primary)', color: 'var(--text-on-gold, #000000)', border: 'none', fontWeight: 'bold', fontSize: '1.05rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>

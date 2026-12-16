@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, Crown, Eye, Play, RotateCcw, Timer, Trophy, Users, Volume2, VolumeX, X } from 'lucide-react';
+import { ArenaDroppedCoins, useArenaCoinDrops } from './ArenaDroppedCoins';
 import type { UserData } from '../contexts/AuthContext';
 import {
   applyChessMove,
@@ -108,6 +109,8 @@ interface Chess3DGameProps {
   battleMusicUrl?: string;
   battleMusicVolume?: number;
   battleBiome?: string;
+  combatCoinDrop?: any;
+  onCoinsUpdated?: (coins: number) => void;
   onPeerJoined?: () => void;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
@@ -204,11 +207,20 @@ export default function Chess3DGame({
   battleMusicUrl,
   battleMusicVolume = 0.5,
   battleBiome,
+  combatCoinDrop,
+  onCoinsUpdated,
   onPeerJoined,
   onExit,
   onQuestComplete,
 }: Chess3DGameProps) {
   const { muted, toggleMute, hasMusic } = useBattleMusic(battleMusicUrl, battleMusicVolume);
+  const coinDrops = useArenaCoinDrops({
+    userId: userData?.uid,
+    combatCoinDrop,
+    onCoinsUpdated,
+  });
+  const triggerCoinDropRef = useRef(coinDrops.triggerCoinDrop);
+  triggerCoinDropRef.current = coinDrops.triggerCoinDrop;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const storageKey = `chess_match_${roomId || questId || 'solo'}`;
   const savedMatch = (() => {
@@ -848,6 +860,9 @@ export default function Chess3DGame({
               if (anim.captured) {
                 if (activeRig) triggerAvatarState(activeRig, 'celebrate');
                 if (oppRig) triggerAvatarState(oppRig, 'stunned');
+                if (anim.side === myColor && !isSpectator) {
+                  triggerCoinDropRef.current();
+                }
                 setBannerText(anim.side === myColor ? 'Você capturou uma peça!' : 'O adversário capturou uma peça sua!');
                 window.setTimeout(() => setBannerText(''), 1800);
               }
@@ -1127,6 +1142,12 @@ export default function Chess3DGame({
   return (
     <div style={{ position: 'relative', width: '100%', height: '100vh', background: '#0b1120', overflow: 'hidden' }}>
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+      <ArenaDroppedCoins
+        droppedCoins={coinDrops.droppedCoins}
+        collectPopups={coinDrops.collectPopups}
+        activeCoinImageUrl={coinDrops.activeCoinImageUrl}
+        onCollect={coinDrops.collectCoin}
+      />
 
       {/* HUD Superior */}
       <div style={{ position: 'fixed', top: '14px', left: '16px', right: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', pointerEvents: 'none', zIndex: 10 }}>
