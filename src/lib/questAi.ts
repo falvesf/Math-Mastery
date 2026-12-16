@@ -107,3 +107,61 @@ export async function fetchAiQuestFlavor(
   cache.set(cacheKey, '');
   return '';
 }
+
+const IMPATIENT_FALLBACKS: { match: RegExp; lines: string[] }[] = [
+  { match: /slime|gosma/i, lines: ['Glub glub... tô derretendo de esperar!', 'Bloop! Vai jogar hoje ou amanhã?'] },
+  { match: /golem|pedra/i, lines: ['PEDRA... NÃO TEM... PRESSA... MAS JOGA LOGO!', 'CRACK... MINHAS JUNTAS TÃO TRAVANDO!'] },
+  { match: /esqueleto|skeleton/i, lines: ['Meus ossos já tão enferrujando, joga aí!', 'Clack clack! Eu não tenho o dia todo!'] },
+  { match: /drag[aã]o|dragon/i, lines: ['Grrr... meu fogo vai apagar de tanto esperar!', 'Mexa logo essa peça, humano!'] },
+];
+
+/**
+ * Gera uma fala curta e impaciente na personalidade/linguagem do monstro quando o jogador demora a jogar.
+ */
+export async function fetchAiImpatientLine(monsterName: string): Promise<string> {
+  try {
+    const cfg = await getGrokConfig();
+    if (cfg?.apiKey) {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${cfg.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: cfg.model || 'qwen/qwen3.8-27b',
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Você interpreta personagens/monstros de um jogo escolar de Xadrez 3D. Responda com UMA frase bem curta (máximo 10 palavras), divertida e impaciente porque o adversário está demorando para jogar, usando o jeito de falar do personagem.',
+            },
+            {
+              role: 'user',
+              content: `Personagem: "${monsterName}". O jogador está demorando muito para mover uma peça. Diga algo curto e impaciente no estilo desse personagem (sem aspas).`,
+            },
+          ],
+          max_tokens: 80,
+          temperature: 0.9,
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const text = (json?.choices?.[0]?.message?.content || '').trim();
+        if (text) return text.replace(/^["']|["']$/g, '').slice(0, 75);
+      }
+    }
+  } catch { /* fallback below */ }
+
+  for (const entry of IMPATIENT_FALLBACKS) {
+    if (entry.match.test(monsterName)) {
+      return entry.lines[Math.floor(Math.random() * entry.lines.length)];
+    }
+  }
+  const generic = [
+    `${monsterName}: Vamos logo, eu não tenho o dia todo!`,
+    `${monsterName}: Ei! Vai jogar ou vai ficar só olhando?`,
+    `${monsterName}: Tic-tac... minha vez está esperando!`,
+  ];
+  return generic[Math.floor(Math.random() * generic.length)];
+}

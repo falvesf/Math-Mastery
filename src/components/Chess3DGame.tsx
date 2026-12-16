@@ -16,6 +16,7 @@ import {
   THREE,
   OrbitControls,
   buildSingleSceneAvatar,
+  createFloatingLabelSprite,
   fetchMissionOrRandomMonsters,
   loadMonsterRig,
   loadRealPlayerAvatarRig,
@@ -26,6 +27,16 @@ import {
 import { fetchChessRanking, formatStopwatchMs, recordChessMatchResult, type ChessRankingEntry } from '../lib/gameRankings';
 import { supabase } from '../lib/supabase';
 import { useBattleMusic } from '../lib/useBattleMusic';
+import { fetchAiImpatientLine } from '../lib/questAi';
+
+const PIECE_NAMES_PT: Record<PieceType, string> = {
+  p: 'Peão',
+  r: 'Torre',
+  n: 'Cavalo',
+  b: 'Bispo',
+  q: 'Rainha',
+  k: 'Rei',
+};
 
 type ChessSceneTheme = 'plains' | 'snow' | 'desert' | 'nether' | 'end';
 
@@ -252,6 +263,15 @@ export default function Chess3DGame({
 
   const p1RigRef = useRef<ThreeAvatarRig | null>(null);
   const p2RigRef = useRef<ThreeAvatarRig | null>(null);
+  const p1ShadowRef = useRef<THREE.Mesh | null>(null);
+  const p2ShadowRef = useRef<THREE.Mesh | null>(null);
+  const p1LabelRef = useRef<THREE.Sprite | null>(null);
+  const p2LabelRef = useRef<THREE.Sprite | null>(null);
+  const oppBubbleRef = useRef<THREE.Sprite | null>(null);
+  const [oppWaitBubble, setOppWaitBubble] = useState<string>('');
+  const lastMoveAtRef = useRef<number>(Date.now());
+  const idleThresholdMsRef = useRef<number>(60_000 + Math.random() * 240_000);
+  const oppWaitActiveRef = useRef<boolean>(false);
   const piecesGroupRef = useRef<THREE.Group | null>(null);
   const pieceMeshMapRef = useRef<Map<string, THREE.Group>>(new Map());
   const highlightsGroupRef = useRef<THREE.Group | null>(null);
@@ -469,6 +489,72 @@ export default function Chess3DGame({
     return () => window.clearTimeout(timer);
   }, [gameState.turn, gameState.status, isPvp, isSpectator]);
 
+  // Animações divertidas de espera quando o jogador demora de 1 a 5 minutos para jogar
+  useEffect(() => {
+    if (!matchStarted || isSpectator || gameState.status === 'checkmate' || gameState.status === 'stalemate') return;
+    const id = window.setInterval(async () => {
+      if (stateRef.current.turn !== myColor || moveAnimRef.current || oppWaitActiveRef.current) return;
+      if (Date.now() - lastMoveAtRef.current < idleThresholdMsRef.current) return;
+
+      const p2 = p2RigRef.current;
+      if (!p2) return;
+      oppWaitActiveRef.current = true;
+      const modes = ['sleep', 'impatient', 'play', 'watch'] as const;
+      const picked = modes[Math.floor(Math.random() * modes.length)];
+      if (picked === 'sleep') {
+        triggerAvatarState(p2, 'sleep', 999);
+        setOppWaitBubble('💤 Zzz... (dormindo)');
+      } else if (picked === 'play') {
+        triggerAvatarState(p2, 'play', 999);
+        setOppWaitBubble('🎵 La la la... passando o tempo!');
+      } else if (picked === 'watch') {
+        triggerAvatarState(p2, 'watch', 999);
+        setOppWaitBubble('⌚ Tic-tac... sua vez!');
+      } else {
+        triggerAvatarState(p2, 'impatient', 999);
+        const oppName = isPvp ? opponentName || 'Adversário' : cpuMonsterName;
+        const line = await fetchAiImpatientLine(oppName);
+        if (oppWaitActiveRef.current) setOppWaitBubble(line);
+      }
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [matchStarted, isSpectator, gameState.status, myColor, isPvp, opponentName, cpuMonsterName]);
+
+  // Atualiza placas RPG (Nome + Capturas) acima da cabeça dos jogadores e balão de espera
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+
+    const wCaps = gameState.capturedByWhite.length;
+    const bCaps = gameState.capturedByBlack.length;
+    const p1Name = userDataRef.current.name || 'Você';
+    const p2Name = isPvp ? opponentName || 'Jogador 2' : cpuMonsterName;
+
+    if (p1LabelRef.current) scene.remove(p1LabelRef.current);
+    const l1 = createFloatingLabelSprite(p1Name, `⚔️ ${wCaps} ${wCaps === 1 ? 'captura' : 'capturas'}`, '#38bdf8');
+    l1.position.set(-5.6, 2.95, 0);
+    scene.add(l1);
+    p1LabelRef.current = l1;
+
+    if (p2LabelRef.current) scene.remove(p2LabelRef.current);
+    const l2 = createFloatingLabelSprite(p2Name, `⚔️ ${bCaps} ${bCaps === 1 ? 'captura' : 'capturas'}`, '#f87171');
+    l2.position.set(5.6, 2.95, 0);
+    scene.add(l2);
+    p2LabelRef.current = l2;
+
+    if (oppBubbleRef.current) {
+      scene.remove(oppBubbleRef.current);
+      oppBubbleRef.current = null;
+    }
+    if (oppWaitBubble) {
+      const b = createFloatingLabelSprite(oppWaitBubble, undefined, '#fbbf24');
+      b.scale.set(3.4, 0.72, 1);
+      b.position.set(5.6, 3.85, 0);
+      scene.add(b);
+      oppBubbleRef.current = b;
+    }
+  }, [gameState.capturedByWhite.length, gameState.capturedByBlack.length, cpuMonsterName, opponentName, isPvp, oppWaitBubble]);
+
   // Inicializa cena única Three.js (Tabuleiro + Peças + Avatares + Cenário com chão)
   useEffect(() => {
     const el = containerRef.current;
@@ -551,24 +637,39 @@ export default function Chess3DGame({
     scene.add(highlightsGroup);
     highlightsGroupRef.current = highlightsGroup;
 
-    const attachFootShadow = (rig: ThreeAvatarRig) => {
+    const createFloorShadow = (x: number, z: number) => {
+      const shadowDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(0.62, 24),
+        new THREE.MeshBasicMaterial({
+          color: '#000000',
+          transparent: true,
+          opacity: 0.32,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        })
+      );
+      shadowDisc.rotation.x = -Math.PI / 2;
+      shadowDisc.position.set(x, 0.008, z);
+      scene.add(shadowDisc);
+      return shadowDisc;
+    };
+
+    const enableRigShadow = (rig: ThreeAvatarRig) => {
       rig.group.traverse((o: any) => {
         if (o.isMesh) o.castShadow = true;
       });
-      const shadowDisc = new THREE.Mesh(
-        new THREE.CircleGeometry(0.62, 24),
-        new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.34, depthWrite: false })
-      );
-      shadowDisc.rotation.x = -Math.PI / 2;
-      shadowDisc.position.y = 0.015;
-      rig.group.add(shadowDisc);
     };
 
     // Avatar Real Jogador 1 (Esquerda, atrás das Brancas) e Monstro/Jogador 2 (Direita, atrás das Pretas)
     let disposed = false;
+    p1ShadowRef.current = createFloorShadow(-5.6, 0);
+    p2ShadowRef.current = createFloorShadow(5.6, 0);
+
     loadRealPlayerAvatarRig(userDataRef.current, 2.35).then(p1Rig => {
       if (disposed) return;
-      attachFootShadow(p1Rig);
+      enableRigShadow(p1Rig);
       p1Rig.basePosition.set(-5.6, 0, 0);
       p1Rig.group.position.copy(p1Rig.basePosition);
       p1Rig.group.rotation.y = Math.PI / 2;
@@ -581,7 +682,7 @@ export default function Chess3DGame({
         opponentAvatar || { skinColor: '#cbd5e1', hairColor: '#0f172a', shirtColor: '#dc2626', pantsColor: '#1e293b' },
         2.35
       );
-      attachFootShadow(p2Rig);
+      enableRigShadow(p2Rig);
       p2Rig.basePosition.set(5.6, 0, 0);
       p2Rig.group.position.copy(p2Rig.basePosition);
       p2Rig.group.rotation.y = -Math.PI / 2;
@@ -599,7 +700,7 @@ export default function Chess3DGame({
         setCpuMonsterName(m.name);
         const mRig = await loadMonsterRig(m, 2.4);
         if (disposed) return;
-        attachFootShadow(mRig);
+        enableRigShadow(mRig);
         mRig.basePosition.set(5.6, 0, 0);
         mRig.group.position.copy(mRig.basePosition);
         mRig.group.rotation.y = -Math.PI / 2;
@@ -645,6 +746,16 @@ export default function Chess3DGame({
       // Verifica se clicou em um movimento legal
       const targetMove = legalMovesRef.current.find(m => m.to.r === r && m.to.c === c);
       if (targetMove) {
+        lastMoveAtRef.current = Date.now();
+        idleThresholdMsRef.current = 60_000 + Math.random() * 240_000;
+        if (oppWaitActiveRef.current) {
+          oppWaitActiveRef.current = false;
+          setOppWaitBubble('');
+          if (p2RigRef.current) {
+            p2RigRef.current.state = 'idle';
+            p2RigRef.current.stateTimer = 0;
+          }
+        }
         const next = applyChessMove(st, targetMove);
         setSelectedSq(null);
         setLegalMoves([]);
@@ -773,12 +884,29 @@ export default function Chess3DGame({
           if (p1RigRef.current.leftArm) p1RigRef.current.leftArm.rotation.x = -1.15;
           if (p1RigRef.current.rightArm) p1RigRef.current.rightArm.rotation.x = -1.15;
         }
+        if (p1ShadowRef.current) {
+          p1ShadowRef.current.position.x = p1RigRef.current.group.position.x;
+          p1ShadowRef.current.position.z = p1RigRef.current.group.position.z;
+        }
+        if (p1LabelRef.current) {
+          p1LabelRef.current.position.set(p1RigRef.current.group.position.x, 2.95, p1RigRef.current.group.position.z);
+        }
       }
       if (p2RigRef.current) {
         updateAvatarRigAnimation(p2RigRef.current, dt, elapsed);
         if (moveAnimRef.current?.side === 'b' && moveAnimRef.current.phase === 'push_piece') {
           if (p2RigRef.current.leftArm) p2RigRef.current.leftArm.rotation.x = -1.15;
           if (p2RigRef.current.rightArm) p2RigRef.current.rightArm.rotation.x = -1.15;
+        }
+        if (p2ShadowRef.current) {
+          p2ShadowRef.current.position.x = p2RigRef.current.group.position.x;
+          p2ShadowRef.current.position.z = p2RigRef.current.group.position.z;
+        }
+        if (p2LabelRef.current) {
+          p2LabelRef.current.position.set(p2RigRef.current.group.position.x, 2.95, p2RigRef.current.group.position.z);
+        }
+        if (oppBubbleRef.current) {
+          oppBubbleRef.current.position.set(p2RigRef.current.group.position.x, 3.85, p2RigRef.current.group.position.z);
         }
       }
       spectatorRigsRef.current.forEach(sRig => updateAvatarRigAnimation(sRig, dt, elapsed));
@@ -901,6 +1029,14 @@ export default function Chess3DGame({
       const wp = boardToWorld(activeSelected.r, activeSelected.c);
       ring.position.set(wp.x, 0.06, wp.z);
       hg.add(ring);
+
+      const selPiece = gameState.board[activeSelected.r]?.[activeSelected.c];
+      if (selPiece) {
+        const pieceLabel = createFloatingLabelSprite(PIECE_NAMES_PT[selPiece.type], undefined, '#fbbf24');
+        pieceLabel.scale.set(1.8, 0.44, 1);
+        pieceLabel.position.set(wp.x, 1.55, wp.z);
+        hg.add(pieceLabel);
+      }
     }
 
     for (const m of activeLegalMoves) {

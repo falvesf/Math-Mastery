@@ -30,7 +30,7 @@ export interface ThreeAvatarRig {
   rightLeg?: THREE.Object3D;
   handAnchor: THREE.Group;
   stunStars: THREE.Group;
-  state: 'idle' | 'celebrate' | 'stunned' | 'walk' | 'dead';
+  state: 'idle' | 'celebrate' | 'stunned' | 'walk' | 'dead' | 'sleep' | 'impatient' | 'play' | 'watch';
   stateTimer: number;
   basePosition: THREE.Vector3;
 }
@@ -330,9 +330,18 @@ export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 
         }
       }
 
-      if (typeof cfg.modelRotationY === 'number') {
-        model.rotation.y = cfg.modelRotationY;
-      }
+      // Normaliza a frente do modelo GLB para +Z usando `modelForward` de Entidades 3D > Monstros
+      const faceOffset =
+        cfg.modelForward === '-z'
+          ? Math.PI
+          : cfg.modelForward === 'x'
+          ? -Math.PI / 2
+          : cfg.modelForward === '-x'
+          ? Math.PI / 2
+          : typeof cfg.modelRotationY === 'number'
+          ? cfg.modelRotationY
+          : 0;
+      model.rotation.y = faceOffset;
       fitToTargetHeight(model, targetHeight);
       const group = new THREE.Group();
       group.add(model);
@@ -379,9 +388,65 @@ export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 
   }
 }
 
-export function triggerAvatarState(rig: ThreeAvatarRig, state: 'celebrate' | 'stunned' | 'dead', durationSec = 1.4) {
+export function triggerAvatarState(
+  rig: ThreeAvatarRig,
+  state: 'celebrate' | 'stunned' | 'dead' | 'sleep' | 'impatient' | 'play' | 'watch',
+  durationSec = 1.4
+) {
   rig.state = state;
   rig.stateTimer = durationSec;
+}
+
+export function createFloatingLabelSprite(mainText: string, topSubText?: string, accentColor = '#fbbf24'): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = topSubText ? 160 : 112;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (topSubText) {
+    ctx.font = 'bold 28px sans-serif';
+    const subW = Math.min(460, Math.max(180, ctx.measureText(topSubText).width + 44));
+    const subX = (512 - subW) / 2;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(subX, 8, subW, 44, 22);
+    ctx.fill();
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.fillStyle = accentColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(topSubText, 256, 31);
+  }
+
+  ctx.font = 'bold 34px sans-serif';
+  const mainW = Math.min(490, Math.max(160, ctx.measureText(mainText).width + 54));
+  const mainX = (512 - mainW) / 2;
+  const mainY = topSubText ? 64 : 18;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+  ctx.beginPath();
+  ctx.roundRect(mainX, mainY, mainW, 64, 16);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(mainText.slice(0, 26), 256, mainY + 33);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(2.9, topSubText ? 0.92 : 0.66, 1);
+  sprite.renderOrder = 10;
+  return sprite;
 }
 
 export function updateAvatarRigAnimation(rig: ThreeAvatarRig, dt: number, elapsed: number) {
@@ -405,12 +470,51 @@ export function updateAvatarRigAnimation(rig: ThreeAvatarRig, dt: number, elapse
     if (rig.leftLeg) rig.leftLeg.rotation.x = 0;
     if (rig.rightLeg) rig.rightLeg.rotation.x = 0;
   } else if (rig.state === 'celebrate') {
-    const bounce = Math.abs(Math.sin(elapsed * 18)) * 0.24;
-    rig.group.position.y = rig.basePosition.y + bounce;
-    rig.group.position.x = rig.basePosition.x + Math.sin(elapsed * 40) * 0.05;
-    if (rig.leftArm) rig.leftArm.rotation.x = -2.4 + Math.sin(elapsed * 18) * 0.35;
-    if (rig.rightArm) rig.rightArm.rotation.x = -2.4 - Math.sin(elapsed * 18) * 0.35;
-    if (rig.head) rig.head.rotation.z = Math.sin(elapsed * 14) * 0.14;
+    // Animação padronizada "Vitória": braços erguidos em V e pulo rítmico suave (sem tremor lateral)
+    const hop = Math.abs(Math.sin(elapsed * 3.6)) * 0.22;
+    rig.group.position.x = rig.basePosition.x;
+    rig.group.position.y = rig.basePosition.y + hop;
+    const wave = Math.sin(elapsed * 4.5) * 0.1;
+    if (rig.leftArm) {
+      rig.leftArm.rotation.x = -Math.PI * 0.88 + wave;
+      rig.leftArm.rotation.z = -0.22;
+    }
+    if (rig.rightArm) {
+      rig.rightArm.rotation.x = -Math.PI * 0.88 - wave;
+      rig.rightArm.rotation.z = 0.22;
+    }
+    if (rig.leftLeg) rig.leftLeg.rotation.x = Math.sin(elapsed * 3.6) * 0.15;
+    if (rig.rightLeg) rig.rightLeg.rotation.x = -Math.sin(elapsed * 3.6) * 0.15;
+    if (rig.head) rig.head.rotation.set(-0.08, Math.sin(elapsed * 2.2) * 0.08, 0);
+  } else if (rig.state === 'sleep') {
+    rig.group.position.x = rig.basePosition.x;
+    rig.group.position.y = rig.basePosition.y + Math.sin(elapsed * 1.4) * 0.02;
+    if (rig.head) rig.head.rotation.set(0.45 + Math.sin(elapsed * 1.4) * 0.08, 0, 0.15);
+    if (rig.leftArm) { rig.leftArm.rotation.x = 0.15; rig.leftArm.rotation.z = 0; }
+    if (rig.rightArm) { rig.rightArm.rotation.x = 0.15; rig.rightArm.rotation.z = 0; }
+  } else if (rig.state === 'impatient') {
+    rig.group.position.x = rig.basePosition.x;
+    rig.group.position.y = rig.basePosition.y;
+    if (rig.head) rig.head.rotation.set(0, Math.sin(elapsed * 8) * 0.22, 0);
+    if (rig.leftArm) { rig.leftArm.rotation.x = -0.45; rig.leftArm.rotation.z = -0.35; }
+    if (rig.rightArm) { rig.rightArm.rotation.x = -0.45; rig.rightArm.rotation.z = 0.35; }
+    if (rig.rightLeg) rig.rightLeg.rotation.x = Math.abs(Math.sin(elapsed * 10)) * 0.22;
+  } else if (rig.state === 'play') {
+    // Brincando / pulando corda no lugar enquanto espera
+    const jump = Math.abs(Math.sin(elapsed * 6.5)) * 0.28;
+    rig.group.position.x = rig.basePosition.x;
+    rig.group.position.y = rig.basePosition.y + jump;
+    if (rig.leftArm) { rig.leftArm.rotation.x = -elapsed * 5.5; rig.leftArm.rotation.z = -0.2; }
+    if (rig.rightArm) { rig.rightArm.rotation.x = -elapsed * 5.5; rig.rightArm.rotation.z = 0.2; }
+    if (rig.leftLeg) rig.leftLeg.rotation.x = 0.18;
+    if (rig.rightLeg) rig.rightLeg.rotation.x = 0.18;
+  } else if (rig.state === 'watch') {
+    // Olhando o relógio no pulso
+    rig.group.position.x = rig.basePosition.x;
+    rig.group.position.y = rig.basePosition.y;
+    if (rig.rightArm) { rig.rightArm.rotation.x = -1.25; rig.rightArm.rotation.z = 0.35; }
+    if (rig.leftArm) { rig.leftArm.rotation.x = 0; rig.leftArm.rotation.z = 0; }
+    if (rig.head) rig.head.rotation.set(0.32, -0.25, 0);
   } else if (rig.state === 'stunned') {
     rig.group.position.x = rig.basePosition.x + Math.sin(elapsed * 32) * 0.07;
     rig.group.position.y = rig.basePosition.y;
@@ -431,8 +535,8 @@ export function updateAvatarRigAnimation(rig: ThreeAvatarRig, dt: number, elapse
     rig.group.position.y = rig.basePosition.y + Math.sin(elapsed * 2.2) * 0.025;
     if (rig.leftLeg) rig.leftLeg.rotation.x = 0;
     if (rig.rightLeg) rig.rightLeg.rotation.x = 0;
-    if (rig.leftArm) rig.leftArm.rotation.x = Math.sin(elapsed * 2) * 0.06;
-    if (rig.rightArm) rig.rightArm.rotation.x = -Math.sin(elapsed * 2) * 0.06;
+    if (rig.leftArm) { rig.leftArm.rotation.x = Math.sin(elapsed * 2) * 0.06; rig.leftArm.rotation.z = 0; }
+    if (rig.rightArm) { rig.rightArm.rotation.x = -Math.sin(elapsed * 2) * 0.06; rig.rightArm.rotation.z = 0; }
     if (rig.head) rig.head.rotation.set(0, Math.sin(elapsed * 1.1) * 0.06, 0);
   }
 }
