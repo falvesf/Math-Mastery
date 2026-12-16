@@ -1495,13 +1495,13 @@ export default function Rubik3DGame({
         {/* Cronômetro + Modo Tutorial/Valendo */}
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           {!(mode === 'play' && (scrambled || timerRunning)) && (
-            <>
+            <div key="top-mode-buttons" style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
               <button
                 onClick={() => { setMode('tutorial'); setTimerRunning(false); }}
                 className="login-btn"
                 style={{ padding: '0.5rem 0.9rem', background: mode === 'tutorial' ? '#eab308' : 'rgba(15,23,42,0.88)', color: mode === 'tutorial' ? '#000' : '#fbbf24', border: '1px solid rgba(251,191,36,0.45)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
               >
-                <BookOpen size={15} /> Tutorial
+                <BookOpen size={15} /> <span>Tutorial</span>
               </button>
               <button
                 onClick={() => {
@@ -1513,9 +1513,9 @@ export default function Rubik3DGame({
                 className="login-btn"
                 style={{ padding: '0.5rem 0.9rem', background: mode === 'play' ? '#22c55e' : 'rgba(15,23,42,0.88)', color: mode === 'play' ? '#000' : '#4ade80', border: '1px solid rgba(34,197,94,0.45)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
               >
-                <Play size={15} /> Jogar Valendo
+                <Play size={15} /> <span>Jogar Valendo</span>
               </button>
-            </>
+            </div>
           )}
           {hasMusic && (
             <button onClick={toggleMute} className="login-btn" style={{ padding: '0.5rem 0.75rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: muted ? '#94a3b8' : '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.3rem' }} title={muted ? 'Ativar música' : 'Silenciar música'}>
@@ -1539,28 +1539,28 @@ export default function Rubik3DGame({
 
       {/* Painel do Tutorial */}
       {mode === 'tutorial' && (
-        <div className="glass-panel" style={{ position: 'fixed', left: '16px', bottom: '84px', maxWidth: '390px', padding: '1rem', border: '1px solid rgba(251,191,36,0.5)', background: 'rgba(15,23,42,0.92)', zIndex: 12 }}>
+        <div key={`tutorial-panel-${category}`} className="glass-panel" style={{ position: 'fixed', left: '16px', bottom: '84px', maxWidth: '390px', padding: '1rem', border: '1px solid rgba(251,191,36,0.5)', background: 'rgba(15,23,42,0.92)', zIndex: 12 }}>
           <div style={{ fontSize: '0.75rem', color: '#fbbf24', fontWeight: 'bold' }}>
-            TUTORIAL {category.toUpperCase()} • PASSO {tutStep + 1} DE {steps.length}
+            <span>TUTORIAL {category.toUpperCase()} • PASSO {tutStep + 1} DE {steps.length}</span>
           </div>
-          <h4 style={{ margin: '0.25rem 0 0.4rem 0', color: '#fff' }}>{currentStep.title}</h4>
-          <p style={{ margin: 0, fontSize: '0.84rem', color: '#cbd5e1', lineHeight: 1.45 }}>{currentStep.text}</p>
+          <h4 style={{ margin: '0.25rem 0 0.4rem 0', color: '#fff' }}><span>{currentStep.title}</span></h4>
+          <p style={{ margin: 0, fontSize: '0.84rem', color: '#cbd5e1', lineHeight: 1.45 }}><span>{currentStep.text}</span></p>
           <div style={{ display: 'flex', gap: '0.45rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
-            <button disabled={tutStep === 0} onClick={() => setTutStep(s => s - 1)} className="login-btn" style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem' }}>
-              <ChevronLeft size={14} /> Anterior
+            <button key="btn-prev" disabled={tutStep === 0} onClick={() => setTutStep(s => Math.max(0, s - 1))} className="login-btn" style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem' }}>
+              <ChevronLeft size={14} /> <span>Anterior</span>
             </button>
             {currentStep.suggestedMove && (
-              <button onClick={() => executeMove(currentStep.suggestedMove!, false)} className="login-btn" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', background: '#eab308', color: '#000', fontWeight: 'bold', border: 'none' }}>
-                Testar {currentStep.suggestedMove}
+              <button key={`btn-test-${tutStep}`} onClick={() => executeMove(currentStep.suggestedMove!, false)} className="login-btn" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', background: '#eab308', color: '#000', fontWeight: 'bold', border: 'none' }}>
+                <span>Testar {currentStep.suggestedMove}</span>
               </button>
             )}
             {tutStep < steps.length - 1 ? (
-              <button onClick={() => setTutStep(s => s + 1)} className="login-btn" style={{ padding: '0.4rem 0.7rem', fontSize: '0.8rem', marginLeft: 'auto' }}>
-                Próximo <ChevronRight size={14} />
+              <button key="btn-next" onClick={() => setTutStep(s => Math.min(steps.length - 1, s + 1))} className="login-btn" style={{ padding: '0.4rem 0.7rem', fontSize: '0.8rem', marginLeft: 'auto' }}>
+                <span>Próximo</span> <ChevronRight size={14} />
               </button>
             ) : (
-              <button onClick={() => { setMode('play'); handleScramble(); }} className="login-btn" style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem', background: '#22c55e', color: '#000', fontWeight: 'bold', border: 'none', marginLeft: 'auto' }}>
-                Ir para o Desafio!
+              <button key="btn-finish" onClick={() => { setMode('play'); handleScramble(); }} className="login-btn" style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem', background: '#22c55e', color: '#000', fontWeight: 'bold', border: 'none', marginLeft: 'auto' }}>
+                <span>Ir para o Desafio!</span>
               </button>
             )}
           </div>
@@ -1576,16 +1576,16 @@ export default function Rubik3DGame({
       {/* Controles de Rotação na Base */}
       <div style={{ position: 'fixed', bottom: '14px', left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '94vw', padding: '0.55rem 0.85rem', borderRadius: '14px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.16)', zIndex: 12 }}>
         {mode === 'play' && (
-          <>
+          <div key="play-action-buttons" style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
             {!scrambled && (
-              <button onClick={handleScramble} className="login-btn" style={{ padding: '0.4rem 0.75rem', background: '#a855f7', color: '#fff', fontWeight: 'bold', border: 'none', display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.82rem' }}>
-                <Shuffle size={14} /> Embaralhar
+              <button key="btn-scramble" onClick={handleScramble} className="login-btn" style={{ padding: '0.4rem 0.75rem', background: '#a855f7', color: '#fff', fontWeight: 'bold', border: 'none', display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.82rem' }}>
+                <Shuffle size={14} /> <span>Embaralhar</span>
               </button>
             )}
-            <button onClick={handleSolveInstantReset} className="login-btn" style={{ padding: '0.4rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-              <RotateCcw size={14} /> Zerar
+            <button key="btn-reset" onClick={handleSolveInstantReset} className="login-btn" style={{ padding: '0.4rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+              <RotateCcw size={14} /> <span>Zerar</span>
             </button>
-          </>
+          </div>
         )}
         <button
           type="button"
