@@ -130,10 +130,27 @@ function isChanceCardLucky(card: ChanceCard): boolean {
   return card.delta >= 0;
 }
 
+function randomInt(maxExclusive: number): number {
+  if (maxExclusive <= 1) return 0;
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    const buf = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;
+    while (true) {
+      window.crypto.getRandomValues(buf);
+      if (buf[0] < limit) return buf[0] % maxExclusive;
+    }
+  }
+  return Math.floor(Math.random() * maxExclusive);
+}
+
+function rollFairDie(): number {
+  return 1 + randomInt(6);
+}
+
 function createShuffledDeck(): ChanceCard[] {
   const copy = [...CHANCE_CARDS];
   for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = randomInt(i + 1);
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
@@ -776,14 +793,14 @@ function PlayerFaceBadge({
               />
             </div>
           ) : (
-            <div style={{ transform: 'scale(1.85) translateY(20%)', transformOrigin: 'center center' }}>
+            <div style={{ transform: 'scale(1.75)', transformOrigin: 'center 26%' }}>
               <AvatarCharacter config={cfg} size={42} interactive={false} expression={expr} animation={animName} />
             </div>
           )
         ) : photoURL && !cfg.customModelUrl && !cfg.skinColor ? (
           <img src={photoURL} alt={player.name} style={{ width: 42, height: 42, objectFit: 'cover' }} />
         ) : (
-          <div style={{ transform: 'scale(1.85) translateY(20%)', transformOrigin: 'center center' }}>
+          <div style={{ transform: 'scale(1.75)', transformOrigin: 'center 26%' }}>
             <AvatarCharacter config={cfg} size={42} interactive={false} expression={expr} animation={animName} />
           </div>
         )}
@@ -963,6 +980,10 @@ export default function BoardMonopoly3DGame({
   } | null>(null);
   const pendingChanceCardRef = useRef(pendingChanceCard);
   pendingChanceCardRef.current = pendingChanceCard;
+  const tilesRef = useRef(tiles);
+  tilesRef.current = tiles;
+  const playersRef = useRef(players);
+  playersRef.current = players;
   const [winner, setWinner] = useState<BoardPlayer | null>(null);
   const [matchStarted, setMatchStarted] = useState(false);
   const [preGameStep, setPreGameStep] = useState<'bills' | 'order'>('bills');
@@ -1550,13 +1571,20 @@ export default function BoardMonopoly3DGame({
     return { tiles: nextTiles, players: nextPlayers, soldNotes };
   };
 
-  const finalizeTurn = (nextTiles: BoardTile[], nextPlayers: BoardPlayer[], log: string, dice: [number, number] = diceValues, keepTurn = false) => {
+  const finalizeTurn = (
+    nextTiles: BoardTile[],
+    nextPlayers: BoardPlayer[],
+    log: string,
+    dice: [number, number] = diceValues,
+    keepTurn = false,
+    skipDebtModal = false
+  ) => {
     let resolvedTiles = nextTiles;
     let resolvedPlayers = nextPlayers;
     let finalLog = log;
 
     const currentPl = resolvedPlayers[turnIndex];
-    if (currentPl && currentPl.money < 0 && !currentPl.isCpu && !pendingDebt) {
+    if (currentPl && currentPl.money < 0 && !currentPl.isCpu && !skipDebtModal && !pendingDebt) {
       const ownsAnything = resolvedTiles.some(t => t.ownerIndex === turnIndex);
       const canBorrow = (currentPl.loanDebt || 0) <= 1000;
       if (ownsAnything || canBorrow) {
@@ -1640,107 +1668,8 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleRollDice = () => {
-    if (rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard) return;
-    const openRankingModal = async () => {
-    setShowRanking(true);
-    const list = await fetchBoardRanking(tenantId);
-    setRankings(list);
-  };
-
-  const chosenBillTotal = Object.entries(billSelection).reduce((sum, [val, cnt]) => sum + Number(val) * cnt, 0);
-
-  const handleRollTurnOrder = () => {
-    if (rollingOrder) return;
-    setRollingOrder(true);
-    setOrderRolls({});
-
-    const usedTotals = new Set<number>();
-    const results: Record<string, { d1: number; d2: number; total: number }> = {};
-
-    players.forEach((pl, idx) => {
-      window.setTimeout(() => {
-        let d1 = 1 + Math.floor(Math.random() * 6);
-        let d2 = 1 + Math.floor(Math.random() * 6);
-        let total = d1 + d2;
-        // Garante desempate limpo para definir 1º, 2º, 3º e 4º
-        let guard = 0;
-        while (usedTotals.has(total) && guard < 20) {
-          d1 = 1 + Math.floor(Math.random() * 6);
-          d2 = 1 + Math.floor(Math.random() * 6);
-          total = d1 + d2;
-          guard += 1;
-        }
-        usedTotals.add(total);
-        results[pl.id] = { d1, d2, total };
-        diceTargetRef.current = [d1, d2];
-        setDiceValues([d1, d2]);
-        setOrderRolls({ ...results });
-        if (idx === players.length - 1) {
-          setRollingOrder(false);
-        }
-      }, idx * 550);
-    });
-  };
-
-  const handleStartMatchWithOrder = () => {
-    const indexed = players.map((pl, idx) => ({
-      pl,
-      origIdx: idx,
-      total: orderRolls[pl.id]?.total ?? 0,
-    }));
-    indexed.sort((a, b) => b.total - a.total);
-    const sortedPlayers = indexed.map(item => item.pl);
-    rigsRef.current = indexed.map(item => rigsRef.current[item.origIdx]);
-    setPlayers(sortedPlayers);
-    setTurnIndex(0);
-    matchStartRef.current = Date.now();
-    setMatchStarted(true);
-    pushLog(`Ordem definida nos dados! ${sortedPlayers[0]?.name} começa jogando.`);
-  };
-
-  const handleRestartMatch = () => {
-    hopQueuesRef.current = [[], [], [], []];
-    hopAnimRef.current = [null, null, null, null];
-    chanceDeckRef.current = createShuffledDeck();
-    const initBills: Record<number, number> = {};
-    STARTING_BILL_PACKET.forEach(p => { initBills[p.value] = p.count; });
-    setBillSelection(initBills);
-    setMyBills(initBills);
-    setTiles(INITIAL_TILES.map(t => ({ ...t })));
-    setPlayers(prev =>
-      prev.map(pl => ({
-        ...pl,
-        money: STARTING_MONEY,
-        position: 0,
-        skipTurns: 0,
-        habeasCorpus: 0,
-        consecutiveDoubles: 0,
-        loanDebt: 0,
-        bankrupt: false,
-      }))
-    );
-    setTurnIndex(0);
-    setDiceValues([1, 1]);
-    setRolling(false);
-    setPendingBuyTile(null);
-    setPendingUpgradeTile(null);
-    setPendingChanceCard(null);
-    setPendingDebt(null);
-    setShowBankModal(false);
-    setShowManageProps(false);
-    setShowRanking(false);
-    setWinner(null);
-    setOrderRolls({});
-    setRollingOrder(false);
-    setPreGameStep('bills');
-    setMatchStarted(false);
-    setElapsedMs(0);
-    matchStartRef.current = null;
-    setActionHistory([]);
-    setEventLog('Role os 2 dados 3D para iniciar!');
-  };
-
-  const activePlayer = players[turnIndex];
+    if (rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
+    const activePlayer = players[turnIndex];
     if (!activePlayer || activePlayer.bankrupt) return;
 
     setRolling(true);
@@ -1761,8 +1690,8 @@ export default function BoardMonopoly3DGame({
       },
     ];
 
-    const d1 = 1 + Math.floor(Math.random() * 6);
-    const d2 = 1 + Math.floor(Math.random() * 6);
+    const d1 = rollFairDie();
+    const d2 = rollFairDie();
     const total = d1 + d2;
     const isDoubles = d1 === d2;
     diceTargetRef.current = [d1, d2];
@@ -1776,9 +1705,10 @@ export default function BoardMonopoly3DGame({
       allowExtraTurn: boolean
     ) => {
       setRolling(false);
+      const latestTiles = tilesRef.current;
       const mover = basePlayers[turnIndex];
-      const newPos = (oldPos + total) % tiles.length;
-      const passedStart = oldPos + total >= tiles.length;
+      const newPos = (oldPos + total) % latestTiles.length;
+      const passedStart = oldPos + total >= latestTiles.length;
       let paidLoanOnStart = 0;
       let nextLoanDebt = mover.loanDebt || 0;
       if (passedStart && nextLoanDebt > 0) {
@@ -1788,8 +1718,8 @@ export default function BoardMonopoly3DGame({
       let newMoney = mover.money + (passedStart ? 200 - paidLoanOnStart : 0);
       let log = `${logPrefix}${passedStart ? ` (passou pelo Início +200${paidLoanOnStart > 0 ? `, -$${paidLoanOnStart} empréstimo` : ''})` : ''}. `;
 
-      const landed = tiles[newPos];
-      let nextTiles = [...tiles];
+      const landed = latestTiles[newPos];
+      let nextTiles = [...latestTiles];
       let nextPlayers = basePlayers.map((p, idx) =>
         idx === turnIndex ? { ...p, position: newPos, money: newMoney, loanDebt: nextLoanDebt, consecutiveDoubles: nextDoublesCount } : p
       );
@@ -1833,17 +1763,23 @@ export default function BoardMonopoly3DGame({
             setEventLog(`${log} Caiu em ${landed.name} ($${landed.price}). Deseja adquirir o Título de Posse?`);
             return;
           } else if (mover.isCpu && newMoney >= (landed.price || 0)) {
-            newMoney -= landed.price || 0;
-            nextTiles[newPos] = { ...landed, ownerIndex: turnIndex, houses: 0 };
-            log += `Adquiriu ${landed.name} por $${landed.price}!`;
-            if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
+            const remainingAfterBuy = newMoney - (landed.price || 0);
+            const cpuWantsToBuy = remainingAfterBuy >= 60 || ((landed.price || 0) <= 150 && Math.random() < 0.7);
+            if (cpuWantsToBuy) {
+              newMoney -= landed.price || 0;
+              nextTiles[newPos] = { ...landed, ownerIndex: turnIndex, houses: 0 };
+              log += `Adquiriu ${landed.name} por $${landed.price}!`;
+              if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
+            } else {
+              log += `Decidiu poupar saldo e não comprou ${landed.name}.`;
+            }
           } else {
             log += `Caiu em ${landed.name} (sem saldo para comprar).`;
           }
         } else if (landed.ownerIndex !== turnIndex) {
           let rent = 0;
           if (landed.type === 'company') {
-            const ownerCompanies = tiles.filter(t => t.type === 'company' && t.ownerIndex === landed.ownerIndex).length;
+            const ownerCompanies = latestTiles.filter(t => t.type === 'company' && t.ownerIndex === landed.ownerIndex).length;
             rent = (landed.multiplier || 25) * total * (ownerCompanies >= 2 ? 2 : 1);
             log += `Pagou $${rent} de taxa (${total} nos dados) para ${nextPlayers[landed.ownerIndex].name}!`;
           } else {
@@ -1867,7 +1803,7 @@ export default function BoardMonopoly3DGame({
               setPendingUpgradeTile(landed);
               setEventLog(`${log} Revisitou ${landed.name} (${getBuildingLabel(curLevel)}). Deseja construir ${getBuildingLabel(curLevel + 1)}?`);
               return;
-            } else if (newMoney >= bCost + 100) {
+            } else if (newMoney >= bCost + 180 && Math.random() < 0.8) {
               newMoney -= bCost;
               nextTiles[newPos] = { ...landed, houses: curLevel + 1 };
               log += `Expandiu ${landed.name} para ${getBuildingLabel(curLevel + 1)} (-${bCost})!`;
@@ -1956,7 +1892,7 @@ export default function BoardMonopoly3DGame({
 
     window.setTimeout(() => {
       const normalPrefix = `${activePlayer.name} tirou ${d1} + ${d2} = ${total}${isDoubles ? ' (Dupla!)' : ''}`;
-      resolveLandingOnTile(oldPos, players, normalPrefix, nextDoublesCount, isDoubles);
+      resolveLandingOnTile(oldPos, playersRef.current, normalPrefix, nextDoublesCount, isDoubles);
     }, 1550 + total * 335 + 320);
   };
 
@@ -2079,66 +2015,83 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleSellPropertyToBank = (tileIndex: number) => {
-    const myIdx = players.findIndex(p => p.id === userData.uid);
+    const curPlayers = playersRef.current;
+    const curTiles = tilesRef.current;
+    const myIdx = curPlayers.findIndex(p => p.id === userData.uid);
     if (myIdx < 0) return;
-    const t = tiles[tileIndex];
+    const arrIdx = curTiles.findIndex(item => item.index === tileIndex);
+    if (arrIdx < 0) return;
+    const t = curTiles[arrIdx];
     if (!t || t.ownerIndex !== myIdx) return;
 
-    const nextTiles = [...tiles];
-    const nextPlayers = players.map(p => ({ ...p }));
+    const nextTiles = [...curTiles];
+    const nextPlayers = curPlayers.map(p => ({ ...p }));
     if ((t.houses || 0) > 0) {
       const refund = Math.round(getBuildCost(t) * 0.5);
       nextPlayers[myIdx].money += refund;
-      nextTiles[tileIndex] = { ...t, houses: (t.houses || 1) - 1 };
+      nextTiles[arrIdx] = { ...t, houses: (t.houses || 1) - 1 };
       pushLog(`Vendeu 1 nível de construção de ${t.name} ao banco (+$${refund}).`);
     } else {
       const refund = Math.round((t.price || 100) * 0.75);
       nextPlayers[myIdx].money += refund;
-      nextTiles[tileIndex] = { ...t, ownerIndex: null, houses: 0 };
+      nextTiles[arrIdx] = { ...t, ownerIndex: null, houses: 0 };
       pushLog(`Vendeu ${t.name} ao banco (+$${refund}).`);
     }
+    tilesRef.current = nextTiles;
+    playersRef.current = nextPlayers;
     setTiles(nextTiles);
     setPlayers(nextPlayers);
   };
 
   const handleTakeBankLoan = (amount: number) => {
-    const myIdx = players.findIndex(p => p.id === userData.uid);
+    const curPlayers = playersRef.current;
+    const myIdx = curPlayers.findIndex(p => p.id === userData.uid);
     if (myIdx < 0) return;
-    const me = players[myIdx];
+    const me = curPlayers[myIdx];
     const withInterest = Math.round(amount * 1.25);
     if ((me.loanDebt || 0) + withInterest > 1250) return;
-    setPlayers(prev =>
-      prev.map((p, idx) =>
-        idx === myIdx ? { ...p, money: p.money + amount, loanDebt: (p.loanDebt || 0) + withInterest } : p
-      )
+    const nextPlayers = curPlayers.map((p, idx) =>
+      idx === myIdx ? { ...p, money: p.money + amount, loanDebt: (p.loanDebt || 0) + withInterest } : p
     );
+    playersRef.current = nextPlayers;
+    setPlayers(nextPlayers);
     pushLog(`${me.name} pegou empréstimo de $${amount} no Banco (dívida +$${withInterest} c/ 25% juros).`);
   };
 
   const handleRepayBankLoan = (payAmount: number) => {
-    const myIdx = players.findIndex(p => p.id === userData.uid);
+    const curPlayers = playersRef.current;
+    const myIdx = curPlayers.findIndex(p => p.id === userData.uid);
     if (myIdx < 0) return;
-    const me = players[myIdx];
+    const me = curPlayers[myIdx];
     const actual = Math.min(payAmount, me.loanDebt || 0, Math.max(0, me.money));
     if (actual <= 0) return;
-    setPlayers(prev =>
-      prev.map((p, idx) =>
-        idx === myIdx ? { ...p, money: p.money - actual, loanDebt: (p.loanDebt || 0) - actual } : p
-      )
+    const nextPlayers = curPlayers.map((p, idx) =>
+      idx === myIdx ? { ...p, money: p.money - actual, loanDebt: (p.loanDebt || 0) - actual } : p
     );
+    playersRef.current = nextPlayers;
+    setPlayers(nextPlayers);
     pushLog(`${me.name} pagou $${actual} do empréstimo ao Banco!`);
   };
 
   const handleResolvePendingDebt = (declareBankrupt = false) => {
     if (!pendingDebt) return;
     const { log, dice, keepTurn } = pendingDebt;
-    const myIdx = players.findIndex(p => p.id === userData.uid);
-    let nextPlayers = players.map(p => ({ ...p }));
+    const curPlayers = playersRef.current;
+    const curTiles = tilesRef.current;
+    const myIdx = curPlayers.findIndex(p => p.id === userData.uid);
+    let nextPlayers = curPlayers.map(p => ({ ...p }));
     if (declareBankrupt && myIdx >= 0) {
       nextPlayers[myIdx].bankrupt = true;
     }
     setPendingDebt(null);
-    finalizeTurn(tiles, nextPlayers, declareBankrupt ? `${log} — FALIU!` : `${log} (Dívida quitada!)`, dice, declareBankrupt ? false : keepTurn);
+    finalizeTurn(
+      curTiles,
+      nextPlayers,
+      declareBankrupt ? `${log} — FALIU!` : `${log} (Dívida quitada!)`,
+      dice,
+      declareBankrupt ? false : keepTurn,
+      true
+    );
   };
 
   const openRankingModal = async () => {
@@ -2159,14 +2112,14 @@ export default function BoardMonopoly3DGame({
 
     players.forEach((pl, idx) => {
       window.setTimeout(() => {
-        let d1 = 1 + Math.floor(Math.random() * 6);
-        let d2 = 1 + Math.floor(Math.random() * 6);
+        let d1 = rollFairDie();
+        let d2 = rollFairDie();
         let total = d1 + d2;
         // Garante desempate limpo para definir 1º, 2º, 3º e 4º
         let guard = 0;
         while (usedTotals.has(total) && guard < 20) {
-          d1 = 1 + Math.floor(Math.random() * 6);
-          d2 = 1 + Math.floor(Math.random() * 6);
+          d1 = rollFairDie();
+          d2 = rollFairDie();
           total = d1 + d2;
           guard += 1;
         }
