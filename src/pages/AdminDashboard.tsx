@@ -1965,36 +1965,45 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
   };
 
   const handleSaveQuest = async () => {
-    if (!questTitle || !questTitle.trim() || questQuestions.length === 0) {
-      await showAlert("Preencha o título da missão e adicione perguntas!");
+    const selectedGameMode = (questMapConfig as any)?.gameMode || 'rpg';
+    const requiresQuestions = selectedGameMode === 'rpg';
+
+    if (!questTitle || !questTitle.trim() || (requiresQuestions && questQuestions.length === 0)) {
+      await showAlert(
+        requiresQuestions
+          ? "Preencha o título da missão e adicione perguntas!"
+          : "Preencha o título da missão!"
+      );
       return;
     }
 
-    for (let i = 0; i < questQuestions.length; i++) {
-      const q = questQuestions[i];
-      const hasTextOrImage = q.title.trim() !== '' || (q.imageUrl || '').trim() !== '';
-      const filledOptions = q.options.map((opt, idx) => {
-        const isFilled = (opt.text || '').trim() !== '' || (opt.imageUrl || '').trim() !== '';
-        return { idx, isFilled };
-      }).filter(o => o.isFilled);
+    if (requiresQuestions) {
+      for (let i = 0; i < questQuestions.length; i++) {
+        const q = questQuestions[i];
+        const hasTextOrImage = q.title.trim() !== '' || (q.imageUrl || '').trim() !== '';
+        const filledOptions = q.options.map((opt, idx) => {
+          const isFilled = (opt.text || '').trim() !== '' || (opt.imageUrl || '').trim() !== '';
+          return { idx, isFilled };
+        }).filter(o => o.isFilled);
 
-      if (!hasTextOrImage) {
-        await showAlert(`A Pergunta ${i + 1} precisa ter o título preenchido ou uma imagem.`);
-        return;
+        if (!hasTextOrImage) {
+          await showAlert(`A Pergunta ${i + 1} precisa ter o título preenchido ou uma imagem.`);
+          return;
+        }
+        if (filledOptions.length < 2) {
+          await showAlert(`A Pergunta ${i + 1} precisa ter pelo menos 2 alternativas preenchidas.`);
+          return;
+        }
+        if (!filledOptions.some(o => o.idx === q.correctIndex)) {
+          await showAlert(`A resposta correta da Pergunta ${i + 1} aponta para uma alternativa vazia.`);
+          return;
+        }
       }
-      if (filledOptions.length < 2) {
-        await showAlert(`A Pergunta ${i + 1} precisa ter pelo menos 2 alternativas preenchidas.`);
-        return;
-      }
-      if (!filledOptions.some(o => o.idx === q.correctIndex)) {
-        await showAlert(`A resposta correta da Pergunta ${i + 1} aponta para uma alternativa vazia.`);
-        return;
-      }
+
+      // Perguntas digitadas manualmente (sem vínculo com o banco) vão para o banco global
+      // de perguntas. Importações NÃO duplicam. (Fire-and-forget, não bloqueia o save)
+      questQuestions.forEach((q, index) => { saveQuestionToBank(q, index); });
     }
-
-    // Perguntas digitadas manualmente (sem vínculo com o banco) vão para o banco global
-    // de perguntas. Importações NÃO duplicam. (Fire-and-forget, não bloqueia o save)
-    questQuestions.forEach((q, index) => { saveQuestionToBank(q, index); });
 
     if (questChestConfig?.itemIds) {
       const ids = questChestConfig.itemIds.filter(id => id.trim() !== '');
@@ -2014,7 +2023,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
       baseXp: parseInt(questXp) || 0,
       allowRetries: questRetries,
       xpPenaltyPerRetry: questRetries ? (parseInt(questPenalty) || 0) : 0,
-      questions: questQuestions,
+      questions: requiresQuestions ? questQuestions : [],
       monsterName: questMonsterName,
       monsterAvatarConfig: questMonsterConfig || undefined,
       monsterModelUrl: questMonsterModelUrl,
