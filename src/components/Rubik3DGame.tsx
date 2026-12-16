@@ -485,16 +485,17 @@ export default function Rubik3DGame({
     const prime = move.includes("'");
     if (category === 'pyraminx') {
       const axes = getPyraminxAxes();
-      const upper = base.toUpperCase() as keyof typeof axes | 'Y';
-      if (upper === 'Y') {
-        const axis = axes.U.clone();
+      const upper = base.toUpperCase();
+      if (upper === 'Y' || /^Y[URLB]$/.test(upper)) {
+        const key = (upper === 'Y' ? 'U' : upper.slice(1)) as keyof typeof axes;
+        const axis = (axes[key] || axes.U).clone();
         const angle = ((2 * Math.PI) / 3) * (prime ? 1 : -1);
         const R = unitSize * 1.75;
         const selected = puzzle.cubies.filter(c => c.mesh.position.dot(axis) < 0.05 * R);
         return { axis, angle, selected };
       }
       const isTipOnly = base === base.toLowerCase() && base !== upper;
-      const axis = (axes[upper] || axes.U).clone();
+      const axis = (axes[upper as keyof typeof axes] || axes.U).clone();
       const angle = ((2 * Math.PI) / 3) * (prime ? 1 : -1);
       const R = unitSize * 1.75;
       const threshold = isTipOnly ? 0.45 * R : 0.1 * R;
@@ -788,7 +789,6 @@ export default function Rubik3DGame({
         (Object.keys(axes) as (keyof typeof axes)[]).forEach(k => {
           const ax = axes[k];
           if (Math.abs(ax.dot(faceNormalLocal)) > 0.85) return;
-          if (hitLocalPos.dot(ax) < 0.05 * R) return;
           const tangentLocal = new THREE.Vector3().crossVectors(ax, faceNormalLocal);
           if (tangentLocal.lengthSq() < 0.01) return;
           tangentLocal.normalize();
@@ -797,26 +797,15 @@ export default function Rubik3DGame({
           const align = swipe2D.dot(tangentScreen.normalize());
           if (Math.abs(align) > Math.abs(bestAlign)) {
             bestAlign = align;
-            const isTip = hitLocalPos.dot(ax) > 0.42 * R;
-            bestMoveBase = isTip ? k.toLowerCase() : k;
-          }
-        });
-
-        // Se tocou na base do Pyraminx (camada inferior oposta ao topo U), permite girar a base na horizontal
-        if (hitLocalPos.dot(axes.U) < 0.05 * R && Math.abs(axes.U.dot(faceNormalLocal)) <= 0.85) {
-          const baseTan = new THREE.Vector3().crossVectors(axes.U, faceNormalLocal);
-          if (baseTan.lengthSq() >= 0.01) {
-            baseTan.normalize();
-            const baseScreen = projectVecToScreen(worldOrigin, baseTan.clone().applyQuaternion(rootQuat));
-            if (baseScreen.lengthSq() >= 1e-4) {
-              const alignBase = swipe2D.dot(baseScreen.normalize());
-              if (Math.abs(alignBase) > Math.abs(bestAlign)) {
-                bestAlign = alignBase;
-                bestMoveBase = 'Y';
-              }
+            const d = hitLocalPos.dot(ax);
+            if (d >= 0.05 * R) {
+              bestMoveBase = d > 0.42 * R ? k.toLowerCase() : k;
+            } else {
+              // Camada oposta (base plana), independente de qual lado do Pyraminx está virado para cima/baixo
+              bestMoveBase = k === 'U' ? 'Y' : `Y${k}`;
             }
           }
-        }
+        });
 
         if (!bestMoveBase || Math.abs(bestAlign) < 0.15) return null;
         return bestAlign >= 0 ? `${bestMoveBase}'` : bestMoveBase;
