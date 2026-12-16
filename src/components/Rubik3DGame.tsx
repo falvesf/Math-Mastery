@@ -474,10 +474,13 @@ export default function Rubik3DGame({
     const prime = move.includes("'");
     if (category === 'pyraminx') {
       const axes = getPyraminxAxes();
-      const axis = (axes[base as keyof typeof axes] || axes.U).clone();
+      const upper = base.toUpperCase() as keyof typeof axes;
+      const isTipOnly = base === base.toLowerCase() && base !== upper;
+      const axis = (axes[upper] || axes.U).clone();
       const angle = ((2 * Math.PI) / 3) * (prime ? 1 : -1);
       const R = unitSize * 1.75;
-      const selected = puzzle.cubies.filter(c => c.mesh.position.dot(axis) > 0.1 * R);
+      const threshold = isTipOnly ? 0.45 * R : 0.1 * R;
+      const selected = puzzle.cubies.filter(c => c.mesh.position.dot(axis) > threshold);
       return { axis, angle, selected };
     }
 
@@ -739,23 +742,31 @@ export default function Rubik3DGame({
 
       if (category === 'pyraminx') {
         const axes = getPyraminxAxes();
-        let bestKey: keyof typeof axes = 'U';
-        let bestDot = -Infinity;
+        const R = MAIN_UNIT * 1.75;
+        let bestKey: keyof typeof axes | null = null;
+        let bestAlign = 0;
+
         (Object.keys(axes) as (keyof typeof axes)[]).forEach(k => {
-          const d = hitLocalPos.dot(axes[k]);
-          if (d > bestDot) {
-            bestDot = d;
+          const ax = axes[k];
+          // Ignora o eixo perpendicular à face tocada ou que não contém a peça tocada
+          if (Math.abs(ax.dot(faceNormalLocal)) > 0.85) return;
+          if (hitLocalPos.dot(ax) < 0.05 * R) return;
+          const tangentLocal = new THREE.Vector3().crossVectors(ax, faceNormalLocal);
+          if (tangentLocal.lengthSq() < 0.01) return;
+          tangentLocal.normalize();
+          const tangentScreen = projectVecToScreen(worldOrigin, tangentLocal.clone().applyQuaternion(rootQuat));
+          if (tangentScreen.lengthSq() < 1e-4) return;
+          const align = swipe2D.dot(tangentScreen.normalize());
+          if (Math.abs(align) > Math.abs(bestAlign)) {
+            bestAlign = align;
             bestKey = k;
           }
         });
-        const rotAxisLocal = axes[bestKey];
-        const tangentLocal = new THREE.Vector3().crossVectors(rotAxisLocal, faceNormalLocal);
-        if (tangentLocal.lengthSq() < 0.01) return null;
-        tangentLocal.normalize();
-        const tangentScreen = projectVecToScreen(worldOrigin, tangentLocal.clone().applyQuaternion(rootQuat));
-        if (tangentScreen.lengthSq() < 1e-4) return null;
-        const align = swipe2D.dot(tangentScreen.normalize());
-        return align >= 0 ? `${bestKey}'` : bestKey;
+
+        if (!bestKey || Math.abs(bestAlign) < 0.15) return null;
+        const isTip = hitLocalPos.dot(axes[bestKey]) > 0.42 * R;
+        const letter = isTip ? bestKey.toLowerCase() : bestKey;
+        return bestAlign >= 0 ? `${letter}'` : letter;
       }
 
       // 3x3 e 2x2: identifica eixo tangente na face mais alinhado ao gesto do usuário
@@ -1365,7 +1376,7 @@ export default function Rubik3DGame({
   const moveButtons = useMemo(
     () =>
       category === 'pyraminx'
-        ? ['U', "U'", 'R', "R'", 'L', "L'", 'B', "B'"]
+        ? ['U', "U'", 'R', "R'", 'L', "L'", 'B', "B'", 'u', "u'", 'r', "r'", 'l', "l'", 'b', "b'"]
         : ['R', "R'", 'L', "L'", 'U', "U'", 'D', "D'", 'F', "F'", 'B', "B'"],
     [category]
   );
