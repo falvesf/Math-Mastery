@@ -103,7 +103,7 @@ const TUTORIALS: Record<RubikCategory, TutorialStep[]> = {
     },
     {
       title: '2. Alinhando os Centros da Base',
-      text: 'Primeiro gire os vértices para juntar os 3 centros da mesma cor na face inferior.',
+      text: 'Cada face tem uma cor fixa (Frente=Verde, Esq=Vermelho, Dir=Azul, Base=Amarelo). A ponta do topo nunca tem Amarelo! Alinhe primeiro os centros e pontas de cada face.',
       suggestedMove: 'R',
       axisHint: 'R',
     },
@@ -1434,7 +1434,7 @@ export default function Rubik3DGame({
   const moveButtons = useMemo(
     () =>
       category === 'pyraminx'
-        ? ['U', "U'", 'R', "R'", 'L', "L'", 'B', "B'", 'u', "u'", 'r', "r'", 'l', "l'", 'b', "b'"]
+        ? ['U', "U'", 'R', "R'", 'L', "L'", 'B', "B'", 'Y', "Y'", 'u', "u'", 'r', "r'", 'l', "l'", 'b', "b'"]
         : ['R', "R'", 'L', "L'", 'U', "U'", 'D', "D'", 'F', "F'", 'B', "B'"],
     [category]
   );
