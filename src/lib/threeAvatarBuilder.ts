@@ -357,7 +357,8 @@ export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 
           : typeof cfg.modelRotationY === 'number'
           ? cfg.modelRotationY
           : Math.PI;
-      model.rotation.y = faceOffset;
+      const customRotRad = (Number(cfg.customRotY) || 0) * (Math.PI / 180);
+      model.rotation.y = faceOffset + customRotRad;
       fitToTargetHeight(model, targetHeight);
       const group = new THREE.Group();
       group.add(model);

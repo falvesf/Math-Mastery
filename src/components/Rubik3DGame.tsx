@@ -393,6 +393,7 @@ export default function Rubik3DGame({
   const miniPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
   const oppMainPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
   const oppMiniPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
+  const oppStandRef = useRef<THREE.Mesh | null>(null);
   const arrowRef = useRef<THREE.ArrowHelper | null>(null);
   const p1RigRef = useRef<ThreeAvatarRig | null>(null);
   const p2RigRef = useRef<ThreeAvatarRig | null>(null);
@@ -810,18 +811,30 @@ export default function Rubik3DGame({
         mRig.group.rotation.y = -Math.PI / 5;
         mRig.group.visible = playStateRef.current.mode === 'play';
         if (!mRig.rightArm) {
-          // Monstro sem braços articulados (ex: Slime ou GLB sem ossos): apoia o mini cubo em um pedestal à frente
-          oppMiniPuzzle.root.position.set(0, 0.72, 1.32);
+          // Monstro sem braços articulados (ex: Slime ou GLB sem ossos):
+          // apoia o mini cubo em um pedestal FIXO no chão da cena (não dentro de mRig.group) para não pular na comemoração
+          const dist = 1.32;
+          const rotY = -Math.PI / 5;
+          const px = 4.8 + Math.sin(rotY) * dist;
+          const pz = 0.4 + Math.cos(rotY) * dist;
           const stand = new THREE.Mesh(
             new THREE.CylinderGeometry(0.14, 0.22, 0.48, 12),
             new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.7 })
           );
-          stand.position.set(0, 0.24, 1.32);
-          mRig.group.add(stand);
+          stand.position.set(px, -1.2 + 0.24, pz);
+          stand.visible = playStateRef.current.mode === 'play';
+          scene.add(stand);
+          oppStandRef.current = stand;
+
+          oppMiniPuzzle.root.position.set(px, -1.2 + 0.72, pz);
+          oppMiniPuzzle.root.rotation.set(0.22, rotY + 0.25, 0);
+          oppMiniPuzzle.root.visible = playStateRef.current.mode === 'play';
+          scene.add(oppMiniPuzzle.root);
+        } else {
+          if (mRig.leftArm) { mRig.leftArm.rotation.x = -1.05; mRig.leftArm.rotation.z = -0.38; }
+          if (mRig.rightArm) { mRig.rightArm.rotation.x = -1.05; mRig.rightArm.rotation.z = 0.38; }
+          mRig.group.add(oppMiniPuzzle.root);
         }
-        if (mRig.leftArm) { mRig.leftArm.rotation.x = -1.05; mRig.leftArm.rotation.z = -0.38; }
-        if (mRig.rightArm) { mRig.rightArm.rotation.x = -1.05; mRig.rightArm.rotation.z = 0.38; }
-        mRig.group.add(oppMiniPuzzle.root);
         const l2 = createFloatingLabelSprite(monsters[0].name, undefined, '#f87171');
         l2.position.set(4.8, 1.55, 0.4);
         l2.visible = playStateRef.current.mode === 'play';
@@ -1054,6 +1067,8 @@ export default function Rubik3DGame({
       if (mainP) mainP.root.position.set(0, 0.5, 0);
       if (oppP) oppP.root.visible = false;
       if (p2) p2.group.visible = isPvp;
+      if (oppStandRef.current) oppStandRef.current.visible = false;
+      if (oppMiniPuzzleRef.current) oppMiniPuzzleRef.current.root.visible = isPvp;
       if (p2LabelRef.current) p2LabelRef.current.visible = isPvp;
       if (p2ShadowRef.current) p2ShadowRef.current.visible = isPvp;
       if (cam) { cam.position.set(0, 1.8, 7.6); cam.lookAt(0, 0.35, 0); }
@@ -1061,6 +1076,8 @@ export default function Rubik3DGame({
       if (mainP) mainP.root.position.set(-2.15, 0.5, 0);
       if (oppP) oppP.root.visible = true;
       if (p2) p2.group.visible = true;
+      if (oppStandRef.current) oppStandRef.current.visible = true;
+      if (oppMiniPuzzleRef.current) oppMiniPuzzleRef.current.root.visible = true;
       if (p2LabelRef.current) p2LabelRef.current.visible = true;
       if (p2ShadowRef.current) p2ShadowRef.current.visible = true;
       if (cam) { cam.position.set(0, 2.0, 9.2); cam.lookAt(0, 0.35, 0); }
