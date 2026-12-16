@@ -272,8 +272,13 @@ export async function fetchMissionOrRandomMonsters(questId?: string | null, coun
       const match = pool.find(
         p => (qm.config?.presetSkinId && p.id === qm.config.presetSkinId) || p.name.toLowerCase() === qm.name.toLowerCase()
       );
-      if (match?.config?.modelForward) {
-        qm.config = { ...qm.config, modelForward: match.config.modelForward };
+      if (match?.config) {
+        qm.config = {
+          ...qm.config,
+          ...(match.config.modelForward !== undefined ? { modelForward: match.config.modelForward } : {}),
+          ...(match.config.customRotY !== undefined ? { customRotY: match.config.customRotY } : {}),
+          ...(match.config.modelRotationY !== undefined ? { modelRotationY: match.config.modelRotationY } : {}),
+        };
       }
     }
 
