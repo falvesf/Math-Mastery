@@ -2120,12 +2120,12 @@ export default function BoardMonopoly3DGame({
                       const modelUrl = cfg.customModelUrl || '';
                       const skinUrl = [cfg.customSkinUrl, cfg.modelTextureUrl].find((u: any) => u && !isModelFile(u)) || '';
                       return (
-                        <div key={pl.id} style={{ padding: '0.55rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.78)', border: roll && rankIdx === 0 ? '1.5px solid #fbbf24' : '1px solid rgba(255,255,255,0.12)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                            <span style={{ fontWeight: 900, color: roll ? (rankIdx === 0 ? '#fbbf24' : '#94a3b8') : '#64748b', width: '26px', textAlign: 'left' }}>
+                        <div key={pl.id} style={{ padding: '0.5rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.78)', border: roll && rankIdx === 0 ? '1.5px solid #fbbf24' : '1px solid rgba(255,255,255,0.12)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
+                            <span style={{ fontWeight: 900, color: roll ? (rankIdx === 0 ? '#fbbf24' : '#94a3b8') : '#64748b', width: '26px', textAlign: 'left', flexShrink: 0 }}>
                               {roll ? `${rankIdx + 1}º` : '—'}
                             </span>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.2rem' }}>
+                            <div style={{ width: 46, height: 46, borderRadius: 8, overflow: 'hidden', background: 'rgba(255,255,255,0.06)', border: `1px solid ${pl.shirtColor}88`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                               {pl.isCpu ? (
                                 modelUrl || skinUrl ? (
                                   <MonsterThumb
@@ -2135,24 +2135,22 @@ export default function BoardMonopoly3DGame({
                                     slim={cfg.gender === 'female'}
                                     rotY={cfg.customRotY}
                                     zoom={cfg.customZoom}
-                                    size={44}
+                                    size={46}
                                   />
                                 ) : (
-                                  <div style={{ width: 44, height: 44, borderRadius: 8, overflow: 'hidden', background: 'rgba(255,255,255,0.06)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
-                                    <AvatarCharacter config={cfg} size={56} interactive={false} />
-                                  </div>
+                                  <AvatarCharacter config={cfg} size={44} interactive={false} />
                                 )
                               ) : userData.photoURL && !cfg.customModelUrl && !cfg.skinColor ? (
-                                <img src={userData.photoURL} alt={pl.name} style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover' }} />
+                                <img src={userData.photoURL} alt={pl.name} style={{ width: 46, height: 46, objectFit: 'cover' }} />
                               ) : (
-                                <div style={{ width: 44, height: 44, borderRadius: 8, overflow: 'hidden', background: 'rgba(255,255,255,0.06)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
-                                  <AvatarCharacter config={cfg} size={56} interactive={false} />
-                                </div>
+                                <AvatarCharacter config={cfg} size={44} interactive={false} />
                               )}
-                              <strong style={{ fontSize: '0.84rem' }}>{pl.name}</strong>
                             </div>
+                            <strong style={{ fontSize: '0.92rem', textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {pl.name}
+                            </strong>
                           </div>
-                          <span style={{ fontWeight: 800, color: roll ? '#4ade80' : '#64748b', fontSize: '0.88rem' }}>
+                          <span style={{ fontWeight: 800, color: roll ? '#4ade80' : '#64748b', fontSize: '0.88rem', flexShrink: 0 }}>
                             {roll ? `🎲 ${roll.d1} + ${roll.d2} = ${roll.total}` : 'Aguardando...'}
                           </span>
                         </div>
