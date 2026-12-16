@@ -6,7 +6,9 @@ import { fetchRubikRanking, formatStopwatchMs, recordRubikBestTime, type RubikRa
 import {
   THREE,
   buildSingleSceneAvatar,
+  createFloatingLabelSprite,
   fetchMissionOrRandomMonsters,
+  formatAvatarDisplayName,
   loadMonsterRig,
   loadRealPlayerAvatarRig,
   triggerAvatarState,
@@ -383,6 +385,9 @@ export default function Rubik3DGame({
   const arrowRef = useRef<THREE.ArrowHelper | null>(null);
   const p1RigRef = useRef<ThreeAvatarRig | null>(null);
   const p2RigRef = useRef<ThreeAvatarRig | null>(null);
+  const p1LabelRef = useRef<THREE.Sprite | null>(null);
+  const p2LabelRef = useRef<THREE.Sprite | null>(null);
+  const p2ShadowRef = useRef<THREE.Mesh | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const [cpuMonsterName, setCpuMonsterName] = useState<string>('Monstro');
   const oppSolutionRef = useRef<string[]>([]);
@@ -633,13 +638,15 @@ export default function Rubik3DGame({
       const dx = e.clientX - lastPt.x;
       const dy = e.clientY - lastPt.y;
       lastPt = { x: e.clientX, y: e.clientY };
-      const target =
-        playStateRef.current.mode === 'play' && e.clientX > el.clientWidth / 2 && oppMainPuzzleRef.current
-          ? oppMainPuzzleRef.current.root
-          : mainPuzzleRef.current?.root;
+      const isRightSide = playStateRef.current.mode === 'play' && e.clientX > el.clientWidth / 2 && oppMainPuzzleRef.current;
+      const target = isRightSide ? oppMainPuzzleRef.current!.root : mainPuzzleRef.current?.root;
+      const mirrorMini = isRightSide ? oppMiniPuzzleRef.current?.root : miniPuzzleRef.current?.root;
       if (target) {
         target.rotation.y += dx * 0.011;
         target.rotation.x += dy * 0.011;
+        if (mirrorMini) {
+          mirrorMini.rotation.copy(target.rotation);
+        }
       }
     };
     const onPointerUp = () => { dragging = false; };
@@ -676,26 +683,64 @@ export default function Rubik3DGame({
     scene.add(arrow);
     arrowRef.current = arrow;
 
-    // Avatar Real Jogador 1 (Esquerda) segurando Mini Cubo Espelho com as DUAS mãos!
+    // Avatar Real Jogador 1 (Esquerda) segurando Mini Cubo Espelho com as DUAS mãos fechadas nele!
     let disposed = false;
     const miniPuzzle = buildPuzzleGroup(category, MINI_UNIT);
-    miniPuzzle.root.position.set(0, 1.32, 0.7);
-    miniPuzzle.root.rotation.set(0.25, -0.3, 0);
+    miniPuzzle.root.position.set(0, 1.15, 0.54);
+    miniPuzzle.root.rotation.set(0.22, -0.25, 0);
     miniPuzzleRef.current = miniPuzzle;
 
     const oppMiniPuzzle = buildPuzzleGroup(category, MINI_UNIT);
-    oppMiniPuzzle.root.position.set(0, 1.32, 0.7);
-    oppMiniPuzzle.root.rotation.set(0.25, 0.3, 0);
+    oppMiniPuzzle.root.position.set(0, 1.15, 0.54);
+    oppMiniPuzzle.root.rotation.set(0.22, 0.25, 0);
     oppMiniPuzzleRef.current = oppMiniPuzzle;
+
+    const p1Shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.68, 24),
+      new THREE.MeshBasicMaterial({
+        color: '#000000',
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    p1Shadow.rotation.x = -Math.PI / 2;
+    p1Shadow.position.set(-4.8, -1.19, 0.4);
+    scene.add(p1Shadow);
+
+    const p2Shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.68, 24),
+      new THREE.MeshBasicMaterial({
+        color: '#000000',
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    p2Shadow.rotation.x = -Math.PI / 2;
+    p2Shadow.position.set(4.8, -1.19, 0.4);
+    p2Shadow.visible = playStateRef.current.mode === 'play' || isPvp;
+    scene.add(p2Shadow);
+    p2ShadowRef.current = p2Shadow;
 
     loadRealPlayerAvatarRig(userDataRef.current, 2.25).then(p1Rig => {
       if (disposed) return;
       p1Rig.basePosition.set(-4.8, -1.2, 0.4);
       p1Rig.group.position.copy(p1Rig.basePosition);
       p1Rig.group.rotation.y = Math.PI / 5;
-      if (p1Rig.leftArm) { p1Rig.leftArm.rotation.x = -0.95; p1Rig.leftArm.rotation.z = 0.28; }
-      if (p1Rig.rightArm) { p1Rig.rightArm.rotation.x = -0.95; p1Rig.rightArm.rotation.z = -0.28; }
+      if (p1Rig.leftArm) { p1Rig.leftArm.rotation.x = -1.05; p1Rig.leftArm.rotation.z = -0.38; }
+      if (p1Rig.rightArm) { p1Rig.rightArm.rotation.x = -1.05; p1Rig.rightArm.rotation.z = 0.38; }
       p1Rig.group.add(miniPuzzle.root);
+      const l1 = createFloatingLabelSprite(formatAvatarDisplayName(userDataRef.current), undefined, '#38bdf8');
+      l1.position.set(-4.8, 1.55, 0.4);
+      scene.add(l1);
+      p1LabelRef.current = l1;
       scene.add(p1Rig.group);
       p1RigRef.current = p1Rig;
     });
@@ -706,9 +751,14 @@ export default function Rubik3DGame({
       p2Rig.basePosition.set(4.8, -1.2, 0.4);
       p2Rig.group.position.copy(p2Rig.basePosition);
       p2Rig.group.rotation.y = -Math.PI / 5;
-      if (p2Rig.leftArm) { p2Rig.leftArm.rotation.x = -0.95; p2Rig.leftArm.rotation.z = 0.28; }
-      if (p2Rig.rightArm) { p2Rig.rightArm.rotation.x = -0.95; p2Rig.rightArm.rotation.z = -0.28; }
+      if (p2Rig.leftArm) { p2Rig.leftArm.rotation.x = -1.05; p2Rig.leftArm.rotation.z = -0.38; }
+      if (p2Rig.rightArm) { p2Rig.rightArm.rotation.x = -1.05; p2Rig.rightArm.rotation.z = 0.38; }
       p2Rig.group.add(oppMiniPuzzle.root);
+      const l2 = createFloatingLabelSprite(opponentName || 'Jogador 2', undefined, '#f87171');
+      l2.position.set(4.8, 1.55, 0.4);
+      l2.visible = playStateRef.current.mode === 'play' || isPvp;
+      scene.add(l2);
+      p2LabelRef.current = l2;
       scene.add(p2Rig.group);
       p2RigRef.current = p2Rig;
     } else {
@@ -723,11 +773,23 @@ export default function Rubik3DGame({
         mRig.group.rotation.y = -Math.PI / 5;
         mRig.group.visible = playStateRef.current.mode === 'play';
         if (!mRig.rightArm) {
-          oppMiniPuzzle.root.position.set(0, 1.0, 1.38);
+          // Monstro sem braços articulados (ex: Slime ou GLB sem ossos): apoia o mini cubo em um pedestal à frente
+          oppMiniPuzzle.root.position.set(0, 0.72, 1.32);
+          const stand = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.14, 0.22, 0.48, 12),
+            new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.7 })
+          );
+          stand.position.set(0, 0.24, 1.32);
+          mRig.group.add(stand);
         }
-        if (mRig.leftArm) { mRig.leftArm.rotation.x = -0.95; mRig.leftArm.rotation.z = 0.28; }
-        if (mRig.rightArm) { mRig.rightArm.rotation.x = -0.95; mRig.rightArm.rotation.z = -0.28; }
+        if (mRig.leftArm) { mRig.leftArm.rotation.x = -1.05; mRig.leftArm.rotation.z = -0.38; }
+        if (mRig.rightArm) { mRig.rightArm.rotation.x = -1.05; mRig.rightArm.rotation.z = 0.38; }
         mRig.group.add(oppMiniPuzzle.root);
+        const l2 = createFloatingLabelSprite(monsters[0].name, undefined, '#f87171');
+        l2.position.set(4.8, 1.55, 0.4);
+        l2.visible = playStateRef.current.mode === 'play';
+        scene.add(l2);
+        p2LabelRef.current = l2;
         scene.add(mRig.group);
         p2RigRef.current = mRig;
       });
@@ -899,12 +961,12 @@ export default function Rubik3DGame({
           const anim = activeAnimRef.current;
           const handWave = anim ? Math.sin(Math.min(1, anim.elapsedMs / Math.max(1, anim.durationMs)) * Math.PI) : 0;
           if (p1RigRef.current.leftArm) {
-            p1RigRef.current.leftArm.rotation.x = -0.95 + handWave * 0.28;
-            p1RigRef.current.leftArm.rotation.z = 0.28 + handWave * 0.1;
+            p1RigRef.current.leftArm.rotation.x = -1.05 + handWave * 0.26;
+            p1RigRef.current.leftArm.rotation.z = -0.38 - handWave * 0.08;
           }
           if (p1RigRef.current.rightArm) {
-            p1RigRef.current.rightArm.rotation.x = -0.95 - handWave * 0.28;
-            p1RigRef.current.rightArm.rotation.z = -0.28 - handWave * 0.1;
+            p1RigRef.current.rightArm.rotation.x = -1.05 - handWave * 0.26;
+            p1RigRef.current.rightArm.rotation.z = 0.38 + handWave * 0.08;
           }
         }
       }
@@ -914,12 +976,12 @@ export default function Rubik3DGame({
           const anim = oppActiveAnimRef.current;
           const handWave = anim ? Math.sin(Math.min(1, anim.elapsedMs / Math.max(1, anim.durationMs)) * Math.PI) : 0;
           if (p2RigRef.current.leftArm) {
-            p2RigRef.current.leftArm.rotation.x = -0.95 + handWave * 0.28;
-            p2RigRef.current.leftArm.rotation.z = 0.28 + handWave * 0.1;
+            p2RigRef.current.leftArm.rotation.x = -1.05 + handWave * 0.26;
+            p2RigRef.current.leftArm.rotation.z = -0.38 - handWave * 0.08;
           }
           if (p2RigRef.current.rightArm) {
-            p2RigRef.current.rightArm.rotation.x = -0.95 - handWave * 0.28;
-            p2RigRef.current.rightArm.rotation.z = -0.28 - handWave * 0.1;
+            p2RigRef.current.rightArm.rotation.x = -1.05 - handWave * 0.26;
+            p2RigRef.current.rightArm.rotation.z = 0.38 + handWave * 0.08;
           }
         }
       }
@@ -955,11 +1017,15 @@ export default function Rubik3DGame({
       if (mainP) mainP.root.position.set(0, 0.5, 0);
       if (oppP) oppP.root.visible = false;
       if (p2) p2.group.visible = isPvp;
+      if (p2LabelRef.current) p2LabelRef.current.visible = isPvp;
+      if (p2ShadowRef.current) p2ShadowRef.current.visible = isPvp;
       if (cam) { cam.position.set(0, 1.8, 7.6); cam.lookAt(0, 0.35, 0); }
     } else {
       if (mainP) mainP.root.position.set(-2.15, 0.5, 0);
       if (oppP) oppP.root.visible = true;
       if (p2) p2.group.visible = true;
+      if (p2LabelRef.current) p2LabelRef.current.visible = true;
+      if (p2ShadowRef.current) p2ShadowRef.current.visible = true;
       if (cam) { cam.position.set(0, 2.0, 9.2); cam.lookAt(0, 0.35, 0); }
     }
   }, [mode, isPvp, cpuMonsterName]);
@@ -1105,25 +1171,29 @@ export default function Rubik3DGame({
 
         {/* Cronômetro + Modo Tutorial/Valendo */}
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <button
-            onClick={() => { setMode('tutorial'); setTimerRunning(false); }}
-            className="login-btn"
-            style={{ padding: '0.5rem 0.9rem', background: mode === 'tutorial' ? '#eab308' : 'rgba(15,23,42,0.88)', color: mode === 'tutorial' ? '#000' : '#fbbf24', border: '1px solid rgba(251,191,36,0.45)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-          >
-            <BookOpen size={15} /> Tutorial
-          </button>
-          <button
-            onClick={() => {
-              setMode('play');
-              if (!scrambled && moveQueueRef.current.length === 0) {
-                handleScramble();
-              }
-            }}
-            className="login-btn"
-            style={{ padding: '0.5rem 0.9rem', background: mode === 'play' ? '#22c55e' : 'rgba(15,23,42,0.88)', color: mode === 'play' ? '#000' : '#4ade80', border: '1px solid rgba(34,197,94,0.45)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-          >
-            <Play size={15} /> Jogar Valendo
-          </button>
+          {!(mode === 'play' && (scrambled || timerRunning)) && (
+            <>
+              <button
+                onClick={() => { setMode('tutorial'); setTimerRunning(false); }}
+                className="login-btn"
+                style={{ padding: '0.5rem 0.9rem', background: mode === 'tutorial' ? '#eab308' : 'rgba(15,23,42,0.88)', color: mode === 'tutorial' ? '#000' : '#fbbf24', border: '1px solid rgba(251,191,36,0.45)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <BookOpen size={15} /> Tutorial
+              </button>
+              <button
+                onClick={() => {
+                  setMode('play');
+                  if (!scrambled && moveQueueRef.current.length === 0) {
+                    handleScramble();
+                  }
+                }}
+                className="login-btn"
+                style={{ padding: '0.5rem 0.9rem', background: mode === 'play' ? '#22c55e' : 'rgba(15,23,42,0.88)', color: mode === 'play' ? '#000' : '#4ade80', border: '1px solid rgba(34,197,94,0.45)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <Play size={15} /> Jogar Valendo
+              </button>
+            </>
+          )}
           {hasMusic && (
             <button onClick={toggleMute} className="login-btn" style={{ padding: '0.5rem 0.75rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: muted ? '#94a3b8' : '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.3rem' }} title={muted ? 'Ativar música' : 'Silenciar música'}>
               {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}

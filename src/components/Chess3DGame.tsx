@@ -18,6 +18,7 @@ import {
   buildSingleSceneAvatar,
   createFloatingLabelSprite,
   fetchMissionOrRandomMonsters,
+  formatAvatarDisplayName,
   loadMonsterRig,
   loadRealPlayerAvatarRig,
   triggerAvatarState,
@@ -527,7 +528,7 @@ export default function Chess3DGame({
 
     const wCaps = gameState.capturedByWhite.length;
     const bCaps = gameState.capturedByBlack.length;
-    const p1Name = userDataRef.current.name || 'Você';
+    const p1Name = formatAvatarDisplayName(userDataRef.current);
     const p2Name = isPvp ? opponentName || 'Jogador 2' : cpuMonsterName;
 
     if (p1LabelRef.current) scene.remove(p1LabelRef.current);

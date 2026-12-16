@@ -360,8 +360,29 @@ export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 
       const handAnchor = new THREE.Group();
       group.add(handAnchor);
       const stunStars = attachStunStars(group, targetHeight + 0.35);
+
+      let head: THREE.Object3D | undefined;
+      let leftArm: THREE.Object3D | undefined;
+      let rightArm: THREE.Object3D | undefined;
+      let leftLeg: THREE.Object3D | undefined;
+      let rightLeg: THREE.Object3D | undefined;
+      model.traverse((obj: THREE.Object3D) => {
+        const n = (obj.name || '').toLowerCase();
+        if (!n) return;
+        if (!head && (n === 'head' || n.includes('head') || n.includes('cabeca'))) head = obj;
+        else if (!leftArm && (n.includes('leftarm') || n.includes('left_arm') || n.includes('arm_left') || n === 'arm_l')) leftArm = obj;
+        else if (!rightArm && (n.includes('rightarm') || n.includes('right_arm') || n.includes('arm_right') || n === 'arm_r')) rightArm = obj;
+        else if (!leftLeg && (n.includes('leftleg') || n.includes('left_leg') || n.includes('leg_left') || n === 'leg_l')) leftLeg = obj;
+        else if (!rightLeg && (n.includes('rightleg') || n.includes('right_leg') || n.includes('leg_right') || n === 'leg_r')) rightLeg = obj;
+      });
+
       return {
         group,
+        head,
+        leftArm,
+        rightArm,
+        leftLeg,
+        rightLeg,
         handAnchor,
         stunStars,
         state: 'idle',
@@ -407,6 +428,16 @@ export function triggerAvatarState(
 ) {
   rig.state = state;
   rig.stateTimer = durationSec;
+}
+
+export function formatAvatarDisplayName(user?: { characterName?: string | null; name?: string | null } | null): string {
+  const nick = user?.characterName?.trim();
+  if (nick) return nick;
+  const full = (user?.name || '').trim();
+  if (!full) return 'Jogador';
+  const parts = full.split(/\s+/);
+  if (parts.length === 1) return parts[0];
+  return `${parts[0]} ${parts[parts.length - 1]}`;
 }
 
 export function createFloatingLabelSprite(mainText: string, topSubText?: string, accentColor = '#fbbf24'): THREE.Sprite {
