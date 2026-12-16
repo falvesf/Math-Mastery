@@ -2252,6 +2252,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
 
   const handleToggleQuestActive = async (id: string, currentStatus: boolean) => {
     await supabase.from('quests').update({ active: !currentStatus }).eq('id', id);
+    sessionCache.invalidateByPrefix('quests');
     fetchQuests();
   };
 
@@ -2259,6 +2260,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
     const confirmed = await showConfirm("Apagar essa Missão definitivamente?");
     if (confirmed) {
       await supabase.from('quests').delete().eq('id', id);
+      sessionCache.invalidateByPrefix('quests');
       fetchQuests();
     }
   };
