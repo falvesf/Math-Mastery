@@ -16,6 +16,7 @@ interface ImageGalleryModalProps {
 
 interface GalleryImage {
   url: string;
+  thumbUrl?: string;
   refPath: string;
   name: string;
 }
@@ -280,13 +281,27 @@ export default function ImageGalleryModal({ onSelectImage, onClose, apiKey }: Im
   };
 
   // @ts-ignore
-  const handleSelectPixabayImage = async (url: string) => {
+  const handleSelectPixabayImage = async (url: string, fallbackUrl?: string) => {
     try {
       setUploading(true);
       setProgress(0);
 
-      const response = await fetch(url);
-      if (!response.ok) throw new Error('Erro ao baixar imagem do Pixabay');
+      let response: Response | null = null;
+      try {
+        const res = await fetch(url, { referrerPolicy: 'no-referrer' });
+        if (res.ok) response = res;
+      } catch {
+        // CORS / 429 no endpoint webformatURL → tenta fallback CDN (previewURL)
+      }
+      if (!response && fallbackUrl && fallbackUrl !== url) {
+        try {
+          const resFb = await fetch(fallbackUrl, { referrerPolicy: 'no-referrer' });
+          if (resFb.ok) response = resFb;
+        } catch {
+          // fallback também falhou
+        }
+      }
+      if (!response) throw new Error('Erro ao baixar imagem do Pixabay');
 
       const blob = await response.blob();
 
@@ -338,7 +353,7 @@ export default function ImageGalleryModal({ onSelectImage, onClose, apiKey }: Im
     setError('');
 
     try {
-      const response = await fetch(`https://pixabay.com/api/?key=${activeApiKey}&q=${encodeURIComponent(searchQuery)}&lang=pt&per_page=100&safesearch=true`);
+      const response = await fetch(`https://pixabay.com/api/?key=${activeApiKey}&q=${encodeURIComponent(searchQuery)}&lang=pt&per_page=60&safesearch=true`);
       const data = await response.json();
 
       if (data.hits && data.hits.length > 0) {
@@ -385,12 +400,12 @@ export default function ImageGalleryModal({ onSelectImage, onClose, apiKey }: Im
                 onClose();
               } else {
                 // URL externa (ex: Pixabay) expira → baixa para o bucket antes de salvar
-                handleSelectPixabayImage(img.url);
+                handleSelectPixabayImage(img.url, img.thumbUrl);
               }
             }}
             title={img.name}
           >
-            <img src={img.url} alt={img.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            <img src={img.thumbUrl || img.url} alt={img.name} loading="lazy" referrerPolicy="no-referrer" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
 
             {/* Favorite star */}
             <button
@@ -458,7 +473,7 @@ export default function ImageGalleryModal({ onSelectImage, onClose, apiKey }: Im
     ...savedTilesets,
     ...savedArenas,
     ...savedIcons,
-    ...searchResults.map((img: any) => ({ url: img.webformatURL, refPath: `pixabay-${img.id}`, name: img.tags || 'Pixabay' }))
+    ...searchResults.map((img: any) => ({ url: img.webformatURL, thumbUrl: img.previewURL || img.webformatURL, refPath: `pixabay-${img.id}`, name: img.tags || 'Pixabay' }))
   ];
   const favoriteImages = allImages.filter(img => isFavorite(img.url));
 
@@ -570,7 +585,7 @@ export default function ImageGalleryModal({ onSelectImage, onClose, apiKey }: Im
 
                   <div style={{ flex: 1, overflowY: 'auto', paddingRight: '0.5rem' }}>
                     {searchResults.length > 0 && renderImageGrid(
-                      searchResults.map((img: any) => ({ url: img.webformatURL, refPath: `pixabay-${img.id}`, name: img.tags || 'Pixabay' })),
+                      searchResults.map((img: any) => ({ url: img.webformatURL, thumbUrl: img.previewURL || img.webformatURL, refPath: `pixabay-${img.id}`, name: img.tags || 'Pixabay' })),
                       false
                     )}
                     {searchResults.length === 0 && !loading && !error && (
