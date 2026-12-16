@@ -34,6 +34,7 @@ interface Rubik3DGameProps {
   battleBiome?: string;
   combatCoinDrop?: any;
   onCoinsUpdated?: (coins: number) => void;
+  onMatchStart?: () => void;
   onCategoryChange?: (cat: RubikCategory) => void;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
@@ -352,6 +353,7 @@ export default function Rubik3DGame({
   battleBiome,
   combatCoinDrop,
   onCoinsUpdated,
+  onMatchStart,
   onCategoryChange,
   onExit,
   onQuestComplete,
@@ -389,6 +391,7 @@ export default function Rubik3DGame({
   playStateRef.current = { mode, scrambled, timerRunning };
 
   const startTimeRef = useRef<number | null>(null);
+  const executeMoveRef = useRef<(move: string, recordMove?: boolean) => void>(() => {});
   const mainPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
   const miniPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
   const oppMainPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
@@ -513,6 +516,41 @@ export default function Rubik3DGame({
       roomChannelRef.current.send({ type: 'broadcast', event: 'rubik_move', payload: { move } });
     }
   }, [isPvp]);
+  executeMoveRef.current = executeMove;
+
+  // Atalhos de teclado (WASD / Setas / Q E Z X / Shift para inverso)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = ((e.target as HTMLElement | null)?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const k = e.key;
+      const kl = k.toLowerCase();
+      let base: string | null = null;
+      let forcePrime = false;
+
+      if (k === 'ArrowRight' || kl === 'd' || kl === 'r') base = 'R';
+      else if (k === 'ArrowLeft' || kl === 'a' || kl === 'l') base = 'L';
+      else if (k === 'ArrowUp' || kl === 'w' || kl === 'u') base = 'U';
+      else if (k === 'ArrowDown' || kl === 's') base = 'D';
+      else if (kl === 'e' || kl === 'f') base = 'F';
+      else if (kl === 'q' || kl === 'b') base = 'B';
+      else if (kl === 'z') { base = 'L'; forcePrime = true; }
+      else if (kl === 'x') { base = 'R'; forcePrime = true; }
+
+      if (!base) return;
+      if (category === 'pyraminx' && (base === 'D' || base === 'F')) return;
+
+      if (k.startsWith('Arrow')) e.preventDefault();
+      const isPrime = forcePrime ? !e.shiftKey : e.shiftKey;
+      const move = isPrime ? `${base}'` : base;
+      executeMoveRef.current(move, true);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [category]);
 
   // Verifica se todas as peças voltaram à orientação e posição originais
   const checkIsSolved = useCallback((): boolean => {
@@ -662,16 +700,171 @@ export default function Rubik3DGame({
     renderer.setSize(el.clientWidth, el.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
+    renderer.domElement.style.touchAction = 'none';
     el.appendChild(renderer.domElement);
 
-    // Arrastar gira APENAS o cubo 3D — câmera, personagens e cenário permanecem fixos!
+    // Arrastar NO cubo gira a camada tocada (celular e mouse); arrastar FORA gira o cubo 3D para olhar ângulos.
+    const raycaster = new THREE.Raycaster();
     let dragging = false;
     let lastPt = { x: 0, y: 0 };
-    const onPointerDown = (e: PointerEvent) => {
-      dragging = true;
-      lastPt = { x: e.clientX, y: e.clientY };
+    let swipeState: {
+      startX: number;
+      startY: number;
+      hitLocalPos: THREE.Vector3;
+      faceNormalLocal: THREE.Vector3;
+      consumed: boolean;
+    } | null = null;
+
+    const projectVecToScreen = (worldOrigin: THREE.Vector3, worldDir: THREE.Vector3) => {
+      const p0 = worldOrigin.clone().project(camera);
+      const p1 = worldOrigin.clone().add(worldDir).project(camera);
+      return new THREE.Vector2(
+        (p1.x - p0.x) * (el.clientWidth * 0.5),
+        -(p1.y - p0.y) * (el.clientHeight * 0.5)
+      );
     };
+
+    const resolveSwipeMove = (
+      puzzle: { root: THREE.Group; cubies: CubieRecord[] },
+      hitLocalPos: THREE.Vector3,
+      faceNormalLocal: THREE.Vector3,
+      dx: number,
+      dy: number
+    ): string | null => {
+      const rootQuat = puzzle.root.getWorldQuaternion(new THREE.Quaternion());
+      const worldOrigin = puzzle.root.getWorldPosition(new THREE.Vector3());
+      const swipe2D = new THREE.Vector2(dx, dy);
+      if (swipe2D.lengthSq() < 1) return null;
+      swipe2D.normalize();
+
+      if (category === 'pyraminx') {
+        const axes = getPyraminxAxes();
+        let bestKey: keyof typeof axes = 'U';
+        let bestDot = -Infinity;
+        (Object.keys(axes) as (keyof typeof axes)[]).forEach(k => {
+          const d = hitLocalPos.dot(axes[k]);
+          if (d > bestDot) {
+            bestDot = d;
+            bestKey = k;
+          }
+        });
+        const rotAxisLocal = axes[bestKey];
+        const tangentLocal = new THREE.Vector3().crossVectors(rotAxisLocal, faceNormalLocal);
+        if (tangentLocal.lengthSq() < 0.01) return null;
+        tangentLocal.normalize();
+        const tangentScreen = projectVecToScreen(worldOrigin, tangentLocal.clone().applyQuaternion(rootQuat));
+        if (tangentScreen.lengthSq() < 1e-4) return null;
+        const align = swipe2D.dot(tangentScreen.normalize());
+        return align >= 0 ? `${bestKey}'` : bestKey;
+      }
+
+      // 3x3 e 2x2: identifica eixo tangente na face mais alinhado ao gesto do usuário
+      const nAbs = [
+        Math.abs(faceNormalLocal.x),
+        Math.abs(faceNormalLocal.y),
+        Math.abs(faceNormalLocal.z),
+      ];
+      const normalIdx = nAbs[0] >= nAbs[1] && nAbs[0] >= nAbs[2] ? 0 : nAbs[1] >= nAbs[2] ? 1 : 2;
+      const nVec = new THREE.Vector3(
+        normalIdx === 0 ? Math.sign(faceNormalLocal.x) || 1 : 0,
+        normalIdx === 1 ? Math.sign(faceNormalLocal.y) || 1 : 0,
+        normalIdx === 2 ? Math.sign(faceNormalLocal.z) || 1 : 0
+      );
+
+      const candAxes: THREE.Vector3[] = [];
+      if (normalIdx !== 0) candAxes.push(new THREE.Vector3(1, 0, 0));
+      if (normalIdx !== 1) candAxes.push(new THREE.Vector3(0, 1, 0));
+      if (normalIdx !== 2) candAxes.push(new THREE.Vector3(0, 0, 1));
+
+      let bestTan = candAxes[0];
+      let bestDotVal = 0;
+      for (const tan of candAxes) {
+        const scr = projectVecToScreen(worldOrigin, tan.clone().applyQuaternion(rootQuat));
+        if (scr.lengthSq() < 1e-4) continue;
+        const d = swipe2D.dot(scr.normalize());
+        if (Math.abs(d) > Math.abs(bestDotVal)) {
+          bestDotVal = d;
+          bestTan = tan;
+        }
+      }
+      if (Math.abs(bestDotVal) < 0.15) return null;
+
+      const swipeDirLocal = bestTan.clone().multiplyScalar(bestDotVal >= 0 ? 1 : -1);
+      const rotAxisLocal = new THREE.Vector3().crossVectors(nVec, swipeDirLocal);
+      const rx = Math.round(rotAxisLocal.x);
+      const ry = Math.round(rotAxisLocal.y);
+      const rz = Math.round(rotAxisLocal.z);
+
+      let faceLetter: 'R' | 'L' | 'U' | 'D' | 'F' | 'B' = 'U';
+      let faceAxisSign = 1;
+      if (rx !== 0) {
+        faceLetter = hitLocalPos.x >= 0 ? 'R' : 'L';
+        faceAxisSign = faceLetter === 'R' ? rx : -rx;
+      } else if (ry !== 0) {
+        faceLetter = hitLocalPos.y >= 0 ? 'U' : 'D';
+        faceAxisSign = faceLetter === 'U' ? ry : -ry;
+      } else if (rz !== 0) {
+        faceLetter = hitLocalPos.z >= 0 ? 'F' : 'B';
+        faceAxisSign = faceLetter === 'F' ? rz : -rz;
+      } else {
+        return null;
+      }
+
+      // Em getMoveSpec: prime=true => angle > 0 (+90°), prime=false => angle < 0 (-90°)
+      return faceAxisSign >= 0 ? `${faceLetter}'` : faceLetter;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      lastPt = { x: e.clientX, y: e.clientY };
+      swipeState = null;
+
+      const puzzle = mainPuzzleRef.current;
+      if (puzzle && !activeAnimRef.current) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        raycaster.setFromCamera(ndc, camera);
+        const hits = raycaster.intersectObject(puzzle.root, true);
+        if (hits.length > 0 && hits[0].face) {
+          const hit = hits[0];
+          const hitLocalPos = puzzle.root.worldToLocal(hit.point.clone());
+          const objWorldQuat = hit.object.getWorldQuaternion(new THREE.Quaternion());
+          const rootWorldQuat = puzzle.root.getWorldQuaternion(new THREE.Quaternion());
+          const faceNormalLocal = hit.face.normal
+            .clone()
+            .applyQuaternion(objWorldQuat)
+            .applyQuaternion(rootWorldQuat.clone().invert())
+            .normalize();
+          swipeState = {
+            startX: e.clientX,
+            startY: e.clientY,
+            hitLocalPos,
+            faceNormalLocal,
+            consumed: false,
+          };
+          dragging = false;
+          return;
+        }
+      }
+      dragging = true;
+    };
+
     const onPointerMove = (e: PointerEvent) => {
+      if (swipeState && !swipeState.consumed) {
+        const sdx = e.clientX - swipeState.startX;
+        const sdy = e.clientY - swipeState.startY;
+        if (Math.hypot(sdx, sdy) >= 24) {
+          swipeState.consumed = true;
+          const puzzle = mainPuzzleRef.current;
+          if (puzzle) {
+            const mv = resolveSwipeMove(puzzle, swipeState.hitLocalPos, swipeState.faceNormalLocal, sdx, sdy);
+            if (mv) executeMoveRef.current(mv, true);
+          }
+        }
+        return;
+      }
       if (!dragging) return;
       const dx = e.clientX - lastPt.x;
       const dy = e.clientY - lastPt.y;
@@ -687,7 +880,7 @@ export default function Rubik3DGame({
         }
       }
     };
-    const onPointerUp = () => { dragging = false; };
+    const onPointerUp = () => { dragging = false; swipeState = null; };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
@@ -1110,6 +1303,7 @@ export default function Rubik3DGame({
   }, [mode, category, tutStep]);
 
   const handleScramble = () => {
+    onMatchStart?.();
     const pool = category === 'pyraminx' ? ['U', "U'", 'R', "R'", 'L', "L'", 'B', "B'"] : ['R', "R'", 'U', "U'", 'F', "F'", 'L', "L'"];
     setSolvedBanner('');
     setMovesCount(0);
@@ -1334,6 +1528,9 @@ export default function Rubik3DGame({
             {mv}
           </button>
         ))}
+        <span style={{ width: '100%', textAlign: 'center', fontSize: '0.68rem', color: '#94a3b8', marginTop: '2px' }}>
+          Teclado: W/↑ U · S/↓ D · A/← L · D/→ R · E F · Q B · Z L&apos; · X R&apos; · Shift=Inverso | Arraste no cubo p/ girar camada
+        </span>
       </div>
 
       {/* Modal Top 10 Ranking */}

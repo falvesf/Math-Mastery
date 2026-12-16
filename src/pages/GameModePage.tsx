@@ -37,6 +37,12 @@ export default function GameModePage() {
   } | null>(null);
   const [activeRubikCat, setActiveRubikCat] = useState<RubikCategory>(lockedCatParam || '3x3');
   const [rewardBanner, setRewardBanner] = useState<MissionRewardResult | null>(null);
+
+  useEffect(() => {
+    if (!rewardBanner) return;
+    const id = window.setTimeout(() => setRewardBanner(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [rewardBanner]);
   const [roomId] = useState<string>(() => joinRoomId || `room_${gameMode}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
   const isSpectator = searchParams.get('spectate') === '1';
   const isChallenger = !!joinRoomId && !isSpectator;
@@ -116,7 +122,7 @@ export default function GameModePage() {
   if (!userData) return null;
 
   const rewardOverlay = rewardBanner && (
-    <div style={{ position: 'fixed', top: '68px', left: '50%', transform: 'translateX(-50%)', zIndex: 60, padding: '0.75rem 1.35rem', borderRadius: '12px', background: rewardBanner.firstTime ? 'rgba(16,185,129,0.95)' : 'rgba(30,41,59,0.95)', border: '1px solid rgba(255,255,255,0.25)', color: rewardBanner.firstTime ? '#022c22' : '#e2e8f0', fontWeight: 'bold', fontSize: '0.88rem', boxShadow: '0 8px 24px rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+    <div style={{ position: 'fixed', top: '112px', left: '50%', transform: 'translateX(-50%)', zIndex: 60, padding: '0.75rem 1.35rem', borderRadius: '12px', background: rewardBanner.firstTime ? 'rgba(16,185,129,0.95)' : 'rgba(30,41,59,0.95)', border: '1px solid rgba(255,255,255,0.25)', color: rewardBanner.firstTime ? '#022c22' : '#e2e8f0', fontWeight: 'bold', fontSize: '0.88rem', boxShadow: '0 8px 24px rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', gap: '0.75rem', pointerEvents: 'auto' }}>
       {rewardBanner.firstTime ? (
         <span>
           🎉 Missão Concluída pela 1ª vez! +{rewardBanner.xpAwarded} XP
@@ -174,6 +180,7 @@ export default function GameModePage() {
           battleBiome={questInfo?.battleBiome || themeParam}
           combatCoinDrop={questInfo?.combatCoinDrop}
           onCoinsUpdated={(coins) => updateUserDataLocally({ coins })}
+          onMatchStart={() => setRewardBanner(null)}
           onExit={handleExit}
           onQuestComplete={handleQuestComplete}
         />
