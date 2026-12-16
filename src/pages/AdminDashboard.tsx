@@ -91,6 +91,9 @@ export interface QuestDef {
     slotChances?: number[];
     dropChance?: number;
     chestModelId?: string;
+    _gameMode?: string;
+    _boardPlayerCount?: number;
+    _rubikCategory?: string;
   };
   mode?: 'classic' | 'live';
   liveChest1stPlace?: { maxCoins?: number; itemIds?: string[]; itemQuantities?: number[]; itemForgeLevels?: number[]; };
