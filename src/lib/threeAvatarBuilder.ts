@@ -30,7 +30,7 @@ export interface ThreeAvatarRig {
   rightLeg?: THREE.Object3D;
   handAnchor: THREE.Group;
   stunStars: THREE.Group;
-  state: 'idle' | 'celebrate' | 'stunned' | 'walk';
+  state: 'idle' | 'celebrate' | 'stunned' | 'walk' | 'dead';
   stateTimer: number;
   basePosition: THREE.Vector3;
 }
@@ -379,7 +379,7 @@ export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 
   }
 }
 
-export function triggerAvatarState(rig: ThreeAvatarRig, state: 'celebrate' | 'stunned', durationSec = 1.4) {
+export function triggerAvatarState(rig: ThreeAvatarRig, state: 'celebrate' | 'stunned' | 'dead', durationSec = 1.4) {
   rig.state = state;
   rig.stateTimer = durationSec;
 }
@@ -395,7 +395,16 @@ export function updateAvatarRigAnimation(rig: ThreeAvatarRig, dt: number, elapse
 
   rig.stunStars.visible = rig.state === 'stunned';
 
-  if (rig.state === 'celebrate') {
+  if (rig.state === 'dead') {
+    rig.stunStars.visible = false;
+    rig.group.rotation.x = THREE.MathUtils.lerp(rig.group.rotation.x, -Math.PI / 2, Math.min(1, dt * 8));
+    rig.group.position.x = rig.basePosition.x;
+    rig.group.position.y = THREE.MathUtils.lerp(rig.group.position.y, rig.basePosition.y + 0.35, Math.min(1, dt * 8));
+    if (rig.leftArm) rig.leftArm.rotation.x = 0.2;
+    if (rig.rightArm) rig.rightArm.rotation.x = -0.2;
+    if (rig.leftLeg) rig.leftLeg.rotation.x = 0;
+    if (rig.rightLeg) rig.rightLeg.rotation.x = 0;
+  } else if (rig.state === 'celebrate') {
     const bounce = Math.abs(Math.sin(elapsed * 18)) * 0.24;
     rig.group.position.y = rig.basePosition.y + bounce;
     rig.group.position.x = rig.basePosition.x + Math.sin(elapsed * 40) * 0.05;

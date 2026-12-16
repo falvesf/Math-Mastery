@@ -13,6 +13,7 @@ import {
   type ThreeAvatarRig,
 } from '../lib/threeAvatarBuilder';
 import { supabase } from '../lib/supabase';
+import { useBattleMusic } from '../lib/useBattleMusic';
 
 interface BoardMonopoly3DGameProps {
   userData: UserData;
@@ -20,6 +21,8 @@ interface BoardMonopoly3DGameProps {
   isPvp?: boolean;
   roomId?: string | null;
   playerCount?: number; // até 4 jogadores
+  battleMusicUrl?: string;
+  battleMusicVolume?: number;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
 }
@@ -268,9 +271,12 @@ export default function BoardMonopoly3DGame({
   isPvp: isPvpProp = false,
   roomId,
   playerCount = 4,
+  battleMusicUrl,
+  battleMusicVolume = 0.5,
   onExit,
   onQuestComplete,
 }: BoardMonopoly3DGameProps) {
+  useBattleMusic(battleMusicUrl, battleMusicVolume);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const clampedCount = Math.max(2, Math.min(4, playerCount));
   const isPvp = !!isPvpProp && !!roomId;

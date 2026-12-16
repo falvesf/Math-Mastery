@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crown, RotateCcw, Timer, Trophy, Users, X } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Crown, Eye, Play, RotateCcw, Timer, Trophy, Users, Volume2, VolumeX, X } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import {
   applyChessMove,
@@ -25,6 +25,58 @@ import {
 } from '../lib/threeAvatarBuilder';
 import { fetchChessRanking, formatStopwatchMs, recordChessMatchResult, type ChessRankingEntry } from '../lib/gameRankings';
 import { supabase } from '../lib/supabase';
+import { useBattleMusic } from '../lib/useBattleMusic';
+
+type ChessSceneTheme = 'plains' | 'snow' | 'desert' | 'nether' | 'end';
+
+const CHESS_THEMES: Record<ChessSceneTheme, { label: string; sky: string; fog: string; ground: string; pedestal: string; accent: string }> = {
+  plains: { label: 'Campo Ensolarado', sky: '#7dd3fc', fog: '#bae6fd', ground: '#4ade80', pedestal: '#78350f', accent: '#16a34a' },
+  snow: { label: 'Reino Nevado', sky: '#bae6fd', fog: '#e0f2fe', ground: '#f1f5f9', pedestal: '#334155', accent: '#38bdf8' },
+  desert: { label: 'Oásis Dourado', sky: '#fde68a', fog: '#fef3c7', ground: '#eab308', pedestal: '#92400e', accent: '#15803d' },
+  nether: { label: 'Arena Vulcânica', sky: '#450a0a', fog: '#7f1d1d', ground: '#292524', pedestal: '#1c1917', accent: '#f97316' },
+  end: { label: 'Galáxia Mística', sky: '#1e1b4b', fog: '#312e81', ground: '#0f172a', pedestal: '#3b0764', accent: '#c084fc' },
+};
+
+const CHESS_TUTORIAL = [
+  {
+    title: '1. O Tabuleiro e o Objetivo (Xeque-Mate)',
+    text: 'O Xadrez é jogado em um tabuleiro 8×8. Seu objetivo é encurralar o Rei adversário (Xeque-Mate) para que ele não tenha para onde escapar. Clique em uma peça sua para ver as casas verdes (movimento) e peças vermelhas (captura).',
+    demoPos: { r: 7, c: 4 },
+  },
+  {
+    title: '2. O Peão (Linha de Frente)',
+    text: 'O Peão anda 1 casa para frente (ou 2 casas no seu primeiro movimento). Ele captura peças inimigas apenas na diagonal à frente!',
+    demoPos: { r: 6, c: 4 },
+  },
+  {
+    title: '3. A Torre (Linhas Retas)',
+    text: 'A Torre anda quantas casas quiser na horizontal ou na vertical, desde que o caminho esteja livre.',
+    demoPos: { r: 7, c: 0 },
+  },
+  {
+    title: '4. O Bispo (Diagonais)',
+    text: 'O Bispo desliza pelas diagonais quantas casas quiser! Cada jogador tem um Bispo das casas claras e outro das casas escuras.',
+    demoPos: { r: 7, c: 2 },
+  },
+  {
+    title: '5. O Cavalo (Movimento em "L")',
+    text: 'O Cavalo anda em formato de "L" (2 casas em uma direção + 1 casa para o lado). Ele é a ÚNICA peça que pode pular por cima de outras peças!',
+    demoPos: { r: 7, c: 1 },
+  },
+  {
+    title: '6. A Rainha / Dama (Mais Poderosa)',
+    text: 'A Rainha combina os poderes da Torre e do Bispo: anda em linha reta ou diagonal quantas casas quiser!',
+    demoPos: { r: 7, c: 3 },
+  },
+  {
+    title: '7. O Rei e o Xeque-Mate',
+    text: 'O Rei anda 1 casa em qualquer direção. Quando o Rei está ameaçado, é XEQUE. Se não houver nenhuma jogada para salvá-lo, é XEQUE-MATE e a partida acaba!',
+    demoPos: { r: 7, c: 4 },
+  },
+];
+
+const CHEER_EMOJIS = ['👏', '🔥', '😲', '😂', '👑', '♟️'];
+const CHEER_PHRASES = ['Boa jogada!', 'Vai dar Xeque-Mate!', 'Cuidado com a Rainha!', 'Que virada!'];
 
 function boardToWorld(r: number, c: number): THREE.Vector3 {
   // Brancas (r=7,6) ficam à esquerda (x=-3.5,-2.5), Pretas (r=1,0) ficam à direita (x=+2.5,+3.5)
@@ -36,23 +88,32 @@ interface Chess3DGameProps {
   tenantId?: string | null;
   questId?: string | null;
   isPvp?: boolean;
+  isSpectator?: boolean;
   roomId?: string | null;
   isChallenger?: boolean;
   opponentName?: string;
   opponentAvatar?: any;
+  battleMusicUrl?: string;
+  battleMusicVolume?: number;
+  battleBiome?: string;
+  onPeerJoined?: () => void;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
 }
 
-function buildChessPieceMesh(type: PieceType, color: PieceColor): THREE.Group {
+function buildChessPieceMesh(type: PieceType, color: PieceColor, isCapturable = false): THREE.Group {
   const g = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({
-    color: color === 'w' ? '#f8fafc' : '#1e293b',
+    color: isCapturable ? '#ef4444' : color === 'w' ? '#f8fafc' : '#1e293b',
+    emissive: isCapturable ? '#991b1b' : '#000000',
+    emissiveIntensity: isCapturable ? 0.55 : 0,
     roughness: 0.35,
     metalness: color === 'w' ? 0.1 : 0.25,
   });
   const accentMat = new THREE.MeshStandardMaterial({
-    color: color === 'w' ? '#eab308' : '#94a3b8',
+    color: isCapturable ? '#fca5a5' : color === 'w' ? '#eab308' : '#94a3b8',
+    emissive: isCapturable ? '#7f1d1d' : '#000000',
+    emissiveIntensity: isCapturable ? 0.4 : 0,
     roughness: 0.3,
     metalness: 0.6,
   });
@@ -123,34 +184,67 @@ export default function Chess3DGame({
   tenantId,
   questId,
   isPvp: isPvpProp = false,
+  isSpectator = false,
   roomId,
   isChallenger = false,
   opponentName,
   opponentAvatar,
+  battleMusicUrl,
+  battleMusicVolume = 0.5,
+  battleBiome,
+  onPeerJoined,
   onExit,
   onQuestComplete,
 }: Chess3DGameProps) {
+  const { muted, toggleMute, hasMusic } = useBattleMusic(battleMusicUrl, battleMusicVolume);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [gameState, setGameState] = useState<ChessGameState>(() => createInitialChessState());
+  const storageKey = `chess_match_${roomId || questId || 'solo'}`;
+  const savedMatch = (() => {
+    try {
+      const raw = sessionStorage.getItem(storageKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const [gameState, setGameState] = useState<ChessGameState>(() => savedMatch?.gameState || createInitialChessState());
+  const [matchStarted, setMatchStarted] = useState<boolean>(() => isSpectator || !!savedMatch?.matchStarted);
   const [selectedSq, setSelectedSq] = useState<ChessCoord | null>(null);
   const [legalMoves, setLegalMoves] = useState<ChessMove[]>([]);
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<ChessRankingEntry[]>([]);
   const [bannerText, setBannerText] = useState<string>('');
   const [pvpPeerJoined, setPvpPeerJoined] = useState(false);
-  const [cpuMonsterName, setCpuMonsterName] = useState<string>('Monstro CPU');
-  const [elapsedMs, setElapsedMs] = useState(0);
+  const [cpuMonsterName, setCpuMonsterName] = useState<string>(() => savedMatch?.cpuMonster?.name || 'Monstro CPU');
+  const [elapsedMs, setElapsedMs] = useState<number>(() => savedMatch?.elapsedMs || 0);
+  const cpuMonsterRef = useRef<any>(savedMatch?.cpuMonster || null);
+  const sceneTheme: ChessSceneTheme =
+    battleBiome === 'snow' || battleBiome === 'desert' || battleBiome === 'nether' || battleBiome === 'end'
+      ? battleBiome
+      : 'plains';
+  const [showTutorial, setShowTutorial] = useState(false);
+  const [tutStep, setTutStep] = useState(0);
+  const [cheerFeed, setCheerFeed] = useState<{ id: number; sender: string; text: string }[]>([]);
+  const [spectatorCount, setSpectatorCount] = useState(0);
 
-  const isPvp = !!isPvpProp && !!roomId;
+  const isPvp = !!isPvpProp && !!roomId && !isSpectator;
   const myColor: PieceColor = isPvp && isChallenger ? 'b' : 'w';
+  const sceneThemeGroupRef = useRef<THREE.Group | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const spectatorRigsRef = useRef<Map<string, ThreeAvatarRig>>(new Map());
 
   const userDataRef = useRef(userData);
   userDataRef.current = userData;
   const onQuestCompleteRef = useRef(onQuestComplete);
   onQuestCompleteRef.current = onQuestComplete;
-  const matchStartRef = useRef<number>(Date.now());
+  const onPeerJoinedRef = useRef(onPeerJoined);
+  onPeerJoinedRef.current = onPeerJoined;
+  const matchStartRef = useRef<number>(Date.now() - (savedMatch?.elapsedMs || 0));
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
+  const matchStartedRef = useRef(matchStarted);
+  matchStartedRef.current = matchStarted;
   const selectedRef = useRef(selectedSq);
   selectedRef.current = selectedSq;
   const legalMovesRef = useRef(legalMoves);
@@ -220,7 +314,7 @@ export default function Chess3DGame({
     };
   };
 
-  // Sincroniza PvP via Supabase Realtime
+  // Sincroniza PvP e Espectadores via Supabase Realtime
   useEffect(() => {
     if (!roomId) return;
     const ch = supabase.channel(`chess_room_${roomId}`, { config: { broadcast: { self: false } } });
@@ -237,13 +331,63 @@ export default function Chess3DGame({
       setGameState(createInitialChessState());
       setSelectedSq(null);
       setLegalMoves([]);
+      if (p1RigRef.current) {
+        p1RigRef.current.state = 'idle';
+        p1RigRef.current.stateTimer = 0;
+        p1RigRef.current.group.rotation.set(0, Math.PI / 2, 0);
+        p1RigRef.current.group.position.copy(p1RigRef.current.basePosition);
+      }
+      if (p2RigRef.current) {
+        p2RigRef.current.state = 'idle';
+        p2RigRef.current.stateTimer = 0;
+        p2RigRef.current.group.rotation.set(0, -Math.PI / 2, 0);
+        p2RigRef.current.group.position.copy(p2RigRef.current.basePosition);
+      }
     });
     ch.on('broadcast', { event: 'peer_ready' }, () => {
       setPvpPeerJoined(true);
+      onPeerJoinedRef.current?.();
+    });
+    ch.on('broadcast', { event: 'spectator_join' }, async ({ payload }: any) => {
+      if (!payload?.uid) return;
+      if (!isSpectator && roomChannelRef.current) {
+        roomChannelRef.current.send({ type: 'broadcast', event: 'chess_state_sync', payload: { state: stateRef.current } });
+      }
+      if (sceneRef.current && !spectatorRigsRef.current.has(payload.uid)) {
+        const idx = spectatorRigsRef.current.size;
+        const sideZ = idx % 2 === 0 ? -5.8 : 5.8;
+        const slotX = ((Math.floor(idx / 2) % 3) - 1) * 2.4;
+        const rig = await loadRealPlayerAvatarRig({ uid: payload.uid, name: payload.name || 'Espectador', avatarConfig: payload.avatarConfig } as any, 2.0);
+        rig.basePosition.set(slotX, 0, sideZ);
+        rig.group.position.copy(rig.basePosition);
+        rig.group.rotation.y = sideZ < 0 ? 0 : Math.PI;
+        sceneRef.current.add(rig.group);
+        spectatorRigsRef.current.set(payload.uid, rig);
+        setSpectatorCount(spectatorRigsRef.current.size);
+      }
+    });
+    ch.on('broadcast', { event: 'chess_state_sync' }, ({ payload }: any) => {
+      if (isSpectator && payload?.state) {
+        setGameState(payload.state);
+      }
+    });
+    ch.on('broadcast', { event: 'chess_cheer' }, ({ payload }: any) => {
+      if (!payload?.text) return;
+      setCheerFeed(prev => [...prev.slice(-3), { id: Date.now() + Math.random(), sender: payload.name || 'Torcida', text: payload.text }]);
+      const rig = payload.uid ? spectatorRigsRef.current.get(payload.uid) : null;
+      if (rig) triggerAvatarState(rig, 'celebrate', 1.6);
     });
     ch.subscribe((status: string) => {
       if (status === 'SUBSCRIBED') {
-        ch.send({ type: 'broadcast', event: 'peer_ready', payload: { name: userData.name } });
+        if (isSpectator) {
+          ch.send({
+            type: 'broadcast',
+            event: 'spectator_join',
+            payload: { uid: userDataRef.current.uid, name: userDataRef.current.name, avatarConfig: userDataRef.current.avatarConfig },
+          });
+        } else {
+          ch.send({ type: 'broadcast', event: 'peer_ready', payload: { name: userDataRef.current.name } });
+        }
       }
     });
     roomChannelRef.current = ch;
@@ -251,20 +395,43 @@ export default function Chess3DGame({
       supabase.removeChannel(ch);
       roomChannelRef.current = null;
     };
-  }, [roomId, userData.name]);
+  }, [roomId, isSpectator]);
 
-  // Cronômetro em tempo real da partida
+  // Persiste partida em sessionStorage para nunca perder o estado por recarregamento de foco/auth
   useEffect(() => {
-    if (gameState.status === 'checkmate' || gameState.status === 'stalemate') return;
+    if (isSpectator) return;
+    try {
+      sessionStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          gameState,
+          matchStarted,
+          elapsedMs,
+          cpuMonster: cpuMonsterRef.current,
+        })
+      );
+    } catch { /* ignore quota */ }
+  }, [gameState, matchStarted, elapsedMs, storageKey, isSpectator]);
+
+  // Cronômetro em tempo real da partida (só conta após iniciar)
+  useEffect(() => {
+    if (!matchStarted || gameState.status === 'checkmate' || gameState.status === 'stalemate') return;
     const id = window.setInterval(() => {
       setElapsedMs(Date.now() - matchStartRef.current);
     }, 100);
     return () => window.clearInterval(id);
-  }, [gameState.status]);
+  }, [matchStarted, gameState.status]);
 
-  // Registra vitória/derrota e tempo no Ranking de Xadrez ao terminar
+  // Registra vitória/derrota, tempo no Ranking e animação contínua de Xeque-Mate
   useEffect(() => {
-    if ((gameState.status === 'checkmate' || gameState.status === 'stalemate') && !recordedEndRef.current) {
+    if (gameState.status === 'checkmate') {
+      const winnerRig = gameState.winner === 'w' ? p1RigRef.current : p2RigRef.current;
+      const loserRig = gameState.winner === 'w' ? p2RigRef.current : p1RigRef.current;
+      if (winnerRig) triggerAvatarState(winnerRig, 'celebrate', 999999);
+      if (loserRig) triggerAvatarState(loserRig, 'dead', 999999);
+    }
+
+    if ((gameState.status === 'checkmate' || gameState.status === 'stalemate') && !recordedEndRef.current && !isSpectator) {
       recordedEndRef.current = true;
       const finalMs = Date.now() - matchStartRef.current;
       setElapsedMs(finalMs);
@@ -283,11 +450,11 @@ export default function Chess3DGame({
       });
       onQuestCompleteRef.current?.(won, myCaptures * 20 + (won ? 100 : 20));
     }
-  }, [gameState.status, gameState.winner, myColor, gameState.capturedByWhite.length, gameState.capturedByBlack.length, tenantId]);
+  }, [gameState.status, gameState.winner, myColor, gameState.capturedByWhite.length, gameState.capturedByBlack.length, tenantId, isSpectator]);
 
   // Jogada da CPU quando modo Solo
   useEffect(() => {
-    if (isPvp) return;
+    if (isPvp || isSpectator || !matchStarted) return;
     if (gameState.turn !== 'b') return;
     if (gameState.status === 'checkmate' || gameState.status === 'stalemate') return;
 
@@ -300,16 +467,22 @@ export default function Chess3DGame({
     }, 500);
 
     return () => window.clearTimeout(timer);
-  }, [gameState.turn, gameState.status, isPvp]);
+  }, [gameState.turn, gameState.status, isPvp, isSpectator]);
 
-  // Inicializa cena única Three.js (Tabuleiro + Peças + Avatares)
+  // Inicializa cena única Three.js (Tabuleiro + Peças + Avatares + Cenário com chão)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0b1120');
-    scene.fog = new THREE.Fog('#0b1120', 18, 42);
+    sceneRef.current = scene;
+    const initTheme = CHESS_THEMES[sceneTheme];
+    scene.background = new THREE.Color(initTheme.sky);
+    scene.fog = new THREE.Fog(initTheme.fog, 22, 55);
+
+    const themeGroup = new THREE.Group();
+    scene.add(themeGroup);
+    sceneThemeGroupRef.current = themeGroup;
 
     const camera = new THREE.PerspectiveCamera(44, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 100);
     camera.position.set(0, 9.8, 10.6);
@@ -333,15 +506,21 @@ export default function Chess3DGame({
     const dir = new THREE.DirectionalLight('#fffbeb', 1.35);
     dir.position.set(6, 12, 8);
     dir.castShadow = true;
+    dir.shadow.camera.left = -12;
+    dir.shadow.camera.right = 12;
+    dir.shadow.camera.top = 12;
+    dir.shadow.camera.bottom = -12;
+    dir.shadow.mapSize.set(1024, 1024);
     scene.add(dir);
 
-    // Base do tabuleiro
+    // Base do tabuleiro apoiada diretamente no chão
     const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(8.8, 0.4, 8.8),
+      new THREE.BoxGeometry(8.8, 0.14, 8.8),
       new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.6 })
     );
-    frame.position.y = -0.22;
+    frame.position.y = -0.05;
     frame.receiveShadow = true;
+    frame.castShadow = true;
     scene.add(frame);
 
     // Casas 8x8 clicáveis
@@ -372,10 +551,24 @@ export default function Chess3DGame({
     scene.add(highlightsGroup);
     highlightsGroupRef.current = highlightsGroup;
 
+    const attachFootShadow = (rig: ThreeAvatarRig) => {
+      rig.group.traverse((o: any) => {
+        if (o.isMesh) o.castShadow = true;
+      });
+      const shadowDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(0.62, 24),
+        new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.34, depthWrite: false })
+      );
+      shadowDisc.rotation.x = -Math.PI / 2;
+      shadowDisc.position.y = 0.015;
+      rig.group.add(shadowDisc);
+    };
+
     // Avatar Real Jogador 1 (Esquerda, atrás das Brancas) e Monstro/Jogador 2 (Direita, atrás das Pretas)
     let disposed = false;
     loadRealPlayerAvatarRig(userDataRef.current, 2.35).then(p1Rig => {
       if (disposed) return;
+      attachFootShadow(p1Rig);
       p1Rig.basePosition.set(-5.6, 0, 0);
       p1Rig.group.position.copy(p1Rig.basePosition);
       p1Rig.group.rotation.y = Math.PI / 2;
@@ -388,25 +581,32 @@ export default function Chess3DGame({
         opponentAvatar || { skinColor: '#cbd5e1', hairColor: '#0f172a', shirtColor: '#dc2626', pantsColor: '#1e293b' },
         2.35
       );
+      attachFootShadow(p2Rig);
       p2Rig.basePosition.set(5.6, 0, 0);
       p2Rig.group.position.copy(p2Rig.basePosition);
       p2Rig.group.rotation.y = -Math.PI / 2;
       scene.add(p2Rig.group);
       p2RigRef.current = p2Rig;
     } else {
-      fetchMissionOrRandomMonsters(questId, 1).then(async monsters => {
-        if (disposed) return;
-        const m = monsters[0];
-        if (!m) return;
+      const loadOpponent = async () => {
+        let m = cpuMonsterRef.current;
+        if (!m) {
+          const monsters = await fetchMissionOrRandomMonsters(questId, 1);
+          m = monsters[0];
+          cpuMonsterRef.current = m;
+        }
+        if (disposed || !m) return;
         setCpuMonsterName(m.name);
         const mRig = await loadMonsterRig(m, 2.4);
         if (disposed) return;
+        attachFootShadow(mRig);
         mRig.basePosition.set(5.6, 0, 0);
         mRig.group.position.copy(mRig.basePosition);
         mRig.group.rotation.y = -Math.PI / 2;
         scene.add(mRig.group);
         p2RigRef.current = mRig;
-      });
+      };
+      loadOpponent();
     }
 
     // Clique no tabuleiro / peças
@@ -423,6 +623,7 @@ export default function Chess3DGame({
       if (dist > 6) return; // foi arraste de câmera
 
       const st = stateRef.current;
+      if (isSpectator || !matchStartedRef.current) return;
       if (st.status === 'checkmate' || st.status === 'stalemate') return;
       if (st.turn !== myColor || moveAnimRef.current) return;
 
@@ -450,6 +651,8 @@ export default function Chess3DGame({
         startNaturalMove(next, targetMove, myColor);
         if (isPvp && roomChannelRef.current) {
           roomChannelRef.current.send({ type: 'broadcast', event: 'chess_move', payload: { move: targetMove } });
+        } else if (roomChannelRef.current) {
+          roomChannelRef.current.send({ type: 'broadcast', event: 'chess_state_sync', payload: { state: next } });
         }
         return;
       }
@@ -578,6 +781,7 @@ export default function Chess3DGame({
           if (p2RigRef.current.rightArm) p2RigRef.current.rightArm.rotation.x = -1.15;
         }
       }
+      spectatorRigsRef.current.forEach(sRig => updateAvatarRigAnimation(sRig, dt, elapsed));
       controls.update();
       renderer.render(scene, camera);
       animId = requestAnimationFrame(animate);
@@ -587,6 +791,8 @@ export default function Chess3DGame({
     return () => {
       disposed = true;
       moveAnimRef.current = null;
+      sceneRef.current = null;
+      spectatorRigsRef.current.clear();
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -595,7 +801,62 @@ export default function Chess3DGame({
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
-  }, [myColor, isPvp, questId, userData.uid]);
+  }, [myColor, isPvp, isSpectator, questId, userData.uid]);
+
+  // Atualiza o cenário 3D (chão, pedestal e enfeites temáticos ao redor) sempre que sceneTheme muda
+  useEffect(() => {
+    const scene = sceneRef.current;
+    const tg = sceneThemeGroupRef.current;
+    if (!scene || !tg) return;
+    while (tg.children.length > 0) tg.remove(tg.children[0]);
+
+    const t = CHESS_THEMES[sceneTheme];
+    scene.background = new THREE.Color(t.sky);
+    scene.fog = new THREE.Fog(t.fog, 22, 58);
+
+    // Chão sólido exatamente na altura dos pés dos avatares (y = 0)
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(48, 48),
+      new THREE.MeshStandardMaterial({ color: t.ground, roughness: 0.9 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.01;
+    ground.receiveShadow = true;
+    tg.add(ground);
+
+    // Pedestal fino sob o tabuleiro
+    const pedestal = new THREE.Mesh(
+      new THREE.BoxGeometry(9.6, 0.08, 9.6),
+      new THREE.MeshStandardMaterial({ color: t.pedestal, roughness: 0.7 })
+    );
+    pedestal.position.y = -0.04;
+    pedestal.receiveShadow = true;
+    tg.add(pedestal);
+
+    // Decorações temáticas ao redor da arena
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.9 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: t.accent, roughness: 0.6 });
+    const decoCoords = [
+      [-11, -9], [11, -9], [-12, 0], [12, 0], [-11, 9], [11, 9],
+      [-5, -11], [5, -11], [-5, 11], [5, 11],
+    ];
+    decoCoords.forEach(([dx, dz], idx) => {
+      if (sceneTheme === 'plains' || sceneTheme === 'desert') {
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.35, 1.8, 8), trunkMat);
+        trunk.position.set(dx, 0.45, dz);
+        const top = new THREE.Mesh(
+          sceneTheme === 'desert' ? new THREE.ConeGeometry(1.1, 2.2, 4) : new THREE.DodecahedronGeometry(1.15),
+          accentMat
+        );
+        top.position.set(dx, 1.8, dz);
+        tg.add(trunk, top);
+      } else {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.2 + (idx % 2) * 0.8, 0.9), accentMat);
+        pillar.position.set(dx, 0.65, dz);
+        tg.add(pillar);
+      }
+    });
+  }, [sceneTheme]);
 
   // Atualiza malhas das peças e destaques quando o tabuleiro muda
   useEffect(() => {
@@ -607,11 +868,19 @@ export default function Chess3DGame({
     while (hg.children.length > 0) hg.remove(hg.children[0]);
     pieceMeshMapRef.current.clear();
 
+    const capturableSet = new Set(legalMoves.filter(m => m.captured).map(m => `${m.to.r},${m.to.c}`));
+    const tutDemo = showTutorial ? CHESS_TUTORIAL[tutStep]?.demoPos : null;
+    const activeLegalMoves = showTutorial && tutDemo
+      ? getLegalMovesForSquare(gameState, tutDemo.r, tutDemo.c)
+      : legalMoves;
+    const activeSelected = showTutorial && tutDemo ? tutDemo : selectedSq;
+
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
         const piece = gameState.board[r][c];
         if (piece) {
-          const mesh = buildChessPieceMesh(piece.type, piece.color);
+          const isCapturable = capturableSet.has(`${r},${c}`);
+          const mesh = buildChessPieceMesh(piece.type, piece.color, isCapturable);
           const wp = boardToWorld(r, c);
           mesh.position.set(wp.x, wp.y, wp.z);
           mesh.userData = { r, c };
@@ -623,21 +892,22 @@ export default function Chess3DGame({
       }
     }
 
-    if (selectedSq) {
+    if (activeSelected) {
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(0.36, 0.46, 24),
         new THREE.MeshBasicMaterial({ color: '#fbbf24', side: THREE.DoubleSide })
       );
       ring.rotation.x = -Math.PI / 2;
-      const wp = boardToWorld(selectedSq.r, selectedSq.c);
+      const wp = boardToWorld(activeSelected.r, activeSelected.c);
       ring.position.set(wp.x, 0.06, wp.z);
       hg.add(ring);
     }
 
-    for (const m of legalMoves) {
+    for (const m of activeLegalMoves) {
+      if (m.captured) continue; // Peças capturáveis já ficam inteiras vermelhas!
       const marker = new THREE.Mesh(
-        new THREE.CircleGeometry(m.captured ? 0.36 : 0.18, 20),
-        new THREE.MeshBasicMaterial({ color: m.captured ? '#ef4444' : '#22c55e', transparent: true, opacity: 0.78, side: THREE.DoubleSide })
+        new THREE.CircleGeometry(0.2, 20),
+        new THREE.MeshBasicMaterial({ color: '#22c55e', transparent: true, opacity: 0.82, side: THREE.DoubleSide })
       );
       marker.rotation.x = -Math.PI / 2;
       const wp = boardToWorld(m.to.r, m.to.c);
@@ -645,9 +915,10 @@ export default function Chess3DGame({
       marker.userData = { r: m.to.r, c: m.to.c };
       hg.add(marker);
     }
-  }, [gameState, selectedSq, legalMoves]);
+  }, [gameState, selectedSq, legalMoves, showTutorial, tutStep]);
 
   const handleReset = () => {
+    if (isSpectator) return;
     recordedEndRef.current = false;
     moveAnimRef.current = null;
     matchStartRef.current = Date.now();
@@ -655,8 +926,49 @@ export default function Chess3DGame({
     setGameState(createInitialChessState());
     setSelectedSq(null);
     setLegalMoves([]);
-    if (isPvp && roomChannelRef.current) {
+    try { sessionStorage.removeItem(storageKey); } catch { /* ignore */ }
+    if (p1RigRef.current) {
+      p1RigRef.current.state = 'idle';
+      p1RigRef.current.stateTimer = 0;
+      p1RigRef.current.basePosition.set(-5.6, 0, 0);
+      p1RigRef.current.group.position.copy(p1RigRef.current.basePosition);
+      p1RigRef.current.group.rotation.set(0, Math.PI / 2, 0);
+    }
+    if (p2RigRef.current) {
+      p2RigRef.current.state = 'idle';
+      p2RigRef.current.stateTimer = 0;
+      p2RigRef.current.basePosition.set(5.6, 0, 0);
+      p2RigRef.current.group.position.copy(p2RigRef.current.basePosition);
+      p2RigRef.current.group.rotation.set(0, -Math.PI / 2, 0);
+    }
+    if (roomChannelRef.current) {
       roomChannelRef.current.send({ type: 'broadcast', event: 'chess_reset', payload: {} });
+    }
+  };
+
+  const handleExitClean = () => {
+    try { sessionStorage.removeItem(storageKey); } catch { /* ignore */ }
+    onExit();
+  };
+
+  const handleStartMatch = () => {
+    setShowTutorial(false);
+    matchStartRef.current = Date.now();
+    setElapsedMs(0);
+    setMatchStarted(true);
+  };
+
+  const sendCheer = (text: string) => {
+    const msg = { id: Date.now() + Math.random(), sender: userData.name || 'Você', text };
+    setCheerFeed(prev => [...prev.slice(-3), msg]);
+    const myRig = spectatorRigsRef.current.get(userData.uid);
+    if (myRig) triggerAvatarState(myRig, 'celebrate', 1.5);
+    if (roomChannelRef.current) {
+      roomChannelRef.current.send({
+        type: 'broadcast',
+        event: 'chess_cheer',
+        payload: { uid: userData.uid, name: userData.name, text },
+      });
     }
   };
 
@@ -680,34 +992,129 @@ export default function Chess3DGame({
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
 
       {/* HUD Superior */}
-      <div style={{ position: 'fixed', top: '14px', left: '16px', right: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', pointerEvents: 'none', zIndex: 10 }}>
-        <div style={{ display: 'flex', gap: '0.5rem', pointerEvents: 'auto' }}>
-          <button onClick={onExit} className="login-btn" style={{ padding: '0.55rem 0.95rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
+      <div style={{ position: 'fixed', top: '14px', left: '16px', right: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', pointerEvents: 'none', zIndex: 10 }}>
+        <div style={{ display: 'flex', gap: '0.45rem', pointerEvents: 'auto', flexWrap: 'wrap' }}>
+          <button onClick={handleExitClean} className="login-btn" style={{ padding: '0.5rem 0.85rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
             ← Sair
           </button>
-          <button onClick={handleReset} className="login-btn" style={{ padding: '0.55rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(56,189,248,0.4)', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <RotateCcw size={15} /> Reiniciar
-          </button>
+          {!isSpectator && matchStarted && (
+            <button onClick={handleReset} className="login-btn" style={{ padding: '0.5rem 0.85rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(56,189,248,0.4)', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <RotateCcw size={15} /> Reiniciar
+            </button>
+          )}
+          {!isSpectator && !matchStarted && (
+            <button onClick={() => setShowTutorial(t => !t)} className="login-btn" style={{ padding: '0.5rem 0.85rem', background: showTutorial ? '#eab308' : 'rgba(15,23,42,0.88)', border: '1px solid rgba(251,191,36,0.45)', color: showTutorial ? '#000' : '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 'bold' }}>
+              <BookOpen size={15} /> Tutorial
+            </button>
+          )}
+          {hasMusic && (
+            <button onClick={toggleMute} className="login-btn" style={{ padding: '0.5rem 0.75rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: muted ? '#94a3b8' : '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.3rem' }} title={muted ? 'Ativar música' : 'Silenciar música'}>
+              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            </button>
+          )}
         </div>
 
-        <div style={{ padding: '0.55rem 1.2rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', fontWeight: 'bold', fontSize: '0.92rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Crown size={17} /> {turnLabel}
+        <div style={{ padding: '0.5rem 1.1rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', fontWeight: 'bold', fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <Crown size={17} /> {isSpectator ? `Espectador • ${turnLabel}` : matchStarted ? turnLabel : 'Prepare-se para o Xadrez 3D'}
           {isPvp && (
             <span style={{ fontSize: '0.75rem', color: pvpPeerJoined ? '#4ade80' : '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
               <Users size={13} /> {pvpPeerJoined ? 'Conectado' : 'Aguardando'}
             </span>
           )}
+          {spectatorCount > 0 && (
+            <span style={{ fontSize: '0.75rem', color: '#38bdf8', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              <Eye size={13} /> {spectatorCount}
+            </span>
+          )}
         </div>
 
-        <div style={{ pointerEvents: 'auto', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <div style={{ padding: '0.5rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.18)', color: '#fbbf24', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem', fontFamily: 'monospace', fontSize: '0.96rem' }}>
+        <div style={{ pointerEvents: 'auto', display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+          <div style={{ padding: '0.5rem 0.85rem', borderRadius: '10px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.18)', color: '#fbbf24', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem', fontFamily: 'monospace', fontSize: '0.94rem' }}>
             <Timer size={15} /> {formatStopwatchMs(elapsedMs)}
           </div>
-          <button onClick={openRankingModal} className="login-btn" style={{ padding: '0.55rem 0.95rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <Trophy size={15} /> Ranking Xadrez
-          </button>
+          {(!matchStarted || gameState.status === 'checkmate' || gameState.status === 'stalemate') && (
+            <button onClick={openRankingModal} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <Trophy size={15} /> Ranking
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Tela Pré-Jogo (Iniciar ou ver Tutorial antes da partida começar) */}
+      {!matchStarted && !isSpectator && !showTutorial && (
+        <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none', zIndex: 13 }}>
+          <div className="glass-panel" style={{ pointerEvents: 'auto', padding: '1.5rem 2rem', border: '1px solid rgba(251,191,36,0.5)', background: 'rgba(15,23,42,0.9)', textAlign: 'center', maxWidth: '400px', width: '90%' }}>
+            <Crown size={36} color="#fbbf24" style={{ margin: '0 auto 0.6rem auto', display: 'block' }} />
+            <h3 style={{ margin: '0 0 0.4rem 0', color: '#fff' }}>Xadrez 3D</h3>
+            <p style={{ margin: '0 0 1.2rem 0', color: '#cbd5e1', fontSize: '0.88rem' }}>
+              {isPvp ? `Duelo contra ${opponentName || 'Desafiante'}` : `Desafio contra ${cpuMonsterName}`}
+            </p>
+            <div style={{ display: 'flex', gap: '0.65rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button onClick={() => setShowTutorial(true)} className="login-btn" style={{ padding: '0.65rem 1rem', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 'bold' }}>
+                <BookOpen size={16} /> Tutorial
+              </button>
+              <button onClick={handleStartMatch} className="login-btn" style={{ padding: '0.65rem 1.35rem', background: '#22c55e', border: 'none', color: '#000', display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800 }}>
+                <Play size={16} /> Iniciar Partida
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Painel do Tutorial Interativo (9-18 anos) */}
+      {showTutorial && (
+        <div className="glass-panel" style={{ position: 'fixed', left: '16px', bottom: '80px', maxWidth: '390px', padding: '1rem', border: '1px solid rgba(251,191,36,0.55)', background: 'rgba(15,23,42,0.94)', zIndex: 15 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
+            <span style={{ fontSize: '0.75rem', color: '#fbbf24', fontWeight: 'bold' }}>
+              TUTORIAL DE XADREZ • PASSO {tutStep + 1} DE {CHESS_TUTORIAL.length}
+            </span>
+            <button onClick={() => setShowTutorial(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}><X size={16} /></button>
+          </div>
+          <h4 style={{ margin: '0.2rem 0 0.45rem 0', color: '#fff' }}>{CHESS_TUTORIAL[tutStep].title}</h4>
+          <p style={{ margin: 0, fontSize: '0.84rem', color: '#cbd5e1', lineHeight: 1.45 }}>{CHESS_TUTORIAL[tutStep].text}</p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button disabled={tutStep === 0} onClick={() => setTutStep(s => s - 1)} className="login-btn" style={{ padding: '0.38rem 0.7rem', fontSize: '0.8rem' }}>
+              <ChevronLeft size={14} /> Anterior
+            </button>
+            {tutStep < CHESS_TUTORIAL.length - 1 ? (
+              <button onClick={() => setTutStep(s => s + 1)} className="login-btn" style={{ padding: '0.38rem 0.75rem', fontSize: '0.8rem', marginLeft: 'auto', background: '#eab308', color: '#000', fontWeight: 'bold', border: 'none' }}>
+                Próximo <ChevronRight size={14} />
+              </button>
+            ) : (
+              <button onClick={() => setShowTutorial(false)} className="login-btn" style={{ padding: '0.38rem 0.85rem', fontSize: '0.8rem', marginLeft: 'auto', background: '#22c55e', color: '#000', fontWeight: 'bold', border: 'none' }}>
+                Começar a Jogar!
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Feed da Torcida (Espectadores) */}
+      {cheerFeed.length > 0 && (
+        <div style={{ position: 'fixed', right: '16px', bottom: '84px', display: 'flex', flexDirection: 'column', gap: '0.35rem', zIndex: 14, pointerEvents: 'none' }}>
+          {cheerFeed.map(c => (
+            <div key={c.id} style={{ padding: '0.4rem 0.8rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.45)', color: '#fef3c7', fontSize: '0.8rem', boxShadow: '0 4px 12px rgba(0,0,0,0.35)' }}>
+              <strong>{c.sender}:</strong> {c.text}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Barra de Torcida para Espectadores */}
+      {isSpectator && (
+        <div style={{ position: 'fixed', bottom: '58px', left: '50%', transform: 'translateX(-50%)', padding: '0.45rem 0.85rem', borderRadius: '14px', background: 'rgba(15,23,42,0.92)', border: '1px solid rgba(168,85,247,0.5)', display: 'flex', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'center', zIndex: 14, maxWidth: '94vw' }}>
+          {CHEER_EMOJIS.map(em => (
+            <button key={em} onClick={() => sendCheer(em)} className="login-btn" style={{ padding: '0.3rem 0.55rem', fontSize: '1rem', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)' }}>
+              {em}
+            </button>
+          ))}
+          {CHEER_PHRASES.map(ph => (
+            <button key={ph} onClick={() => sendCheer(ph)} className="login-btn" style={{ padding: '0.32rem 0.65rem', fontSize: '0.76rem', background: 'rgba(168,85,247,0.2)', border: '1px solid rgba(168,85,247,0.45)', color: '#e9d5ff' }}>
+              {ph}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Placar de Capturas */}
       <div style={{ position: 'fixed', bottom: '16px', left: '50%', transform: 'translateX(-50%)', padding: '0.5rem 1.15rem', borderRadius: '12px', background: 'rgba(15,23,42,0.86)', border: '1px solid rgba(255,255,255,0.14)', color: '#e2e8f0', fontSize: '0.84rem', display: 'flex', gap: '1.5rem', zIndex: 10 }}>

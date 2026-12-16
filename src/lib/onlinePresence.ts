@@ -15,6 +15,7 @@ export interface PlayingActivity {
   sessionId: string;
   joinable: boolean;
   maxPlayers?: number;
+  currentPlayers?: number;
   rubikCategory?: '3x3' | '2x2' | 'pyraminx';
 }
 

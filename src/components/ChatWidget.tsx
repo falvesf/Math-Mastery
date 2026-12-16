@@ -858,28 +858,32 @@ const handleOpenWidget = () => {
               <span style={{ fontSize: '0.68rem', color: '#38bdf8', fontWeight: 600 }}>
                 🎮 Jogando: {playingActivities[contact.uid]!.label}
               </span>
-              {playingActivities[contact.uid]!.joinable && (
-                <button
-                  onClick={e => {
-                    e.stopPropagation();
-                    const act = playingActivities[contact.uid]!;
-                    const catParam = act.rubikCategory ? `&cat=${act.rubikCategory}` : '';
-                    navigate(`/game/${act.mode}?join=${act.sessionId}&oppName=${encodeURIComponent(contact.characterName || contact.name)}${catParam}`);
-                  }}
-                  style={{
-                    padding: '0.12rem 0.48rem',
-                    borderRadius: '6px',
-                    border: 'none',
-                    background: '#22c55e',
-                    color: '#000',
-                    fontWeight: 800,
-                    fontSize: '0.66rem',
-                    cursor: 'pointer',
-                  }}
-                >
-                  Participar
-                </button>
-              )}
+              {playingActivities[contact.uid]!.joinable && (() => {
+                const act = playingActivities[contact.uid]!;
+                const isFull = (act.currentPlayers ?? 1) >= (act.maxPlayers ?? 2);
+                return (
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      const catParam = act.rubikCategory ? `&cat=${act.rubikCategory}` : '';
+                      const specParam = isFull ? '&spectate=1' : '';
+                      navigate(`/game/${act.mode}?join=${act.sessionId}${specParam}&oppName=${encodeURIComponent(contact.characterName || contact.name)}${catParam}`);
+                    }}
+                    style={{
+                      padding: '0.12rem 0.48rem',
+                      borderRadius: '6px',
+                      border: 'none',
+                      background: isFull ? '#a855f7' : '#22c55e',
+                      color: isFull ? '#fff' : '#000',
+                      fontWeight: 800,
+                      fontSize: '0.66rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {isFull ? 'Assistir' : 'Participar'}
+                  </button>
+                );
+              })()}
             </div>
           )}
         </div>

@@ -21,19 +21,29 @@ export default function GameModePage() {
   const questId = searchParams.get('questId');
   const joinRoomId = searchParams.get('join');
   const lockedCatParam = searchParams.get('cat') as RubikCategory | null;
+  const themeParam = searchParams.get('theme') || undefined;
   const opponentNameParam = searchParams.get('oppName') || undefined;
+  const [pvpPeerJoined, setPvpPeerJoined] = useState(false);
 
-  const [questInfo, setQuestInfo] = useState<{ title: string; xpReward: number; boardPlayerCount: number } | null>(null);
+  const [questInfo, setQuestInfo] = useState<{
+    title: string;
+    xpReward: number;
+    boardPlayerCount: number;
+    battleMusicUrl?: string;
+    battleMusicVolume?: number;
+    battleBiome?: string;
+  } | null>(null);
   const [rewardBanner, setRewardBanner] = useState<MissionRewardResult | null>(null);
   const [roomId] = useState<string>(() => joinRoomId || `room_${gameMode}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
-  const isChallenger = !!joinRoomId;
-  const isPvpMode = !!joinRoomId || searchParams.get('pvp') === '1';
+  const isSpectator = searchParams.get('spectate') === '1';
+  const isChallenger = !!joinRoomId && !isSpectator;
+  const isPvpMode = (!!joinRoomId || searchParams.get('pvp') === '1') && !isSpectator;
 
   useEffect(() => {
     if (!questId) return;
     supabase
       .from('quests')
-      .select('title, xp_reward, map_config, chestconfig')
+      .select('title, xp_reward, map_config, chestconfig, battle_music_url, battle_music_volume, battleBiome')
       .eq('id', questId)
       .maybeSingle()
       .then(({ data }) => {
@@ -41,7 +51,14 @@ export default function GameModePage() {
           const cfg = (data.map_config || {}) as { boardPlayerCount?: number };
           const cc = (data.chestconfig || {}) as { _boardPlayerCount?: number };
           const bCount = Math.min(4, Math.max(2, Number(cfg.boardPlayerCount ?? cc._boardPlayerCount) || 4));
-          setQuestInfo({ title: data.title, xpReward: Number(data.xp_reward || 100), boardPlayerCount: bCount });
+          setQuestInfo({
+            title: data.title,
+            xpReward: Number(data.xp_reward || 100),
+            boardPlayerCount: bCount,
+            battleMusicUrl: (data as any).battle_music_url || undefined,
+            battleMusicVolume: (data as any).battle_music_volume ?? 0.5,
+            battleBiome: (data as any).battleBiome || undefined,
+          });
         }
       });
   }, [questId]);
@@ -53,18 +70,25 @@ export default function GameModePage() {
 
   // Publica atividade no chat (respeita offline/invisível automaticamente dentro de onlinePresence)
   useEffect(() => {
+    if (isSpectator) {
+      setPlayingActivity(null);
+      return;
+    }
+    const maxP = GAME_MODES[gameMode]?.maxPlayers ?? 2;
+    const curP = !isPvpMode ? maxP : pvpPeerJoined ? maxP : 1;
     setPlayingActivity({
       mode: gameMode,
       label: activityLabel,
       sessionId: roomId,
       joinable: GAME_MODES[gameMode]?.supportsPvp ?? false,
-      maxPlayers: GAME_MODES[gameMode]?.maxPlayers ?? 2,
+      maxPlayers: maxP,
+      currentPlayers: curP,
       rubikCategory: lockedCatParam || (gameMode === 'rubik' ? '3x3' : undefined),
     });
     return () => {
       setPlayingActivity(null);
     };
-  }, [gameMode, activityLabel, roomId, lockedCatParam]);
+  }, [gameMode, activityLabel, roomId, lockedCatParam, isPvpMode, pvpPeerJoined, isSpectator]);
 
   const handleExit = () => {
     setPlayingActivity(null);
@@ -108,9 +132,14 @@ export default function GameModePage() {
           tenantId={tenantId}
           questId={questId}
           isPvp={isPvpMode}
-          roomId={isPvpMode ? (joinRoomId || roomId) : null}
+          isSpectator={isSpectator}
+          roomId={joinRoomId || roomId}
           isChallenger={isChallenger}
           opponentName={opponentNameParam}
+          battleMusicUrl={questInfo?.battleMusicUrl}
+          battleMusicVolume={questInfo?.battleMusicVolume}
+          battleBiome={questInfo?.battleBiome || themeParam}
+          onPeerJoined={() => setPvpPeerJoined(true)}
           onExit={handleExit}
           onQuestComplete={handleQuestComplete}
         />
@@ -130,6 +159,8 @@ export default function GameModePage() {
           roomId={isPvpMode ? (joinRoomId || roomId) : null}
           lockedCategory={isPvpMode && lockedCatParam ? lockedCatParam : null}
           opponentName={opponentNameParam}
+          battleMusicUrl={questInfo?.battleMusicUrl}
+          battleMusicVolume={questInfo?.battleMusicVolume}
           onExit={handleExit}
           onQuestComplete={handleQuestComplete}
         />
@@ -146,6 +177,8 @@ export default function GameModePage() {
         isPvp={isPvpMode}
         roomId={isPvpMode ? (joinRoomId || roomId) : null}
         playerCount={isPvpMode ? 4 : (questInfo?.boardPlayerCount ?? 4)}
+        battleMusicUrl={questInfo?.battleMusicUrl}
+        battleMusicVolume={questInfo?.battleMusicVolume}
         onExit={handleExit}
         onQuestComplete={handleQuestComplete}
       />

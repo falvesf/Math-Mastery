@@ -15,6 +15,7 @@ import {
   type ThreeAvatarRig,
 } from '../lib/threeAvatarBuilder';
 import { supabase } from '../lib/supabase';
+import { useBattleMusic } from '../lib/useBattleMusic';
 
 interface Rubik3DGameProps {
   userData: UserData;
@@ -25,6 +26,8 @@ interface Rubik3DGameProps {
   lockedCategory?: RubikCategory | null;
   opponentName?: string;
   opponentAvatar?: any;
+  battleMusicUrl?: string;
+  battleMusicVolume?: number;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
 }
@@ -333,9 +336,12 @@ export default function Rubik3DGame({
   lockedCategory = null,
   opponentName,
   opponentAvatar,
+  battleMusicUrl,
+  battleMusicVolume = 0.5,
   onExit,
   onQuestComplete,
 }: Rubik3DGameProps) {
+  useBattleMusic(battleMusicUrl, battleMusicVolume);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [category, setCategory] = useState<RubikCategory>(lockedCategory || '3x3');
   const [mode, setMode] = useState<'tutorial' | 'play'>('tutorial');

@@ -50,6 +50,7 @@ export default function PvpChallengeModal({ open, onClose, mode, userData, conta
   const navigate = useNavigate();
   const [pvpGameMode, setPvpGameMode] = useState<MissionGameMode>('rpg');
   const [pvpRubikCategory, setPvpRubikCategory] = useState<RubikCategory>('3x3');
+  const [pvpChessTheme, setPvpChessTheme] = useState<'plains' | 'snow' | 'desert' | 'nether' | 'end'>('plains');
 
   const [arenas, setArenas] = useState<any[]>([]);
   const [arenaTenantNames, setArenaTenantNames] = useState<Record<string, string>>({});
@@ -235,8 +236,9 @@ export default function PvpChallengeModal({ open, onClose, mode, userData, conta
     if (!contact) return;
     if (pvpGameMode === 'chess' || pvpGameMode === 'rubik' || pvpGameMode === 'board') {
       const catParam = pvpGameMode === 'rubik' ? `&cat=${pvpRubikCategory}` : '';
+      const themeParam = pvpGameMode === 'chess' ? `&theme=${pvpChessTheme}` : '';
       onClose();
-      navigate(`/game/${pvpGameMode}?pvp=1&oppName=${encodeURIComponent(contact.name)}${catParam}`);
+      navigate(`/game/${pvpGameMode}?pvp=1&oppName=${encodeURIComponent(contact.name)}${catParam}${themeParam}`);
       showToast(`Sala de ${GAME_MODES[pvpGameMode].shortLabel} aberta! ${contact.name} pode clicar em "Participar" no chat.`);
       return;
     }
@@ -509,6 +511,35 @@ export default function PvpChallengeModal({ open, onClose, mode, userData, conta
                   );
                 })}
               </div>
+              {pvpGameMode === 'chess' && (
+                <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>Cenário:</span>
+                  {([
+                    { id: 'plains', label: 'Campo' },
+                    { id: 'snow', label: 'Neve' },
+                    { id: 'desert', label: 'Deserto' },
+                    { id: 'nether', label: 'Vulcão' },
+                    { id: 'end', label: 'Galáxia' },
+                  ] as const).map(th => (
+                    <button
+                      key={th.id}
+                      type="button"
+                      onClick={() => setPvpChessTheme(th.id)}
+                      style={{
+                        padding: '0.25rem 0.55rem',
+                        borderRadius: '6px',
+                        border: pvpChessTheme === th.id ? '1px solid #38bdf8' : '1px solid var(--border-glass)',
+                        background: pvpChessTheme === th.id ? 'rgba(56,189,248,0.2)' : 'transparent',
+                        color: pvpChessTheme === th.id ? '#bae6fd' : 'var(--text-secondary)',
+                        fontSize: '0.74rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {th.label}
+                    </button>
+                  ))}
+                </div>
+              )}
               {pvpGameMode === 'rubik' && (
                 <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.5rem', alignItems: 'center' }}>
                   <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>Categoria:</span>
