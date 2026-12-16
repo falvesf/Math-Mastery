@@ -103,6 +103,12 @@ const CHANCE_CARDS: ChanceCard[] = [
   { text: 'Perdeu a aposta no desafio! Pague 120 moedas.', kind: 'money', delta: -120 },
 ];
 
+function isChanceCardLucky(card: ChanceCard): boolean {
+  if (card.kind === 'jail' || card.kind === 'repairs') return false;
+  if (card.kind === 'habeas' || card.kind === 'advance_start' || card.kind === 'birthday') return true;
+  return card.delta >= 0;
+}
+
 function createShuffledDeck(): ChanceCard[] {
   const copy = [...CHANCE_CARDS];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -929,11 +935,112 @@ export default function BoardMonopoly3DGame({
     diceTargetRef.current = [d1, d2];
     setDiceValues([d1, d2]);
 
+    const resolveLandingOnTile = (
+      oldPos: number,
+      basePlayers: BoardPlayer[],
+      logPrefix: string,
+      nextDoublesCount: number,
+      allowExtraTurn: boolean
+    ) => {
+      setRolling(false);
+      const mover = basePlayers[turnIndex];
+      const newPos = (oldPos + total) % tiles.length;
+      const passedStart = oldPos + total >= tiles.length;
+      let newMoney = mover.money + (passedStart ? 200 : 0);
+      let log = `${logPrefix}${passedStart ? ' (passou pelo Início +200)' : ''}. `;
+
+      const landed = tiles[newPos];
+      let nextTiles = [...tiles];
+      let nextPlayers = basePlayers.map((p, idx) =>
+        idx === turnIndex ? { ...p, position: newPos, money: newMoney, consecutiveDoubles: nextDoublesCount } : p
+      );
+
+      if (landed.type === 'tax') {
+        newMoney -= 120;
+        log += `Pagou 120 moedas de ${landed.name}.`;
+        if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
+      } else if (landed.index === 18) {
+        nextPlayers[turnIndex] = { ...nextPlayers[turnIndex], position: 6, skipTurns: 3, consecutiveDoubles: 0 };
+        log += `Foi para a Prisão!`;
+        if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
+        finalizeTurn(nextTiles, nextPlayers, log, [d1, d2], false);
+        return;
+      } else if (landed.type === 'chance') {
+        const card = drawChanceCard();
+        setPlayers(nextPlayers);
+        setTiles(nextTiles);
+        setPendingChanceCard({
+          playerIndex: turnIndex,
+          card,
+          revealed: mover.isCpu,
+          nextTiles,
+          nextPlayers,
+          baseLog: log,
+          keepTurn: allowExtraTurn,
+        });
+        setEventLog(`🃏 ${mover.name} caiu em Sorte ou Revés e vai tirar uma carta!`);
+        return;
+      } else if (landed.type === 'property') {
+        if (landed.ownerIndex === null || landed.ownerIndex === undefined) {
+          if (!mover.isCpu && newMoney >= (landed.price || 0)) {
+            nextPlayers[turnIndex].money = newMoney;
+            setPlayers(nextPlayers);
+            setPendingBuyTile(landed);
+            setEventLog(`${log} Caiu em ${landed.name} (${landed.price} moedas). Deseja comprar o terreno?`);
+            return;
+          } else if (mover.isCpu && newMoney >= (landed.price || 0)) {
+            newMoney -= landed.price || 0;
+            nextTiles[newPos] = { ...landed, ownerIndex: turnIndex, houses: 0 };
+            log += `Comprou o terreno ${landed.name} por ${landed.price}!`;
+            if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
+          } else {
+            log += `Caiu em ${landed.name} (sem saldo para comprar).`;
+          }
+        } else if (landed.ownerIndex !== turnIndex) {
+          const rent = getPropertyRent(landed);
+          newMoney -= rent;
+          nextPlayers[landed.ownerIndex].money += rent;
+          log += `Pagou ${rent} de aluguel (${getBuildingLabel(landed.houses)}) para ${nextPlayers[landed.ownerIndex].name}!`;
+          const payerRig = rigsRef.current[turnIndex];
+          const ownerRig = rigsRef.current[landed.ownerIndex];
+          if (payerRig) triggerAvatarState(payerRig, 'stunned', 1.2);
+          if (ownerRig) triggerAvatarState(ownerRig, 'celebrate', 1.2);
+        } else {
+          // Revisitou sua própria propriedade: pode construir Casa -> Hotel -> Shopping!
+          const curLevel = landed.houses || 0;
+          const bCost = getBuildCost(landed);
+          if (curLevel < 5 && newMoney >= bCost) {
+            if (!mover.isCpu) {
+              nextPlayers[turnIndex].money = newMoney;
+              setPlayers(nextPlayers);
+              setPendingUpgradeTile(landed);
+              setEventLog(`${log} Revisitou ${landed.name} (${getBuildingLabel(curLevel)}). Deseja construir ${getBuildingLabel(curLevel + 1)}?`);
+              return;
+            } else if (newMoney >= bCost + 100) {
+              newMoney -= bCost;
+              nextTiles[newPos] = { ...landed, houses: curLevel + 1 };
+              log += `Expandiu ${landed.name} para ${getBuildingLabel(curLevel + 1)} (-${bCost})!`;
+              if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
+            }
+          } else {
+            log += `Visitou sua própria propriedade (${landed.name} - ${getBuildingLabel(curLevel)}).`;
+          }
+        }
+      }
+
+      nextPlayers[turnIndex] = {
+        ...nextPlayers[turnIndex],
+        money: newMoney,
+      };
+
+      finalizeTurn(nextTiles, nextPlayers, log, [d1, d2], allowExtraTurn);
+    };
+
     // Se está na Prisão (Detenção): precisa tirar dupla para sair sem pagar fiança!
     if (activePlayer.skipTurns > 0) {
       window.setTimeout(() => {
-        setRolling(false);
         if (!isDoubles && activePlayer.skipTurns > 1) {
+          setRolling(false);
           const updated = players.map((p, idx) =>
             idx === turnIndex ? { ...p, skipTurns: p.skipTurns - 1, consecutiveDoubles: 0 } : p
           );
@@ -946,9 +1053,9 @@ export default function BoardMonopoly3DGame({
           idx === turnIndex ? { ...p, skipTurns: 0, money: p.money - bail, consecutiveDoubles: 0 } : p
         );
         const prefix = isDoubles
-          ? `🎉 ${activePlayer.name} tirou dupla (${d1}+${d2}) e saiu da Prisão! `
-          : `💰 ${activePlayer.name} pagou $50 de fiança após 3 rodadas e saiu da Prisão! `;
-        setEventLog(`${prefix}Avançando ${total} casas...`);
+          ? `🎉 ${activePlayer.name} tirou dupla (${d1}+${d2}) e saiu da Prisão`
+          : `💰 ${activePlayer.name} pagou $50 de fiança após 3 rodadas e saiu da Prisão (${d1}+${d2})`;
+        setEventLog(`${prefix}! Avançando ${total} casas...`);
         const pawnOffsets = [[-0.32, -0.32], [0.32, -0.32], [-0.32, 0.32], [0.32, 0.32]];
         const steps: THREE.Vector3[] = [];
         for (let s = 1; s <= total; s++) {
@@ -957,9 +1064,7 @@ export default function BoardMonopoly3DGame({
         }
         hopQueuesRef.current[turnIndex].push(...steps);
         window.setTimeout(() => {
-          const newPos = (activePlayer.position + total) % tiles.length;
-          const updated = freedPlayers.map((p, idx) => (idx === turnIndex ? { ...p, position: newPos } : p));
-          finalizeTurn(tiles, updated, `${prefix}Parou em ${tiles[newPos].name}.`, [d1, d2]);
+          resolveLandingOnTile(activePlayer.position, freedPlayers, prefix, 0, false);
         }, total * 335 + 280);
       }, 1550);
       return;
@@ -999,97 +1104,8 @@ export default function BoardMonopoly3DGame({
     }, 1550);
 
     window.setTimeout(() => {
-      setRolling(false);
-      const newPos = (oldPos + total) % tiles.length;
-      const passedStart = oldPos + total >= tiles.length;
-      let newMoney = activePlayer.money + (passedStart ? 200 : 0);
-      let log = `${activePlayer.name} tirou ${d1} + ${d2} = ${total}${isDoubles ? ' (Dupla!)' : ''}${passedStart ? ' (passou pelo Início +200)' : ''}. `;
-
-      const landed = tiles[newPos];
-      let nextTiles = [...tiles];
-      let nextPlayers = players.map((p, idx) =>
-        idx === turnIndex ? { ...p, position: newPos, money: newMoney, consecutiveDoubles: nextDoublesCount } : p
-      );
-
-      if (landed.type === 'tax') {
-        newMoney -= 120;
-        log += `Pagou 120 moedas de ${landed.name}.`;
-        if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
-      } else if (landed.index === 18) {
-        nextPlayers[turnIndex] = { ...nextPlayers[turnIndex], position: 6, skipTurns: 3, consecutiveDoubles: 0 };
-        log += `Foi para a Prisão!`;
-        if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
-        finalizeTurn(nextTiles, nextPlayers, log, [d1, d2], false);
-        return;
-      } else if (landed.type === 'chance') {
-        const card = drawChanceCard();
-        setPlayers(nextPlayers);
-        setTiles(nextTiles);
-        setPendingChanceCard({
-          playerIndex: turnIndex,
-          card,
-          revealed: activePlayer.isCpu,
-          nextTiles,
-          nextPlayers,
-          baseLog: log,
-          keepTurn: isDoubles,
-        });
-        setEventLog(`🃏 ${activePlayer.name} caiu em Sorte ou Revés e vai tirar uma carta!`);
-        return;
-      } else if (landed.type === 'property') {
-        if (landed.ownerIndex === null || landed.ownerIndex === undefined) {
-          if (!activePlayer.isCpu && newMoney >= (landed.price || 0)) {
-            nextPlayers[turnIndex].money = newMoney;
-            setPlayers(nextPlayers);
-            setPendingBuyTile(landed);
-            setEventLog(`${log} Caiu em ${landed.name} (${landed.price} moedas). Deseja comprar o terreno?`);
-            return;
-          } else if (activePlayer.isCpu && newMoney >= (landed.price || 0)) {
-            newMoney -= landed.price || 0;
-            nextTiles[newPos] = { ...landed, ownerIndex: turnIndex, houses: 0 };
-            log += `Comprou o terreno ${landed.name} por ${landed.price}!`;
-            if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
-          } else {
-            log += `Caiu em ${landed.name} (sem saldo para comprar).`;
-          }
-        } else if (landed.ownerIndex !== turnIndex) {
-          const rent = getPropertyRent(landed);
-          newMoney -= rent;
-          nextPlayers[landed.ownerIndex].money += rent;
-          log += `Pagou ${rent} de aluguel (${getBuildingLabel(landed.houses)}) para ${nextPlayers[landed.ownerIndex].name}!`;
-          const payerRig = rigsRef.current[turnIndex];
-          const ownerRig = rigsRef.current[landed.ownerIndex];
-          if (payerRig) triggerAvatarState(payerRig, 'stunned', 1.2);
-          if (ownerRig) triggerAvatarState(ownerRig, 'celebrate', 1.2);
-        } else {
-          // Revisitou sua própria propriedade: pode construir Casa -> Hotel -> Shopping!
-          const curLevel = landed.houses || 0;
-          const bCost = getBuildCost(landed);
-          if (curLevel < 5 && newMoney >= bCost) {
-            if (!activePlayer.isCpu) {
-              nextPlayers[turnIndex].money = newMoney;
-              setPlayers(nextPlayers);
-              setPendingUpgradeTile(landed);
-              setEventLog(`${log} Revisitou ${landed.name} (${getBuildingLabel(curLevel)}). Deseja construir ${getBuildingLabel(curLevel + 1)}?`);
-              return;
-            } else if (newMoney >= bCost + 100) {
-              newMoney -= bCost;
-              nextTiles[newPos] = { ...landed, houses: curLevel + 1 };
-              log += `Expandiu ${landed.name} para ${getBuildingLabel(curLevel + 1)} (-${bCost})!`;
-              if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
-            }
-          } else {
-            log += `Visitou sua própria propriedade (${landed.name} - ${getBuildingLabel(curLevel)}).`;
-          }
-        }
-      }
-
-      nextPlayers[turnIndex] = {
-        ...nextPlayers[turnIndex],
-        money: newMoney,
-      };
-
-      finalizeTurn(nextTiles, nextPlayers, log, [d1, d2], isDoubles);
+      const normalPrefix = `${activePlayer.name} tirou ${d1} + ${d2} = ${total}${isDoubles ? ' (Dupla!)' : ''}`;
+      resolveLandingOnTile(oldPos, players, normalPrefix, nextDoublesCount, isDoubles);
     }, 1550 + total * 335 + 320);
   };
 
@@ -1325,23 +1341,28 @@ export default function BoardMonopoly3DGame({
                   🃏 Virar Carta
                 </button>
               </>
-            ) : (
+            ) : (() => {
+              const lucky = isChanceCardLucky(pendingChanceCard.card);
+              return (
               <>
-                <div style={{ padding: '1.1rem', borderRadius: '12px', background: pendingChanceCard.card.delta >= 0 ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)', border: `1px solid ${pendingChanceCard.card.delta >= 0 ? 'rgba(34,197,94,0.45)' : 'rgba(239,68,68,0.45)'}`, margin: '0.75rem 0 1.1rem' }}>
-                  <div style={{ fontSize: '1.5rem', marginBottom: '0.35rem' }}>{pendingChanceCard.card.delta >= 0 ? '🎉' : '⚠️'}</div>
+                <div style={{ padding: '1.1rem', borderRadius: '12px', background: lucky ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)', border: `1px solid ${lucky ? 'rgba(34,197,94,0.45)' : 'rgba(239,68,68,0.45)'}`, margin: '0.75rem 0 1.1rem' }}>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 900, letterSpacing: '0.08em', color: lucky ? '#4ade80' : '#f87171', marginBottom: '0.25rem' }}>
+                    {lucky ? '🎉 CARTA DE SORTE' : '⚠️ CARTA DE REVÉS'}
+                  </div>
                   <p style={{ margin: 0, fontSize: '0.94rem', color: '#f8fafc', lineHeight: 1.4 }}>{pendingChanceCard.card.text}</p>
                 </div>
                 {!players[pendingChanceCard.playerIndex]?.isCpu && (
                   <button
                     onClick={applyPendingChanceCard}
                     className="login-btn"
-                    style={{ width: '100%', padding: '0.75rem', background: '#22c55e', color: '#000', fontWeight: 800, border: 'none' }}
+                    style={{ width: '100%', padding: '0.75rem', background: lucky ? '#22c55e' : '#ef4444', color: lucky ? '#000' : '#fff', fontWeight: 800, border: 'none' }}
                   >
                     Aplicar Efeito
                   </button>
                 )}
               </>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}
