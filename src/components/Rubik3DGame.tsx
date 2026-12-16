@@ -382,6 +382,11 @@ export default function Rubik3DGame({
   const [timerRunning, setTimerRunning] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [solvedBanner, setSolvedBanner] = useState('');
+  const [opponentWon, setOpponentWon] = useState(false);
+  const [autoSolving, setAutoSolving] = useState(false);
+  const [autoSolveQueue, setAutoSolveQueue] = useState<string[]>([]);
+  const [autoSolveStepIdx, setAutoSolveStepIdx] = useState(0);
+  const [activeHighlightMove, setActiveHighlightMove] = useState<string | null>(null);
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<RubikRankingEntry[]>([]);
   const [dragMode, setDragMode] = useState<'layer' | 'rotate'>('layer');
@@ -409,6 +414,7 @@ export default function Rubik3DGame({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const [cpuMonsterName, setCpuMonsterName] = useState<string>('Monstro');
   const oppSolutionRef = useRef<string[]>([]);
+  const playerSolutionRef = useRef<string[]>([]);
   const oppSolvedRef = useRef(false);
   const roomChannelRef = useRef<any>(null);
   const moveQueueRef = useRef<{ move: string; durationMs: number; recordMove: boolean }[]>([]);
@@ -461,6 +467,8 @@ export default function Rubik3DGame({
     ch.on('broadcast', { event: 'rubik_solved' }, ({ payload }: any) => {
       oppSolvedRef.current = true;
       setTimerRunning(false);
+      setScrambled(false);
+      setOpponentWon(true);
       if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'celebrate', 2.4);
       setSolvedBanner(`${payload?.name || 'Adversário'} resolveu em ${formatStopwatchMs(payload?.timeMs || 0)}!`);
     });
@@ -534,8 +542,19 @@ export default function Rubik3DGame({
 
   const executeMove = useCallback((move: string, recordMove = true, durationMs = 190) => {
     moveQueueRef.current.push({ move, durationMs, recordMove });
-    if (recordMove && isPvp && roomChannelRef.current) {
-      roomChannelRef.current.send({ type: 'broadcast', event: 'rubik_move', payload: { move } });
+    if (recordMove) {
+      const stack = playerSolutionRef.current;
+      if (stack.length > 0 && stack[0] === move) {
+        stack.shift();
+      } else {
+        stack.unshift(invertMove(move));
+        if (stack.length >= 2 && invertMove(stack[0]) === stack[1]) {
+          stack.splice(0, 2);
+        }
+      }
+      if (isPvp && roomChannelRef.current) {
+        roomChannelRef.current.send({ type: 'broadcast', event: 'rubik_move', payload: { move } });
+      }
     }
   }, [isPvp]);
   executeMoveRef.current = executeMove;
@@ -684,9 +703,10 @@ export default function Rubik3DGame({
             oppSolvedRef.current = true;
             setTimerRunning(false);
             setScrambled(false);
+            setOpponentWon(true);
             if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'celebrate', 2.4);
             if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'stunned', 1.6);
-            setSolvedBanner(`${cpuMonsterName} resolveu o cubo primeiro! Tente novamente!`);
+            setSolvedBanner(`${cpuMonsterName} resolveu o cubo primeiro! Tente terminar ou veja a solução guiada.`);
           }, 320);
           return;
         }
@@ -1371,10 +1391,46 @@ export default function Rubik3DGame({
     }
   }, [mode, category, tutStep]);
 
+  // Execução passo a passo da solução guiada (apenas quando o jogador clica explicitamente no botão)
+  useEffect(() => {
+    if (!autoSolving || autoSolveQueue.length === 0) return;
+    if (autoSolveStepIdx >= autoSolveQueue.length) {
+      const doneTimer = window.setTimeout(() => {
+        setAutoSolving(false);
+        setActiveHighlightMove(null);
+        setOpponentWon(false);
+        playerSolutionRef.current = [];
+        setSolvedBanner('✅ Cubo resolvido passo a passo!');
+      }, 450);
+      return () => window.clearTimeout(doneTimer);
+    }
+
+    const mv = autoSolveQueue[autoSolveStepIdx];
+    setActiveHighlightMove(mv);
+    executeMoveRef.current(mv, false);
+    const t = window.setTimeout(() => {
+      setAutoSolveStepIdx(i => i + 1);
+    }, 680);
+    return () => window.clearTimeout(t);
+  }, [autoSolving, autoSolveQueue, autoSolveStepIdx]);
+
+  const handleStartGuidedSolve = () => {
+    if (autoSolving || playerSolutionRef.current.length === 0) return;
+    setOpponentWon(false);
+    setAutoSolveQueue([...playerSolutionRef.current]);
+    setAutoSolveStepIdx(0);
+    setAutoSolving(true);
+    setSolvedBanner('');
+  };
+
   const handleScramble = () => {
     onMatchStart?.();
     const pool = category === 'pyraminx' ? ['U', "U'", 'R', "R'", 'L', "L'", 'B', "B'"] : ['R', "R'", 'U', "U'", 'F', "F'", 'L', "L'"];
     setSolvedBanner('');
+    setOpponentWon(false);
+    setAutoSolving(false);
+    setAutoSolveQueue([]);
+    setActiveHighlightMove(null);
     setMovesCount(0);
     setElapsedMs(0);
     setTimerRunning(false);
@@ -1388,7 +1444,9 @@ export default function Rubik3DGame({
       moveQueueRef.current.push({ move: m, durationMs: 80, recordMove: false });
       oppMoveQueueRef.current.push({ move: m, durationMs: 80, recordMove: false });
     }
-    oppSolutionRef.current = [...seq].reverse().map(invertMove);
+    const rev = [...seq].reverse().map(invertMove);
+    oppSolutionRef.current = [...rev];
+    playerSolutionRef.current = [...rev];
     setScrambled(true);
   };
 
@@ -1420,6 +1478,11 @@ export default function Rubik3DGame({
     setElapsedMs(0);
     setTimerRunning(false);
     setScrambled(false);
+    setOpponentWon(false);
+    setAutoSolving(false);
+    setAutoSolveQueue([]);
+    setActiveHighlightMove(null);
+    playerSolutionRef.current = [];
     setSolvedBanner('');
   };
 
@@ -1568,8 +1631,29 @@ export default function Rubik3DGame({
       )}
 
       {solvedBanner && (
-        <div style={{ position: 'fixed', top: '76px', left: '50%', transform: 'translateX(-50%)', padding: '0.65rem 1.4rem', borderRadius: '12px', background: '#22c55e', color: '#000', fontWeight: 800, zIndex: 20 }}>
-          {solvedBanner}
+        <div style={{ position: 'fixed', top: '76px', left: '50%', transform: 'translateX(-50%)', padding: '0.65rem 1.2rem', borderRadius: '12px', background: '#22c55e', color: '#000', fontWeight: 800, zIndex: 20, display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '90vw' }}>
+          <span>{solvedBanner}</span>
+          {opponentWon && !autoSolving && playerSolutionRef.current.length > 0 && (
+            <button
+              type="button"
+              onClick={handleStartGuidedSolve}
+              className="login-btn"
+              style={{ padding: '0.38rem 0.85rem', borderRadius: '8px', background: '#0f172a', color: '#fde047', border: '1px solid #facc15', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer' }}
+            >
+              ✨ Resolver Restante ({playerSolutionRef.current.length} passos)
+            </button>
+          )}
+        </div>
+      )}
+
+      {autoSolving && activeHighlightMove && (
+        <div style={{ position: 'fixed', top: '76px', left: '50%', transform: 'translateX(-50%)', padding: '0.65rem 1.35rem', borderRadius: '12px', background: 'rgba(15,23,42,0.95)', border: '2px solid #facc15', color: '#f8fafc', fontWeight: 800, zIndex: 22, display: 'flex', alignItems: 'center', gap: '0.75rem', boxShadow: '0 8px 24px rgba(250,204,21,0.35)' }}>
+          <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+            Passo {Math.min(autoSolveStepIdx + 1, autoSolveQueue.length)} de {autoSolveQueue.length}:
+          </span>
+          <span style={{ fontSize: '1.15rem', padding: '0.15rem 0.65rem', borderRadius: '8px', background: '#facc15', color: '#000', fontWeight: 900 }}>
+            {activeHighlightMove}
+          </span>
         </div>
       )}
 
@@ -1603,16 +1687,30 @@ export default function Rubik3DGame({
         >
           {dragMode === 'rotate' ? '🔄 Girar Cubo' : '✋ Mover Camada'}
         </button>
-        {moveButtons.map(mv => (
+        {moveButtons.map(mv => {
+          const isHighlighted = activeHighlightMove === mv;
+          return (
           <button
             key={mv}
             onClick={() => executeMove(mv, true)}
             className="login-btn"
-            style={{ padding: '0.4rem 0.65rem', fontSize: '0.84rem', fontWeight: 'bold', minWidth: '36px', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)' }}
+            style={{
+              padding: '0.4rem 0.65rem',
+              fontSize: '0.84rem',
+              fontWeight: 'bold',
+              minWidth: '36px',
+              background: isHighlighted ? '#facc15' : 'rgba(255,255,255,0.08)',
+              color: isHighlighted ? '#000' : undefined,
+              border: isHighlighted ? '2px solid #fef08a' : '1px solid rgba(255,255,255,0.15)',
+              transform: isHighlighted ? 'scale(1.18)' : 'none',
+              boxShadow: isHighlighted ? '0 0 16px rgba(250,204,21,0.75)' : 'none',
+              transition: 'all 0.15s ease',
+            }}
           >
             {mv}
           </button>
-        ))}
+          );
+        })}
         <span style={{ width: '100%', textAlign: 'center', fontSize: '0.68rem', color: '#94a3b8', marginTop: '2px' }}>
           Teclado: W/↑ U · S/↓ D · A/← L · D/→ R · E F · Q B · Z L&apos; · X R&apos; · Shift=Inverso | Botão direito ou 🔄 gira o cubo inteiro
         </span>
