@@ -350,18 +350,9 @@ export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 
         }
       }
 
-      // No padrão Blockbench/GLB do projeto (como em VoxelArena3D), os modelos .glb vêm voltados para -Z;
-      // portanto o padrão ('z') aplica Math.PI para olhar para +Z, e '-z' inverte 180° (0).
-      const faceOffset =
-        cfg.modelForward === '-z'
-          ? 0
-          : cfg.modelForward === 'x'
-          ? Math.PI / 2
-          : cfg.modelForward === '-x'
-          ? -Math.PI / 2
-          : typeof cfg.modelRotationY === 'number'
-          ? cfg.modelRotationY
-          : Math.PI;
+      // Segue exatamente a mesma convenção de MonsterThumb.tsx e VoxelArena3D.tsx:
+      // base Math.PI para modelos .glb + rotação extra em graus configurada em Entidades 3D (customRotY).
+      const faceOffset = typeof cfg.modelRotationY === 'number' ? cfg.modelRotationY : Math.PI;
       const customRotRad = (Number(cfg.customRotY) || 0) * (Math.PI / 180);
       model.rotation.y = faceOffset + customRotRad;
       fitToTargetHeight(model, targetHeight);
