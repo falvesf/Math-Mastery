@@ -1246,17 +1246,22 @@ export default function BoardMonopoly3DGame({
 
       {/* Placar dos até 4 Jogadores */}
       <div style={{ position: 'fixed', left: '16px', top: '72px', display: 'flex', flexDirection: 'column', gap: '0.45rem', zIndex: 10, maxWidth: '240px' }}>
-        {players.map((p, idx) => (
-          <div key={p.id} style={{ padding: '0.55rem 0.85rem', borderRadius: '10px', background: idx === turnIndex ? 'rgba(34,197,94,0.2)' : 'rgba(15,23,42,0.84)', border: idx === turnIndex ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.12)', opacity: p.bankrupt ? 0.45 : 1 }}>
-            <div style={{ fontWeight: 'bold', fontSize: '0.86rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: p.shirtColor, display: 'inline-block' }} />
-              {p.name} {p.bankrupt ? '(Faliu)' : ''}
+        {players.map((p, idx) => {
+          const owned = tiles.filter(t => t.ownerIndex === idx);
+          const builtCount = owned.reduce((acc, t) => acc + (t.houses || 0), 0);
+          return (
+            <div key={p.id} style={{ padding: '0.55rem 0.85rem', borderRadius: '10px', background: idx === turnIndex ? 'rgba(34,197,94,0.2)' : 'rgba(15,23,42,0.84)', border: idx === turnIndex ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.12)', opacity: p.bankrupt ? 0.45 : 1 }}>
+              <div style={{ fontWeight: 'bold', fontSize: '0.86rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: p.shirtColor, display: 'inline-block' }} />
+                {p.name} {p.bankrupt ? '(Faliu)' : ''}
+              </div>
+              <div style={{ fontSize: '0.78rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                <Coins size={12} /> {p.money.toLocaleString('pt-BR')} • {owned.length === 1 ? '1 terreno' : `${owned.length} terrenos`}
+                {builtCount > 0 ? <> • <Home size={12} /> {builtCount}</> : null}
+              </div>
             </div>
-            <div style={{ fontSize: '0.78rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-              <Coins size={12} /> {p.money.toLocaleString('pt-BR')} • <Home size={12} /> {tiles.filter(t => t.ownerIndex === idx).length} props
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Histórico das últimas ações (Direita) */}
