@@ -341,17 +341,18 @@ export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 
         }
       }
 
-      // Normaliza a frente do modelo GLB para +Z usando `modelForward` de Entidades 3D > Monstros
+      // No padrão Blockbench/GLB do projeto (como em VoxelArena3D), os modelos .glb vêm voltados para -Z;
+      // portanto o padrão ('z') aplica Math.PI para olhar para +Z, e '-z' inverte 180° (0).
       const faceOffset =
         cfg.modelForward === '-z'
-          ? Math.PI
+          ? 0
           : cfg.modelForward === 'x'
-          ? -Math.PI / 2
-          : cfg.modelForward === '-x'
           ? Math.PI / 2
+          : cfg.modelForward === '-x'
+          ? -Math.PI / 2
           : typeof cfg.modelRotationY === 'number'
           ? cfg.modelRotationY
-          : 0;
+          : Math.PI;
       model.rotation.y = faceOffset;
       fitToTargetHeight(model, targetHeight);
       const group = new THREE.Group();
@@ -543,11 +544,15 @@ export function updateAvatarRigAnimation(rig: ThreeAvatarRig, dt: number, elapse
     if (rig.head) rig.head.rotation.set(0, 0, 0);
   } else {
     rig.group.position.x = rig.basePosition.x;
-    rig.group.position.y = rig.basePosition.y + Math.sin(elapsed * 2.2) * 0.025;
+    rig.group.position.y = rig.basePosition.y;
+    rig.group.scale.y = 1 + Math.sin(elapsed * 2.2) * 0.014;
     if (rig.leftLeg) rig.leftLeg.rotation.x = 0;
     if (rig.rightLeg) rig.rightLeg.rotation.x = 0;
     if (rig.leftArm) { rig.leftArm.rotation.x = Math.sin(elapsed * 2) * 0.06; rig.leftArm.rotation.z = 0; }
     if (rig.rightArm) { rig.rightArm.rotation.x = -Math.sin(elapsed * 2) * 0.06; rig.rightArm.rotation.z = 0; }
     if (rig.head) rig.head.rotation.set(0, Math.sin(elapsed * 1.1) * 0.06, 0);
+  }
+  if (rig.state !== 'idle') {
+    rig.group.scale.y = 1;
   }
 }

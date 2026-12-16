@@ -167,6 +167,7 @@ export default function GameModePage() {
           opponentName={opponentNameParam}
           battleMusicUrl={questInfo?.battleMusicUrl}
           battleMusicVolume={questInfo?.battleMusicVolume}
+          battleBiome={questInfo?.battleBiome || themeParam}
           onExit={handleExit}
           onQuestComplete={handleQuestComplete}
         />

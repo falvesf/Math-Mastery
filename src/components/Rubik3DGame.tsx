@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, ChevronLeft, ChevronRight, Play, RotateCcw, Shuffle, Timer, Trophy, Users, X } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Play, RotateCcw, Shuffle, Timer, Trophy, Users, Volume2, VolumeX, X } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import type { RubikCategory } from '../lib/gameModes';
 import { fetchRubikRanking, formatStopwatchMs, recordRubikBestTime, type RubikRankingEntry } from '../lib/gameRankings';
 import {
   THREE,
-  OrbitControls,
   buildSingleSceneAvatar,
   fetchMissionOrRandomMonsters,
   loadMonsterRig,
@@ -16,6 +15,7 @@ import {
 } from '../lib/threeAvatarBuilder';
 import { supabase } from '../lib/supabase';
 import { useBattleMusic } from '../lib/useBattleMusic';
+import { populateThemedEnvironment, resolveSceneTheme } from '../lib/sceneThemes';
 
 interface Rubik3DGameProps {
   userData: UserData;
@@ -28,6 +28,7 @@ interface Rubik3DGameProps {
   opponentAvatar?: any;
   battleMusicUrl?: string;
   battleMusicVolume?: number;
+  battleBiome?: string;
   onCategoryChange?: (cat: RubikCategory) => void;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
@@ -328,6 +329,10 @@ function buildPuzzleGroup(category: RubikCategory, unitSize: number): { root: TH
   return { root, cubies };
 }
 
+function invertMove(m: string): string {
+  return m.includes("'") ? m.replace("'", '') : `${m}'`;
+}
+
 export default function Rubik3DGame({
   userData,
   tenantId,
@@ -339,11 +344,12 @@ export default function Rubik3DGame({
   opponentAvatar,
   battleMusicUrl,
   battleMusicVolume = 0.5,
+  battleBiome,
   onCategoryChange,
   onExit,
   onQuestComplete,
 }: Rubik3DGameProps) {
-  useBattleMusic(battleMusicUrl, battleMusicVolume);
+  const { muted, toggleMute, hasMusic } = useBattleMusic(battleMusicUrl, battleMusicVolume);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [category, setCategory] = useState<RubikCategory>(lockedCategory || '3x3');
 
@@ -372,17 +378,34 @@ export default function Rubik3DGame({
   const startTimeRef = useRef<number | null>(null);
   const mainPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
   const miniPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
+  const oppMainPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
+  const oppMiniPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
   const arrowRef = useRef<THREE.ArrowHelper | null>(null);
   const p1RigRef = useRef<ThreeAvatarRig | null>(null);
   const p2RigRef = useRef<ThreeAvatarRig | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const [cpuMonsterName, setCpuMonsterName] = useState<string>('Monstro');
+  const oppSolutionRef = useRef<string[]>([]);
+  const oppSolvedRef = useRef(false);
   const roomChannelRef = useRef<any>(null);
   const moveQueueRef = useRef<{ move: string; durationMs: number; recordMove: boolean }[]>([]);
+  const oppMoveQueueRef = useRef<{ move: string; durationMs: number; recordMove: boolean }[]>([]);
   const activeAnimRef = useRef<{
     axis: THREE.Vector3;
     angle: number;
     durationMs: number;
     elapsedMs: number;
     recordMove: boolean;
+    mainPivot: THREE.Group;
+    mainCubies: CubieRecord[];
+    miniPivot: THREE.Group | null;
+    miniCubies: CubieRecord[];
+  } | null>(null);
+  const oppActiveAnimRef = useRef<{
+    axis: THREE.Vector3;
+    angle: number;
+    durationMs: number;
+    elapsedMs: number;
     mainPivot: THREE.Group;
     mainCubies: CubieRecord[];
     miniPivot: THREE.Group | null;
@@ -407,7 +430,15 @@ export default function Rubik3DGame({
   useEffect(() => {
     if (!roomId) return;
     const ch = supabase.channel(`rubik_room_${roomId}`, { config: { broadcast: { self: false } } });
+    ch.on('broadcast', { event: 'rubik_move' }, ({ payload }: any) => {
+      if (payload?.move) {
+        oppMoveQueueRef.current.push({ move: payload.move, durationMs: 190, recordMove: false });
+      }
+    });
     ch.on('broadcast', { event: 'rubik_solved' }, ({ payload }: any) => {
+      oppSolvedRef.current = true;
+      setTimerRunning(false);
+      if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'celebrate', 2.4);
       setSolvedBanner(`${payload?.name || 'Adversário'} resolveu em ${formatStopwatchMs(payload?.timeMs || 0)}!`);
     });
     ch.subscribe();
@@ -461,7 +492,10 @@ export default function Rubik3DGame({
 
   const executeMove = useCallback((move: string, recordMove = true, durationMs = 190) => {
     moveQueueRef.current.push({ move, durationMs, recordMove });
-  }, []);
+    if (recordMove && isPvp && roomChannelRef.current) {
+      roomChannelRef.current.send({ type: 'broadcast', event: 'rubik_move', payload: { move } });
+    }
+  }, [isPvp]);
 
   // Verifica se todas as peças voltaram à orientação e posição originais
   const checkIsSolved = useCallback((): boolean => {
@@ -478,8 +512,18 @@ export default function Rubik3DGame({
       const finalMs = startTimeRef.current ? Date.now() - startTimeRef.current : elapsedMs;
       setElapsedMs(finalMs);
       setScrambled(false);
-      if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'celebrate', 2.2);
+      oppSolutionRef.current = [];
+      if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'celebrate', 2.4);
       setSolvedBanner(`Resolvido em ${formatStopwatchMs(finalMs)}!`);
+
+      // Evolui levemente a habilidade da CPU conforme o aluno vence (aprendendo junto)
+      if (!isPvp && !oppSolvedRef.current) {
+        try {
+          const skKey = `rubik_cpu_skill_${userData.uid}`;
+          const cur = Number(localStorage.getItem(skKey) || '1');
+          localStorage.setItem(skKey, String(Math.min(8, cur + 1)));
+        } catch { /* ignore */ }
+      }
 
       recordRubikBestTime({
         studentId: userData.uid,
@@ -499,36 +543,132 @@ export default function Rubik3DGame({
     }
   }, [movesCount, mode, scrambled, timerRunning, checkIsSolved, elapsedMs, userData, category, tenantId, isPvp, onQuestComplete]);
 
+  // CPU humana progressiva (Solo/Missão no modo Jogar Valendo): acompanha o nível do aluno sem ser apelona
+  useEffect(() => {
+    if (isPvp || mode !== 'play' || !scrambled || oppSolvedRef.current) return;
+    let cancelled = false;
+    let timerId = 0;
+
+    let skillLevel = 1;
+    try {
+      skillLevel = Math.max(1, Math.min(8, Number(localStorage.getItem(`rubik_cpu_skill_${userData.uid}`) || '1')));
+    } catch { skillLevel = 1; }
+
+    const baseDelay = Math.max(3000, 7800 - skillLevel * 600);
+    const mistakeChance = Math.max(0.12, 0.42 - skillLevel * 0.035);
+
+    const stepCpu = () => {
+      if (cancelled || oppSolvedRef.current) return;
+      if (oppMoveQueueRef.current.length > 0 || oppActiveAnimRef.current) {
+        timerId = window.setTimeout(stepCpu, 450);
+        return;
+      }
+      if (oppSolutionRef.current.length === 0) return;
+
+      // Hesitação humana ocasional (faz um movimento lateral e depois desfaz)
+      if (oppSolutionRef.current.length > 2 && Math.random() < mistakeChance) {
+        const pool = category === 'pyraminx' ? ['U', 'R', 'L', 'B'] : ['R', 'U', 'F', 'L'];
+        const detour = pool[Math.floor(Math.random() * pool.length)];
+        oppSolutionRef.current.unshift(invertMove(detour));
+        oppMoveQueueRef.current.push({ move: detour, durationMs: 280, recordMove: false });
+      } else {
+        const nextMv = oppSolutionRef.current.shift()!;
+        oppMoveQueueRef.current.push({ move: nextMv, durationMs: 260, recordMove: false });
+
+        if (oppSolutionRef.current.length === 0) {
+          window.setTimeout(() => {
+            if (cancelled) return;
+            oppSolvedRef.current = true;
+            setTimerRunning(false);
+            setScrambled(false);
+            if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'celebrate', 2.4);
+            if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'stunned', 1.6);
+            setSolvedBanner(`${cpuMonsterName} resolveu o cubo primeiro! Tente novamente!`);
+          }, 320);
+          return;
+        }
+      }
+
+      const jitter = Math.random() * 2200;
+      timerId = window.setTimeout(stepCpu, baseDelay + jitter);
+    };
+
+    timerId = window.setTimeout(stepCpu, baseDelay + 4500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [isPvp, mode, scrambled, category, userData.uid, cpuMonsterName]);
+
   // Monta cena única Three.js (Cubo Principal + Avatares + Mini Cubo Espelho na mão)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0f172a');
+    const themeGroup = new THREE.Group();
+    scene.add(themeGroup);
+    populateThemedEnvironment(scene, themeGroup, resolveSceneTheme(battleBiome), -1.2);
 
     const camera = new THREE.PerspectiveCamera(45, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 100);
-    camera.position.set(4.5, 4.2, 6.2);
+    camera.position.set(0, 1.8, 7.6);
+    camera.lookAt(0, 0.35, 0);
+    cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(el.clientWidth, el.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
     el.appendChild(renderer.domElement);
 
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.target.set(0, 0.3, 0);
+    // Arrastar gira APENAS o cubo 3D — câmera, personagens e cenário permanecem fixos!
+    let dragging = false;
+    let lastPt = { x: 0, y: 0 };
+    const onPointerDown = (e: PointerEvent) => {
+      dragging = true;
+      lastPt = { x: e.clientX, y: e.clientY };
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (!dragging) return;
+      const dx = e.clientX - lastPt.x;
+      const dy = e.clientY - lastPt.y;
+      lastPt = { x: e.clientX, y: e.clientY };
+      const target =
+        playStateRef.current.mode === 'play' && e.clientX > el.clientWidth / 2 && oppMainPuzzleRef.current
+          ? oppMainPuzzleRef.current.root
+          : mainPuzzleRef.current?.root;
+      if (target) {
+        target.rotation.y += dx * 0.011;
+        target.rotation.x += dy * 0.011;
+      }
+    };
+    const onPointerUp = () => { dragging = false; };
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
 
     scene.add(new THREE.HemisphereLight('#ffffff', '#1e293b', 1.1));
     const dir = new THREE.DirectionalLight('#ffffff', 1.2);
     dir.position.set(5, 10, 7);
     scene.add(dir);
 
-    // Cubo Principal
-    const mainPuzzle = buildPuzzleGroup(category, 0.9);
+    const MAIN_UNIT = 0.76;
+    const MINI_UNIT = 0.14;
+
+    // Cubo Principal do Jogador 1
+    const mainPuzzle = buildPuzzleGroup(category, MAIN_UNIT);
     mainPuzzle.root.position.set(0, 0.5, 0);
+    mainPuzzle.root.rotation.set(0.32, -0.55, 0);
     scene.add(mainPuzzle.root);
     mainPuzzleRef.current = mainPuzzle;
+
+    // Cubo Principal do Oponente (visível no modo Jogar Valendo)
+    const oppMainPuzzle = buildPuzzleGroup(category, MAIN_UNIT);
+    oppMainPuzzle.root.position.set(2.15, 0.5, 0);
+    oppMainPuzzle.root.rotation.set(0.32, 0.55, 0);
+    oppMainPuzzle.root.visible = playStateRef.current.mode === 'play';
+    scene.add(oppMainPuzzle.root);
+    oppMainPuzzleRef.current = oppMainPuzzle;
 
     // Seta 3D de Tutorial
     const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1.6, 0.5, 0), 1.4, 0xfacc15, 0.35, 0.25);
@@ -536,18 +676,26 @@ export default function Rubik3DGame({
     scene.add(arrow);
     arrowRef.current = arrow;
 
-    // Avatar Real Jogador 1 (Esquerda) segurando Mini Cubo Espelho na mão!
+    // Avatar Real Jogador 1 (Esquerda) segurando Mini Cubo Espelho com as DUAS mãos!
     let disposed = false;
-    const miniPuzzle = buildPuzzleGroup(category, 0.16);
+    const miniPuzzle = buildPuzzleGroup(category, MINI_UNIT);
+    miniPuzzle.root.position.set(0, 1.32, 0.7);
+    miniPuzzle.root.rotation.set(0.25, -0.3, 0);
     miniPuzzleRef.current = miniPuzzle;
+
+    const oppMiniPuzzle = buildPuzzleGroup(category, MINI_UNIT);
+    oppMiniPuzzle.root.position.set(0, 1.32, 0.7);
+    oppMiniPuzzle.root.rotation.set(0.25, 0.3, 0);
+    oppMiniPuzzleRef.current = oppMiniPuzzle;
 
     loadRealPlayerAvatarRig(userDataRef.current, 2.25).then(p1Rig => {
       if (disposed) return;
-      p1Rig.basePosition.set(-3.8, -1.2, 0.5);
+      p1Rig.basePosition.set(-4.8, -1.2, 0.4);
       p1Rig.group.position.copy(p1Rig.basePosition);
-      p1Rig.group.rotation.y = Math.PI / 4;
-      if (p1Rig.rightArm) p1Rig.rightArm.rotation.x = -0.95; // Braço erguido mostrando o mini cubo
-      p1Rig.handAnchor.add(miniPuzzle.root);
+      p1Rig.group.rotation.y = Math.PI / 5;
+      if (p1Rig.leftArm) { p1Rig.leftArm.rotation.x = -0.95; p1Rig.leftArm.rotation.z = 0.28; }
+      if (p1Rig.rightArm) { p1Rig.rightArm.rotation.x = -0.95; p1Rig.rightArm.rotation.z = -0.28; }
+      p1Rig.group.add(miniPuzzle.root);
       scene.add(p1Rig.group);
       p1RigRef.current = p1Rig;
     });
@@ -555,20 +703,31 @@ export default function Rubik3DGame({
     // Oponente: PvP = outro jogador; Solo/Missão = Monstro configurado ou aleatório
     if (isPvp) {
       const p2Rig = buildSingleSceneAvatar(opponentAvatar || { shirtColor: '#dc2626' }, 2.25);
-      p2Rig.basePosition.set(3.8, -1.2, 0.5);
+      p2Rig.basePosition.set(4.8, -1.2, 0.4);
       p2Rig.group.position.copy(p2Rig.basePosition);
-      p2Rig.group.rotation.y = -Math.PI / 4;
+      p2Rig.group.rotation.y = -Math.PI / 5;
+      if (p2Rig.leftArm) { p2Rig.leftArm.rotation.x = -0.95; p2Rig.leftArm.rotation.z = 0.28; }
+      if (p2Rig.rightArm) { p2Rig.rightArm.rotation.x = -0.95; p2Rig.rightArm.rotation.z = -0.28; }
+      p2Rig.group.add(oppMiniPuzzle.root);
       scene.add(p2Rig.group);
       p2RigRef.current = p2Rig;
     } else {
       p2RigRef.current = null;
       fetchMissionOrRandomMonsters(questId, 1).then(async monsters => {
         if (disposed || !monsters[0]) return;
+        setCpuMonsterName(monsters[0].name);
         const mRig = await loadMonsterRig(monsters[0], 2.25);
         if (disposed) return;
-        mRig.basePosition.set(3.8, -1.2, 0.5);
+        mRig.basePosition.set(4.8, -1.2, 0.4);
         mRig.group.position.copy(mRig.basePosition);
-        mRig.group.rotation.y = -Math.PI / 4;
+        mRig.group.rotation.y = -Math.PI / 5;
+        mRig.group.visible = playStateRef.current.mode === 'play';
+        if (!mRig.rightArm) {
+          oppMiniPuzzle.root.position.set(0, 1.0, 1.38);
+        }
+        if (mRig.leftArm) { mRig.leftArm.rotation.x = -0.95; mRig.leftArm.rotation.z = 0.28; }
+        if (mRig.rightArm) { mRig.rightArm.rotation.x = -0.95; mRig.rightArm.rotation.z = -0.28; }
+        mRig.group.add(oppMiniPuzzle.root);
         scene.add(mRig.group);
         p2RigRef.current = mRig;
       });
@@ -588,12 +747,12 @@ export default function Rubik3DGame({
       const dt = clock.getDelta();
       const elapsed = clock.elapsedTime;
 
-      // Processa fila de rotações suaves em 3D (Cubo principal + Mini cubo na mão)
+      // Processa fila de rotações suaves em 3D (Cubo principal + Mini cubo espelho do Jogador 1)
       if (!activeAnimRef.current && moveQueueRef.current.length > 0 && mainPuzzleRef.current) {
         const nextItem = moveQueueRef.current.shift()!;
         const mainP = mainPuzzleRef.current;
         const miniP = miniPuzzleRef.current;
-        const mainSpec = getMoveSpec(mainP, nextItem.move, 0.9);
+        const mainSpec = getMoveSpec(mainP, nextItem.move, MAIN_UNIT);
         const mainPivot = new THREE.Group();
         mainP.root.add(mainPivot);
         mainSpec.selected.forEach(c => mainPivot.attach(c.mesh));
@@ -601,7 +760,7 @@ export default function Rubik3DGame({
         let miniPivot: THREE.Group | null = null;
         let miniSelected: CubieRecord[] = [];
         if (miniP) {
-          const miniSpec = getMoveSpec(miniP, nextItem.move, 0.16);
+          const miniSpec = getMoveSpec(miniP, nextItem.move, MINI_UNIT);
           miniPivot = new THREE.Group();
           miniP.root.add(miniPivot);
           miniSpec.selected.forEach(c => miniPivot!.attach(c.mesh));
@@ -644,9 +803,9 @@ export default function Rubik3DGame({
           if (mainP) {
             anim.mainCubies.forEach(c => {
               mainP.root.attach(c.mesh);
-              c.gx = Math.round((c.mesh.position.x / 0.9) * 2) / 2;
-              c.gy = Math.round((c.mesh.position.y / 0.9) * 2) / 2;
-              c.gz = Math.round((c.mesh.position.z / 0.9) * 2) / 2;
+              c.gx = Math.round((c.mesh.position.x / MAIN_UNIT) * 2) / 2;
+              c.gy = Math.round((c.mesh.position.y / MAIN_UNIT) * 2) / 2;
+              c.gz = Math.round((c.mesh.position.z / MAIN_UNIT) * 2) / 2;
             });
             mainP.root.remove(anim.mainPivot);
           }
@@ -654,9 +813,9 @@ export default function Rubik3DGame({
           if (miniP && anim.miniPivot) {
             anim.miniCubies.forEach(c => {
               miniP.root.attach(c.mesh);
-              c.gx = Math.round((c.mesh.position.x / 0.16) * 2) / 2;
-              c.gy = Math.round((c.mesh.position.y / 0.16) * 2) / 2;
-              c.gz = Math.round((c.mesh.position.z / 0.16) * 2) / 2;
+              c.gx = Math.round((c.mesh.position.x / MINI_UNIT) * 2) / 2;
+              c.gy = Math.round((c.mesh.position.y / MINI_UNIT) * 2) / 2;
+              c.gz = Math.round((c.mesh.position.z / MINI_UNIT) * 2) / 2;
             });
             miniP.root.remove(anim.miniPivot);
           }
@@ -668,12 +827,102 @@ export default function Rubik3DGame({
         }
       }
 
+      // Processa fila de rotações suaves em 3D (Cubo grande + Mini cubo espelho do Oponente)
+      if (!oppActiveAnimRef.current && oppMoveQueueRef.current.length > 0 && oppMainPuzzleRef.current) {
+        const nextItem = oppMoveQueueRef.current.shift()!;
+        const oppMainP = oppMainPuzzleRef.current;
+        const oppMiniP = oppMiniPuzzleRef.current;
+        const mainSpec = getMoveSpec(oppMainP, nextItem.move, MAIN_UNIT);
+        const mainPivot = new THREE.Group();
+        oppMainP.root.add(mainPivot);
+        mainSpec.selected.forEach(c => mainPivot.attach(c.mesh));
+
+        let miniPivot: THREE.Group | null = null;
+        let miniSelected: CubieRecord[] = [];
+        if (oppMiniP) {
+          const miniSpec = getMoveSpec(oppMiniP, nextItem.move, MINI_UNIT);
+          miniPivot = new THREE.Group();
+          oppMiniP.root.add(miniPivot);
+          miniSpec.selected.forEach(c => miniPivot!.attach(c.mesh));
+          miniSelected = miniSpec.selected;
+        }
+
+        oppActiveAnimRef.current = {
+          axis: mainSpec.axis,
+          angle: mainSpec.angle,
+          durationMs: nextItem.durationMs,
+          elapsedMs: 0,
+          mainPivot,
+          mainCubies: mainSpec.selected,
+          miniPivot,
+          miniCubies: miniSelected,
+        };
+      }
+
+      if (oppActiveAnimRef.current) {
+        const anim = oppActiveAnimRef.current;
+        anim.elapsedMs += dt * 1000;
+        const t = Math.min(1, anim.elapsedMs / Math.max(1, anim.durationMs));
+        const eased = 1 - Math.pow(1 - t, 3);
+        const curAngle = anim.angle * eased;
+        anim.mainPivot.setRotationFromAxisAngle(anim.axis, curAngle);
+        if (anim.miniPivot) anim.miniPivot.setRotationFromAxisAngle(anim.axis, curAngle);
+
+        if (t >= 1) {
+          const oppMainP = oppMainPuzzleRef.current;
+          if (oppMainP) {
+            anim.mainCubies.forEach(c => {
+              oppMainP.root.attach(c.mesh);
+              c.gx = Math.round((c.mesh.position.x / MAIN_UNIT) * 2) / 2;
+              c.gy = Math.round((c.mesh.position.y / MAIN_UNIT) * 2) / 2;
+              c.gz = Math.round((c.mesh.position.z / MAIN_UNIT) * 2) / 2;
+            });
+            oppMainP.root.remove(anim.mainPivot);
+          }
+          const oppMiniP = oppMiniPuzzleRef.current;
+          if (oppMiniP && anim.miniPivot) {
+            anim.miniCubies.forEach(c => {
+              oppMiniP.root.attach(c.mesh);
+              c.gx = Math.round((c.mesh.position.x / MINI_UNIT) * 2) / 2;
+              c.gy = Math.round((c.mesh.position.y / MINI_UNIT) * 2) / 2;
+              c.gz = Math.round((c.mesh.position.z / MINI_UNIT) * 2) / 2;
+            });
+            oppMiniP.root.remove(anim.miniPivot);
+          }
+          oppActiveAnimRef.current = null;
+        }
+      }
+
       if (p1RigRef.current) {
         updateAvatarRigAnimation(p1RigRef.current, dt, elapsed);
-        if (p1RigRef.current.state === 'idle') p1RigRef.current.rightArm.rotation.x = -0.95;
+        if (p1RigRef.current.state === 'idle') {
+          const anim = activeAnimRef.current;
+          const handWave = anim ? Math.sin(Math.min(1, anim.elapsedMs / Math.max(1, anim.durationMs)) * Math.PI) : 0;
+          if (p1RigRef.current.leftArm) {
+            p1RigRef.current.leftArm.rotation.x = -0.95 + handWave * 0.28;
+            p1RigRef.current.leftArm.rotation.z = 0.28 + handWave * 0.1;
+          }
+          if (p1RigRef.current.rightArm) {
+            p1RigRef.current.rightArm.rotation.x = -0.95 - handWave * 0.28;
+            p1RigRef.current.rightArm.rotation.z = -0.28 - handWave * 0.1;
+          }
+        }
       }
-      if (p2RigRef.current) updateAvatarRigAnimation(p2RigRef.current, dt, elapsed);
-      controls.update();
+      if (p2RigRef.current) {
+        updateAvatarRigAnimation(p2RigRef.current, dt, elapsed);
+        if (p2RigRef.current.state === 'idle') {
+          const anim = oppActiveAnimRef.current;
+          const handWave = anim ? Math.sin(Math.min(1, anim.elapsedMs / Math.max(1, anim.durationMs)) * Math.PI) : 0;
+          if (p2RigRef.current.leftArm) {
+            p2RigRef.current.leftArm.rotation.x = -0.95 + handWave * 0.28;
+            p2RigRef.current.leftArm.rotation.z = 0.28 + handWave * 0.1;
+          }
+          if (p2RigRef.current.rightArm) {
+            p2RigRef.current.rightArm.rotation.x = -0.95 - handWave * 0.28;
+            p2RigRef.current.rightArm.rotation.z = -0.28 - handWave * 0.1;
+          }
+        }
+      }
       renderer.render(scene, camera);
       animId = requestAnimationFrame(animate);
     };
@@ -682,14 +931,38 @@ export default function Rubik3DGame({
     return () => {
       disposed = true;
       moveQueueRef.current = [];
+      oppMoveQueueRef.current = [];
       activeAnimRef.current = null;
+      oppActiveAnimRef.current = null;
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
-      controls.dispose();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
-  }, [category, isPvp, questId, userData.uid, getMoveSpec]);
+  }, [category, isPvp, questId, userData.uid, battleBiome, getMoveSpec]);
+
+  // Ajusta layout Tutorial (1 cubo no centro, só o jogador) vs Jogar Valendo (2 cubos + 2 minis + oponente)
+  useEffect(() => {
+    const mainP = mainPuzzleRef.current;
+    const oppP = oppMainPuzzleRef.current;
+    const p2 = p2RigRef.current;
+    const cam = cameraRef.current;
+
+    if (mode === 'tutorial') {
+      if (mainP) mainP.root.position.set(0, 0.5, 0);
+      if (oppP) oppP.root.visible = false;
+      if (p2) p2.group.visible = isPvp;
+      if (cam) { cam.position.set(0, 1.8, 7.6); cam.lookAt(0, 0.35, 0); }
+    } else {
+      if (mainP) mainP.root.position.set(-2.15, 0.5, 0);
+      if (oppP) oppP.root.visible = true;
+      if (p2) p2.group.visible = true;
+      if (cam) { cam.position.set(0, 2.0, 9.2); cam.lookAt(0, 0.35, 0); }
+    }
+  }, [mode, isPvp, cpuMonsterName]);
 
   // Atualiza seta 3D do tutorial conforme o passo atual
   useEffect(() => {
@@ -723,17 +996,42 @@ export default function Rubik3DGame({
     setElapsedMs(0);
     setTimerRunning(false);
     startTimeRef.current = null;
-    for (let i = 0; i < 12; i++) {
+    oppSolvedRef.current = false;
+
+    const seq: string[] = [];
+    for (let i = 0; i < 10; i++) {
       const m = pool[Math.floor(Math.random() * pool.length)];
-      executeMove(m, false, 80);
+      seq.push(m);
+      moveQueueRef.current.push({ move: m, durationMs: 80, recordMove: false });
+      oppMoveQueueRef.current.push({ move: m, durationMs: 80, recordMove: false });
     }
+    oppSolutionRef.current = [...seq].reverse().map(invertMove);
     setScrambled(true);
   };
 
+  const resetPuzzleToSolved = useCallback((puzzleRef: React.MutableRefObject<{ root: THREE.Group; cubies: CubieRecord[] } | null>, unitSize: number) => {
+    const p = puzzleRef.current;
+    if (!p) return;
+    while (p.root.children.length > 0) p.root.remove(p.root.children[0]);
+    const fresh = buildPuzzleGroup(category, unitSize);
+    while (fresh.root.children.length > 0) {
+      p.root.add(fresh.root.children[0]);
+    }
+    p.cubies = fresh.cubies;
+  }, [category]);
+
   const handleSolveInstantReset = () => {
-    // Reverte movimentos aplicados para testar ou reiniciar limpo
-    const rev = [...moveHistory].reverse().map(m => (m.includes("'") ? m.replace("'", '') : `${m}'`));
-    rev.forEach(m => executeMove(m, false, 70));
+    moveQueueRef.current = [];
+    oppMoveQueueRef.current = [];
+    activeAnimRef.current = null;
+    oppActiveAnimRef.current = null;
+    const mainUnit = mode === 'tutorial' ? 0.76 : 0.76;
+    resetPuzzleToSolved(mainPuzzleRef, mainUnit);
+    resetPuzzleToSolved(miniPuzzleRef, 0.14);
+    resetPuzzleToSolved(oppMainPuzzleRef, mainUnit);
+    resetPuzzleToSolved(oppMiniPuzzleRef, 0.14);
+    oppSolutionRef.current = [];
+    oppSolvedRef.current = false;
     setMoveHistory([]);
     setMovesCount(0);
     setElapsedMs(0);
@@ -815,12 +1113,22 @@ export default function Rubik3DGame({
             <BookOpen size={15} /> Tutorial
           </button>
           <button
-            onClick={() => setMode('play')}
+            onClick={() => {
+              setMode('play');
+              if (!scrambled && moveQueueRef.current.length === 0) {
+                handleScramble();
+              }
+            }}
             className="login-btn"
             style={{ padding: '0.5rem 0.9rem', background: mode === 'play' ? '#22c55e' : 'rgba(15,23,42,0.88)', color: mode === 'play' ? '#000' : '#4ade80', border: '1px solid rgba(34,197,94,0.45)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
           >
             <Play size={15} /> Jogar Valendo
           </button>
+          {hasMusic && (
+            <button onClick={toggleMute} className="login-btn" style={{ padding: '0.5rem 0.75rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: muted ? '#94a3b8' : '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.3rem' }} title={muted ? 'Ativar música' : 'Silenciar música'}>
+              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            </button>
+          )}
           <div style={{ padding: '0.5rem 0.95rem', borderRadius: '10px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.18)', color: '#fbbf24', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem', fontFamily: 'monospace', fontSize: '1rem' }}>
             <Timer size={16} /> {formatStopwatchMs(elapsedMs)}
           </div>
@@ -876,9 +1184,11 @@ export default function Rubik3DGame({
       <div style={{ position: 'fixed', bottom: '14px', left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '94vw', padding: '0.55rem 0.85rem', borderRadius: '14px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.16)', zIndex: 12 }}>
         {mode === 'play' && (
           <>
-            <button onClick={handleScramble} className="login-btn" style={{ padding: '0.4rem 0.75rem', background: '#a855f7', color: '#fff', fontWeight: 'bold', border: 'none', display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.82rem' }}>
-              <Shuffle size={14} /> Embaralhar
-            </button>
+            {!scrambled && (
+              <button onClick={handleScramble} className="login-btn" style={{ padding: '0.4rem 0.75rem', background: '#a855f7', color: '#fff', fontWeight: 'bold', border: 'none', display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.82rem' }}>
+                <Shuffle size={14} /> Embaralhar
+              </button>
+            )}
             <button onClick={handleSolveInstantReset} className="login-btn" style={{ padding: '0.4rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
               <RotateCcw size={14} /> Zerar
             </button>

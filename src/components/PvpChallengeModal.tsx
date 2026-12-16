@@ -236,7 +236,7 @@ export default function PvpChallengeModal({ open, onClose, mode, userData, conta
     if (!contact) return;
     if (pvpGameMode === 'chess' || pvpGameMode === 'rubik' || pvpGameMode === 'board') {
       const catParam = pvpGameMode === 'rubik' ? `&cat=${pvpRubikCategory}` : '';
-      const themeParam = pvpGameMode === 'chess' ? `&theme=${pvpChessTheme}` : '';
+      const themeParam = pvpGameMode === 'chess' || pvpGameMode === 'rubik' ? `&theme=${pvpChessTheme}` : '';
       onClose();
       navigate(`/game/${pvpGameMode}?pvp=1&oppName=${encodeURIComponent(contact.name)}${catParam}${themeParam}`);
       showToast(`Sala de ${GAME_MODES[pvpGameMode].shortLabel} aberta! ${contact.name} pode clicar em "Participar" no chat.`);
@@ -511,7 +511,7 @@ export default function PvpChallengeModal({ open, onClose, mode, userData, conta
                   );
                 })}
               </div>
-              {pvpGameMode === 'chess' && (
+              {(pvpGameMode === 'chess' || pvpGameMode === 'rubik') && (
                 <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                   <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>Cenário:</span>
                   {([
