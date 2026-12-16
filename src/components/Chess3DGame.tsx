@@ -1111,7 +1111,8 @@ export default function Chess3DGame({
   };
 
   const sendCheer = (text: string) => {
-    const msg = { id: Date.now() + Math.random(), sender: userData.name || 'Você', text };
+    const displayName = formatAvatarDisplayName(userData);
+    const msg = { id: Date.now() + Math.random(), sender: displayName, text };
     setCheerFeed(prev => [...prev.slice(-3), msg]);
     const myRig = spectatorRigsRef.current.get(userData.uid);
     if (myRig) triggerAvatarState(myRig, 'celebrate', 1.5);
@@ -1119,7 +1120,7 @@ export default function Chess3DGame({
       roomChannelRef.current.send({
         type: 'broadcast',
         event: 'chess_cheer',
-        payload: { uid: userData.uid, name: userData.name, text },
+        payload: { uid: userData.uid, name: displayName, text },
       });
     }
   };

@@ -7,6 +7,7 @@ import {
   OrbitControls,
   buildSingleSceneAvatar,
   fetchMissionOrRandomMonsters,
+  formatAvatarDisplayName,
   loadMonsterRig,
   loadRealPlayerAvatarRig,
   triggerAvatarState,
@@ -15,6 +16,8 @@ import {
 } from '../lib/threeAvatarBuilder';
 import { supabase } from '../lib/supabase';
 import { useBattleMusic } from '../lib/useBattleMusic';
+import MonsterThumb from './MonsterThumb';
+import AvatarCharacter from './AvatarCharacter';
 
 interface BoardMonopoly3DGameProps {
   userData: UserData;
@@ -32,10 +35,12 @@ interface BoardMonopoly3DGameProps {
 interface BoardTile {
   index: number;
   name: string;
-  type: 'start' | 'property' | 'chance' | 'tax' | 'jail' | 'parking';
+  type: 'start' | 'property' | 'company' | 'chance' | 'tax' | 'jail' | 'parking';
   color: string;
   price?: number;
   rent?: number;
+  multiplier?: number;
+  icon?: string;
   ownerIndex?: number | null;
   houses?: number;
 }
@@ -51,33 +56,46 @@ interface BoardPlayer {
   consecutiveDoubles?: number;
   bankrupt: boolean;
   shirtColor: string;
+  avatarConfig?: any;
 }
 
+const JAIL_TILE_INDEX = 8;
+const GOTO_JAIL_TILE_INDEX = 24;
+
+// Tabuleiro 9x9 (32 casas: 8 passos por lado) com Propriedades + Companhias
 const INITIAL_TILES: BoardTile[] = [
   { index: 0, name: 'INÍCIO (+200)', type: 'start', color: '#22c55e' },
-  { index: 1, name: 'Vila Pitágoras', type: 'property', color: '#a16207', price: 120, rent: 25, ownerIndex: null, houses: 0 },
+  { index: 1, name: 'Vila Pitágoras', type: 'property', color: '#a16207', price: 100, rent: 20, ownerIndex: null, houses: 0 },
   { index: 2, name: 'Sorte ou Revés', type: 'chance', color: '#f59e0b' },
-  { index: 3, name: 'Av. Álgebra', type: 'property', color: '#a16207', price: 140, rent: 30, ownerIndex: null, houses: 0 },
-  { index: 4, name: 'Imposto Escolar', type: 'tax', color: '#ef4444' },
-  { index: 5, name: 'Rua Geometria', type: 'property', color: '#0ea5e9', price: 180, rent: 40, ownerIndex: null, houses: 0 },
-  { index: 6, name: 'Prisão / Visita', type: 'jail', color: '#64748b' },
-  { index: 7, name: 'Praça Bhaskara', type: 'property', color: '#0ea5e9', price: 200, rent: 45, ownerIndex: null, houses: 0 },
-  { index: 8, name: 'Sorte ou Revés', type: 'chance', color: '#f59e0b' },
-  { index: 9, name: 'Bairro Frações', type: 'property', color: '#ec4899', price: 220, rent: 50, ownerIndex: null, houses: 0 },
-  { index: 10, name: 'Av. Trigonometria', type: 'property', color: '#ec4899', price: 240, rent: 55, ownerIndex: null, houses: 0 },
-  { index: 11, name: 'Laboratório 3D', type: 'property', color: '#f97316', price: 260, rent: 60, ownerIndex: null, houses: 0 },
-  { index: 12, name: 'Férias (Livre)', type: 'parking', color: '#10b981' },
-  { index: 13, name: 'Parque Logaritmo', type: 'property', color: '#f97316', price: 280, rent: 65, ownerIndex: null, houses: 0 },
-  { index: 14, name: 'Sorte ou Revés', type: 'chance', color: '#f59e0b' },
-  { index: 15, name: 'Centro Cálculo', type: 'property', color: '#dc2626', price: 320, rent: 75, ownerIndex: null, houses: 0 },
-  { index: 16, name: 'Av. Matrizes', type: 'property', color: '#dc2626', price: 340, rent: 80, ownerIndex: null, houses: 0 },
-  { index: 17, name: 'Imposto Real', type: 'tax', color: '#ef4444' },
-  { index: 18, name: 'Vá para Prisão', type: 'jail', color: '#475569' },
-  { index: 19, name: 'Torre Infinito', type: 'property', color: '#eab308', price: 380, rent: 95, ownerIndex: null, houses: 0 },
-  { index: 20, name: 'Sorte ou Revés', type: 'chance', color: '#f59e0b' },
-  { index: 21, name: 'Bulevar Euler', type: 'property', color: '#eab308', price: 420, rent: 110, ownerIndex: null, houses: 0 },
-  { index: 22, name: 'Cidadela Gauss', type: 'property', color: '#6366f1', price: 460, rent: 125, ownerIndex: null, houses: 0 },
-  { index: 23, name: 'Palácio Lendário', type: 'property', color: '#6366f1', price: 520, rent: 150, ownerIndex: null, houses: 0 },
+  { index: 3, name: 'Av. Álgebra', type: 'property', color: '#a16207', price: 120, rent: 24, ownerIndex: null, houses: 0 },
+  { index: 4, name: 'Cia Ferroviária', type: 'company', color: '#334155', price: 200, multiplier: 20, icon: '🚂', ownerIndex: null, houses: 0 },
+  { index: 5, name: 'Imposto Escolar', type: 'tax', color: '#ef4444' },
+  { index: 6, name: 'Rua Geometria', type: 'property', color: '#0ea5e9', price: 150, rent: 30, ownerIndex: null, houses: 0 },
+  { index: 7, name: 'Praça Bhaskara', type: 'property', color: '#0ea5e9', price: 170, rent: 35, ownerIndex: null, houses: 0 },
+  { index: 8, name: 'Prisão / Visita', type: 'jail', color: '#64748b' },
+  { index: 9, name: 'Bairro Frações', type: 'property', color: '#ec4899', price: 190, rent: 40, ownerIndex: null, houses: 0 },
+  { index: 10, name: 'Av. Trigonometria', type: 'property', color: '#ec4899', price: 210, rent: 45, ownerIndex: null, houses: 0 },
+  { index: 11, name: 'Sorte ou Revés', type: 'chance', color: '#f59e0b' },
+  { index: 12, name: 'Cia de Aviação', type: 'company', color: '#334155', price: 220, multiplier: 25, icon: '✈️', ownerIndex: null, houses: 0 },
+  { index: 13, name: 'Laboratório 3D', type: 'property', color: '#f97316', price: 230, rent: 50, ownerIndex: null, houses: 0 },
+  { index: 14, name: 'Parque Logaritmo', type: 'property', color: '#f97316', price: 250, rent: 55, ownerIndex: null, houses: 0 },
+  { index: 15, name: 'Rua Equações', type: 'property', color: '#f97316', price: 260, rent: 60, ownerIndex: null, houses: 0 },
+  { index: 16, name: 'Férias (Livre)', type: 'parking', color: '#10b981' },
+  { index: 17, name: 'Centro Cálculo', type: 'property', color: '#dc2626', price: 280, rent: 65, ownerIndex: null, houses: 0 },
+  { index: 18, name: 'Sorte ou Revés', type: 'chance', color: '#f59e0b' },
+  { index: 19, name: 'Av. Matrizes', type: 'property', color: '#dc2626', price: 300, rent: 70, ownerIndex: null, houses: 0 },
+  { index: 20, name: 'Cia Navegação', type: 'company', color: '#334155', price: 220, multiplier: 25, icon: '🚢', ownerIndex: null, houses: 0 },
+  { index: 21, name: 'Alameda Vetores', type: 'property', color: '#eab308', price: 330, rent: 80, ownerIndex: null, houses: 0 },
+  { index: 22, name: 'Torre Infinito', type: 'property', color: '#eab308', price: 350, rent: 85, ownerIndex: null, houses: 0 },
+  { index: 23, name: 'Imposto Real', type: 'tax', color: '#ef4444' },
+  { index: 24, name: 'Vá para Prisão', type: 'jail', color: '#475569' },
+  { index: 25, name: 'Bulevar Euler', type: 'property', color: '#16a34a', price: 380, rent: 95, ownerIndex: null, houses: 0 },
+  { index: 26, name: 'Jardim Fibonacci', type: 'property', color: '#16a34a', price: 400, rent: 100, ownerIndex: null, houses: 0 },
+  { index: 27, name: 'Sorte ou Revés', type: 'chance', color: '#f59e0b' },
+  { index: 28, name: 'Cia Táxi Aéreo', type: 'company', color: '#334155', price: 250, multiplier: 30, icon: '🚁', ownerIndex: null, houses: 0 },
+  { index: 29, name: 'Cidadela Gauss', type: 'property', color: '#6366f1', price: 440, rent: 115, ownerIndex: null, houses: 0 },
+  { index: 30, name: 'Av. Newton', type: 'property', color: '#6366f1', price: 470, rent: 125, ownerIndex: null, houses: 0 },
+  { index: 31, name: 'Palácio Lendário', type: 'property', color: '#6366f1', price: 520, rent: 145, ownerIndex: null, houses: 0 },
 ];
 
 interface ChanceCard {
@@ -131,6 +149,26 @@ function getPropertyRent(tile: BoardTile): number {
   return Math.round(base * (mults[Math.min(5, Math.max(0, h))] || 1));
 }
 
+function createOwnerPlateTexture(ownerName: string, ownerColor: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 56;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = ownerColor || '#0f172a';
+  ctx.fillRect(0, 0, 256, 56);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.fillRect(4, 4, 248, 48);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const shortName = (ownerName || 'Dono').trim().slice(0, 14);
+  ctx.fillText(shortName, 128, 29);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function getBuildingLabel(houses = 0): string {
   if (houses <= 0) return 'Terreno (sem construção)';
   if (houses === 1) return '1 Casa';
@@ -176,23 +214,80 @@ function breakdownBanknotes(amount: number): { value: number; word: string; coun
   return out;
 }
 
+function billsMapToList(counts: Record<number, number>) {
+  return BANKNOTE_DENOMS
+    .map(d => ({ ...d, count: counts[d.value] || 0 }))
+    .filter(d => d.count > 0);
+}
+
+function sumBillsMap(counts: Record<number, number>): number {
+  return Object.entries(counts).reduce((s, [val, cnt]) => s + Number(val) * (cnt || 0), 0);
+}
+
+function syncBillsToMoney(prev: Record<number, number>, targetMoney: number): Record<number, number> {
+  const target = Math.max(0, Math.floor(targetMoney));
+  const curSum = sumBillsMap(prev);
+  const diff = target - curSum;
+  if (diff === 0) return prev;
+
+  const next: Record<number, number> = { ...prev };
+  if (diff > 0) {
+    for (const b of breakdownBanknotes(diff)) {
+      next[b.value] = (next[b.value] || 0) + b.count;
+    }
+    return next;
+  }
+
+  // Pagamento automático (imposto, aluguel, etc.): usa menores notas possíveis e devolve troco
+  let owed = -diff;
+  const asc = [...BANKNOTE_DENOMS].sort((a, b) => a.value - b.value);
+  for (const d of asc) {
+    while ((next[d.value] || 0) > 0 && owed >= d.value) {
+      next[d.value] -= 1;
+      owed -= d.value;
+    }
+  }
+  if (owed > 0) {
+    // Quebra uma nota maior disponível
+    for (const d of asc) {
+      if ((next[d.value] || 0) > 0) {
+        next[d.value] -= 1;
+        const change = d.value - owed;
+        if (change > 0) {
+          for (const cb of breakdownBanknotes(change)) {
+            next[cb.value] = (next[cb.value] || 0) + cb.count;
+          }
+        }
+        owed = 0;
+        break;
+      }
+    }
+  }
+  if (sumBillsMap(next) !== target) {
+    const fallback: Record<number, number> = {};
+    for (const b of breakdownBanknotes(target)) fallback[b.value] = b.count;
+    return fallback;
+  }
+  return next;
+}
+
 function BanknotePaymentPicker({
   targetAmount,
-  availableMoney,
+  billCounts,
   confirmLabel,
   cancelLabel = 'Passar',
   onConfirm,
   onCancel,
 }: {
   targetAmount: number;
-  availableMoney: number;
+  billCounts: Record<number, number>;
   confirmLabel: string;
   cancelLabel?: string;
-  onConfirm: () => void;
+  onConfirm: (selectedBills: Record<number, number>, change: number) => void;
   onCancel: () => void;
 }) {
   const [selected, setSelected] = useState<Record<number, number>>({});
-  const bills = breakdownBanknotes(availableMoney);
+  const bills = billsMapToList(billCounts);
   const paidTotal = Object.entries(selected).reduce((sum, [val, cnt]) => sum + Number(val) * cnt, 0);
   const remaining = Math.max(0, targetAmount - paidTotal);
   const change = Math.max(0, paidTotal - targetAmount);
@@ -287,7 +382,7 @@ function BanknotePaymentPicker({
         <button
           type="button"
           disabled={!canConfirm}
-          onClick={onConfirm}
+          onClick={() => onConfirm(selected, change)}
           className="login-btn"
           style={{ flex: 1.4, padding: '0.65rem', background: canConfirm ? '#22c55e' : 'rgba(255,255,255,0.12)', color: canConfirm ? '#000' : '#94a3b8', fontWeight: 800, border: 'none', cursor: canConfirm ? 'pointer' : 'not-allowed' }}
         >
@@ -353,20 +448,75 @@ function RealisticBanknote({ value, word, count, bg, border, ink, compact = fals
   );
 }
 
+function TitleDeedCard({ tile, compact = false }: { tile: BoardTile; compact?: boolean }) {
+  if (tile.type === 'company') {
+    return (
+      <div style={{ background: '#f8fafc', color: '#0f172a', borderRadius: '8px', border: '2px solid #1e293b', padding: compact ? '0.55rem' : '0.75rem', textAlign: 'center', boxShadow: '0 4px 12px rgba(0,0,0,0.35)', fontFamily: 'sans-serif' }}>
+        <div style={{ fontSize: compact ? '1.4rem' : '1.8rem', lineHeight: 1 }}>{tile.icon || '🏢'}</div>
+        <div style={{ fontWeight: 900, fontSize: compact ? '0.78rem' : '0.9rem', marginTop: '0.25rem', textTransform: 'uppercase' }}>{tile.name}</div>
+        <hr style={{ borderColor: '#cbd5e1', margin: '0.35rem 0' }} />
+        <div style={{ fontSize: compact ? '0.68rem' : '0.75rem', color: '#334155', lineHeight: 1.35 }}>
+          Taxa a cobrar: <strong>Pontos dos dados × ${tile.multiplier || 25}</strong>
+          <br />
+          <span style={{ fontSize: '0.64rem', color: '#64748b' }}>(2× se possuir 2+ companhias)</span>
+        </div>
+        <div style={{ marginTop: '0.35rem', fontSize: compact ? '0.66rem' : '0.72rem', fontWeight: 800, color: '#059669' }}>
+          Venda ao Banco: ${Math.round((tile.price || 200) * 0.75)}
+        </div>
+      </div>
+    );
+  }
+
+  const base = tile.rent || 30;
+  const levels = [
+    { label: 'Aluguel Terreno', val: base },
+    { label: 'C/ 1 Casa', val: Math.round(base * 2) },
+    { label: 'C/ 2 Casas', val: Math.round(base * 3) },
+    { label: 'C/ 3 Casas', val: Math.round(base * 4.5) },
+    { label: 'C/ Hotel', val: Math.round(base * 6.5) },
+    { label: 'C/ Shopping', val: Math.round(base * 9) },
+  ];
+
+  return (
+    <div style={{ background: '#f8fafc', color: '#0f172a', borderRadius: '8px', border: '2px solid #1e293b', overflow: 'hidden', boxShadow: '0 4px 12px rgba(0,0,0,0.35)', fontFamily: 'sans-serif' }}>
+      <div style={{ background: tile.color, color: '#fff', padding: compact ? '0.35rem 0.5rem' : '0.45rem 0.65rem', fontWeight: 900, fontSize: compact ? '0.74rem' : '0.86rem', textAlign: 'center', textTransform: 'uppercase', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>
+        {tile.name}
+      </div>
+      <div style={{ padding: compact ? '0.45rem 0.55rem' : '0.55rem 0.75rem', fontSize: compact ? '0.66rem' : '0.74rem', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+        {levels.map((lv, idx) => (
+          <div key={lv.label} style={{ display: 'flex', justifyContent: 'space-between', fontWeight: (tile.houses || 0) === idx ? 900 : 500, color: (tile.houses || 0) === idx ? '#047857' : '#334155', background: (tile.houses || 0) === idx ? 'rgba(16,185,129,0.14)' : 'transparent', padding: '1px 4px', borderRadius: '3px' }}>
+            <span>{lv.label}</span>
+            <span>${lv.val}</span>
+          </div>
+        ))}
+        <hr style={{ borderColor: '#cbd5e1', margin: '3px 0' }} />
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compact ? '0.62rem' : '0.68rem', color: '#475569' }}>
+          <span>Cada Construção</span>
+          <strong>${getBuildCost(tile)}</strong>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compact ? '0.62rem' : '0.68rem', color: '#475569' }}>
+          <span>Venda Terreno</span>
+          <strong>${Math.round((tile.price || 100) * 0.75)}</strong>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function getTileWorldPos(index: number): THREE.Vector3 {
-  // Perímetro 7x7 (24 casas: 6 passos por lado)
-  const step = 1.65;
-  const half = 3 * step;
-  if (index <= 6) return new THREE.Vector3(half - index * step, 0.1, half);
-  if (index <= 12) return new THREE.Vector3(-half, 0.1, half - (index - 6) * step);
-  if (index <= 18) return new THREE.Vector3(-half + (index - 12) * step, 0.1, -half);
-  return new THREE.Vector3(half, 0.1, -half + (index - 18) * step);
+  // Perímetro 9x9 (32 casas: 8 passos por lado)
+  const step = 1.52;
+  const half = 4 * step;
+  if (index <= 8) return new THREE.Vector3(half - index * step, 0.1, half);
+  if (index <= 16) return new THREE.Vector3(-half, 0.1, half - (index - 8) * step);
+  if (index <= 24) return new THREE.Vector3(-half + (index - 16) * step, 0.1, -half);
+  return new THREE.Vector3(half, 0.1, -half + (index - 24) * step);
 }
 
 function getTileRotationY(index: number): number {
-  if (index <= 6) return 0;
-  if (index <= 12) return -Math.PI / 2;
-  if (index <= 18) return Math.PI;
+  if (index <= 8) return 0;
+  if (index <= 16) return -Math.PI / 2;
+  if (index <= 24) return Math.PI;
   return Math.PI / 2;
 }
 
@@ -379,6 +529,7 @@ function createBoardTileTexture(tile: BoardTile): THREE.CanvasTexture {
   const bgMap: Record<BoardTile['type'], string> = {
     start: '#dcfce7',
     property: '#f8fafc',
+    company: '#f1f5f9',
     chance: '#fef3c7',
     tax: '#fee2e2',
     jail: '#e2e8f0',
@@ -399,6 +550,7 @@ function createBoardTileTexture(tile: BoardTile): THREE.CanvasTexture {
   const badgeMap: Record<BoardTile['type'], string> = {
     start: 'PARTIDA',
     property: 'PROPRIEDADE',
+    company: 'COMPANHIA',
     chance: 'SORTE / REVÉS',
     tax: 'IMPOSTO',
     jail: 'PRISÃO',
@@ -432,9 +584,9 @@ function createBoardTileTexture(tile: BoardTile): THREE.CanvasTexture {
 
   // Valor ou efeito na base
   ctx.font = 'bold 26px sans-serif';
-  if (tile.type === 'property' && tile.price) {
+  if ((tile.type === 'property' || tile.type === 'company') && tile.price) {
     ctx.fillStyle = '#059669';
-    ctx.fillText(`$${tile.price}`, 128, 212);
+    ctx.fillText(tile.icon ? `${tile.icon} $${tile.price}` : `$${tile.price}`, 128, 212);
   } else if (tile.type === 'start') {
     ctx.fillStyle = '#15803d';
     ctx.fillText('+200 MOEDAS', 128, 212);
@@ -444,9 +596,9 @@ function createBoardTileTexture(tile: BoardTile): THREE.CanvasTexture {
   } else if (tile.type === 'chance') {
     ctx.fillStyle = '#b45309';
     ctx.fillText('TIRE CARTA', 128, 212);
-  } else if (tile.index === 18) {
+  } else if (tile.index === GOTO_JAIL_TILE_INDEX) {
     ctx.fillStyle = '#334155';
-    ctx.fillText('1 RODADA', 128, 212);
+    ctx.fillText('DETENÇÃO', 128, 212);
   } else {
     ctx.fillStyle = '#475569';
     ctx.fillText('LIVRE', 128, 212);
@@ -521,6 +673,76 @@ function createDieFaceMaterial(value: number): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.25 });
 }
 
+function OrderDice3DCanvas({ dice, rolling }: { dice: [number, number]; rolling: boolean }) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const stateRef = useRef({ dice, rolling });
+  stateRef.current = { dice, rolling };
+
+  useEffect(() => {
+    const el = mountRef.current;
+    if (!el) return;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(38, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 30);
+    camera.position.set(0, 2.3, 4.4);
+    camera.lookAt(0, 0.15, 0);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(el.clientWidth, el.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    el.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight('#ffffff', '#334155', 1.2));
+    const dir = new THREE.DirectionalLight('#ffffff', 1.2);
+    dir.position.set(3, 6, 4);
+    scene.add(dir);
+
+    const geo = new THREE.BoxGeometry(1.12, 1.12, 1.12);
+    const mats = [3, 4, 1, 6, 2, 5].map(v => createDieFaceMaterial(v));
+    const d1 = new THREE.Mesh(geo, mats);
+    d1.position.set(-0.95, 0.25, 0);
+    const d2 = new THREE.Mesh(geo, mats);
+    d2.position.set(0.95, 0.25, 0);
+    scene.add(d1, d2);
+
+    const clock = new THREE.Clock();
+    let animId = 0;
+    const animate = () => {
+      const dt = clock.getDelta();
+      const t = clock.elapsedTime;
+      const { dice: curDice, rolling: isRolling } = stateRef.current;
+      if (isRolling) {
+        d1.rotation.x += dt * 13;
+        d1.rotation.y += dt * 10;
+        d1.position.y = 0.25 + Math.abs(Math.sin(t * 9)) * 0.65;
+        d2.rotation.x -= dt * 11;
+        d2.rotation.z += dt * 14;
+        d2.position.y = 0.25 + Math.abs(Math.cos(t * 9)) * 0.65;
+      } else {
+        const [rx1, ry1, rz1] = getDieRotationForValue(curDice[0]);
+        const q1 = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx1, ry1, rz1));
+        d1.quaternion.slerp(q1, Math.min(1, dt * 12));
+        d1.position.y += (0.25 - d1.position.y) * Math.min(1, dt * 12);
+
+        const [rx2, ry2, rz2] = getDieRotationForValue(curDice[1]);
+        const q2 = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx2, ry2, rz2));
+        d2.quaternion.slerp(q2, Math.min(1, dt * 12));
+        d2.position.y += (0.25 - d2.position.y) * Math.min(1, dt * 12);
+      }
+      renderer.render(scene, camera);
+      animId = requestAnimationFrame(animate);
+    };
+    animId = requestAnimationFrame(animate);
+
+    return () => {
+      cancelAnimationFrame(animId);
+      renderer.dispose();
+      if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
+    };
+  }, []);
+
+  return <div ref={mountRef} style={{ width: '260px', height: '108px', margin: '0 auto 0.6rem' }} />;
+}
+
 function getDieRotationForValue(value: number): [number, number, number] {
   // Ordem dos materiais do BoxGeometry: [+X=3, -X=4, +Y=1, -Y=6, +Z=2, -Z=5]
   switch (value) {
@@ -557,13 +779,14 @@ export default function BoardMonopoly3DGame({
     const list: BoardPlayer[] = [
       {
         id: userData.uid,
-        name: userData.name || 'Você',
+        name: formatAvatarDisplayName(userData),
         isCpu: false,
         money: STARTING_MONEY,
         position: 0,
         skipTurns: 0,
         bankrupt: false,
         shirtColor: userData.avatarConfig?.shirtColor || '#2563eb',
+        avatarConfig: userData.avatarConfig || undefined,
       },
     ];
     for (let i = 1; i < clampedCount; i++) {
@@ -609,6 +832,11 @@ export default function BoardMonopoly3DGame({
     STARTING_BILL_PACKET.forEach(p => { init[p.value] = p.count; });
     return init;
   });
+  const [myBills, setMyBills] = useState<Record<number, number>>(() => {
+    const init: Record<number, number> = {};
+    STARTING_BILL_PACKET.forEach(p => { init[p.value] = p.count; });
+    return init;
+  });
   const [orderRolls, setOrderRolls] = useState<Record<string, { d1: number; d2: number; total: number }>>({});
   const [rollingOrder, setRollingOrder] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -616,6 +844,13 @@ export default function BoardMonopoly3DGame({
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<BoardRankingEntry[]>([]);
   const chanceDeckRef = useRef<ChanceCard[]>(createShuffledDeck());
+
+  useEffect(() => {
+    if (!matchStarted) return;
+    const me = players.find(p => p.id === userData.uid) || players[0];
+    if (!me) return;
+    setMyBills(prev => syncBillsToMoney(prev, me.money));
+  }, [players, matchStarted, userData.uid]);
 
   useEffect(() => {
     if (!matchStarted || winner) return;
@@ -689,7 +924,7 @@ export default function BoardMonopoly3DGame({
     scene.background = new THREE.Color('#09131c');
 
     const camera = new THREE.PerspectiveCamera(45, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 100);
-    camera.position.set(0, 12.5, 13.5);
+    camera.position.set(0, 15.2, 16.5);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(el.clientWidth, el.clientHeight);
@@ -708,20 +943,20 @@ export default function BoardMonopoly3DGame({
     dir.castShadow = true;
     scene.add(dir);
 
-    // Base verde central do tabuleiro com logotipo
+    // Base verde central do tabuleiro com logotipo (9x9)
     const centerBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(11.6, 0.25, 11.6),
+      new THREE.BoxGeometry(13.8, 0.25, 13.8),
       new THREE.MeshStandardMaterial({ map: createCenterBoardTexture(), roughness: 0.7 })
     );
     centerBoard.position.y = -0.15;
     centerBoard.receiveShadow = true;
     scene.add(centerBoard);
 
-    // 24 Casas 3D no perímetro com CanvasTexture descritiva
+    // 32 Casas 3D no perímetro com CanvasTexture descritiva
     INITIAL_TILES.forEach(t => {
       const pos = getTileWorldPos(t.index);
       const tileMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(1.54, 0.16, 1.54),
+        new THREE.BoxGeometry(1.42, 0.16, 1.42),
         new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.55 })
       );
       tileMesh.position.set(pos.x, 0, pos.z);
@@ -729,7 +964,7 @@ export default function BoardMonopoly3DGame({
       scene.add(tileMesh);
 
       const topPlane = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.5, 1.5),
+        new THREE.PlaneGeometry(1.38, 1.38),
         new THREE.MeshStandardMaterial({ map: createBoardTileTexture(t), roughness: 0.45 })
       );
       topPlane.rotation.x = -Math.PI / 2;
@@ -825,7 +1060,11 @@ export default function BoardMonopoly3DGame({
       fetchMissionOrRandomMonsters(questId, clampedCount - 1).then(async monsters => {
         if (disposed) return;
         setPlayers(prev =>
-          prev.map((pl, idx) => (idx > 0 && monsters[idx - 1] ? { ...pl, name: monsters[idx - 1].name } : pl))
+          prev.map((pl, idx) =>
+            idx > 0 && monsters[idx - 1]
+              ? { ...pl, name: monsters[idx - 1].name, avatarConfig: monsters[idx - 1].config }
+              : pl
+          )
         );
         for (let idx = 1; idx < clampedCount; idx++) {
           const m = monsters[idx - 1];
@@ -990,16 +1229,25 @@ export default function BoardMonopoly3DGame({
       tiles.forEach(t => {
         if (t.ownerIndex !== null && t.ownerIndex !== undefined) {
           const pos = getTileWorldPos(t.index);
-          const ownerColor = players[t.ownerIndex]?.shirtColor || '#fbbf24';
+          const ownerObj = players[t.ownerIndex];
+          const ownerColor = ownerObj?.shirtColor || '#fbbf24';
+          const ownerName = ownerObj?.name || 'Dono';
+          const rotY = getTileRotationY(t.index);
+
+          // Placa com cor + nome do dono gravado no terreno do tabuleiro
+          const ownerPlate = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.42, 0.28),
+            new THREE.MeshStandardMaterial({ map: createOwnerPlateTexture(ownerName, ownerColor), roughness: 0.4 })
+          );
+          ownerPlate.rotation.x = -Math.PI / 2;
+          ownerPlate.rotation.z = rotY;
+          const edgeOffset = new THREE.Vector3(0, 0, 0.56).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
+          ownerPlate.position.set(pos.x + edgeOffset.x, 0.095, pos.z + edgeOffset.z);
+          hg.add(ownerPlate);
+
           const level = t.houses || 0;
           if (level === 0) {
-            // Apenas faixa fina de posse na borda do terreno (terreno vazio, sem construção)
-            const borderStrip = new THREE.Mesh(
-              new THREE.BoxGeometry(1.42, 0.02, 0.14),
-              new THREE.MeshStandardMaterial({ color: ownerColor, roughness: 0.35 })
-            );
-            borderStrip.position.set(pos.x, 0.095, pos.z + 0.65);
-            hg.add(borderStrip);
+            // Terreno vazio: apenas a placa de posse com o nome do dono acima
           } else if (level <= 3) {
             for (let h = 0; h < level; h++) {
               const bx = pos.x - 0.34 + h * 0.32;
@@ -1139,7 +1387,7 @@ export default function BoardMonopoly3DGame({
         myOwned.reduce((acc, t) => acc + (t.price || 0) + (t.houses || 0) * getBuildCost(t), 0);
       recordBoardMatchResult({
         studentId: userData.uid,
-        studentName: userData.name,
+        studentName: formatAvatarDisplayName(userData),
         classId: userData.classId,
         photoURL: userData.photoURL,
         won: champ.id === userData.uid,
@@ -1293,8 +1541,8 @@ export default function BoardMonopoly3DGame({
         newMoney -= 120;
         log += `Pagou 120 moedas de ${landed.name}.`;
         if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
-      } else if (landed.index === 18) {
-        nextPlayers[turnIndex] = { ...nextPlayers[turnIndex], position: 6, skipTurns: 3, consecutiveDoubles: 0 };
+      } else if (landed.index === GOTO_JAIL_TILE_INDEX) {
+        nextPlayers[turnIndex] = { ...nextPlayers[turnIndex], position: JAIL_TILE_INDEX, skipTurns: 3, consecutiveDoubles: 0 };
         log += `Foi para a Prisão!`;
         if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
         finalizeTurn(nextTiles, nextPlayers, log, [d1, d2], false);
@@ -1319,32 +1567,39 @@ export default function BoardMonopoly3DGame({
             : `🃏 Você caiu em Sorte ou Revés! Clique no monte de cartas sobre o tabuleiro para pegar sua carta.`
         );
         return;
-      } else if (landed.type === 'property') {
+      } else if (landed.type === 'property' || landed.type === 'company') {
         if (landed.ownerIndex === null || landed.ownerIndex === undefined) {
           if (!mover.isCpu && newMoney >= (landed.price || 0)) {
             nextPlayers[turnIndex].money = newMoney;
             setPlayers(nextPlayers);
             setPendingBuyTile(landed);
-            setEventLog(`${log} Caiu em ${landed.name} (${landed.price} moedas). Deseja comprar o terreno?`);
+            setEventLog(`${log} Caiu em ${landed.name} ($${landed.price}). Deseja adquirir o Título de Posse?`);
             return;
           } else if (mover.isCpu && newMoney >= (landed.price || 0)) {
             newMoney -= landed.price || 0;
             nextTiles[newPos] = { ...landed, ownerIndex: turnIndex, houses: 0 };
-            log += `Comprou o terreno ${landed.name} por ${landed.price}!`;
+            log += `Adquiriu ${landed.name} por $${landed.price}!`;
             if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
           } else {
             log += `Caiu em ${landed.name} (sem saldo para comprar).`;
           }
         } else if (landed.ownerIndex !== turnIndex) {
-          const rent = getPropertyRent(landed);
+          let rent = 0;
+          if (landed.type === 'company') {
+            const ownerCompanies = tiles.filter(t => t.type === 'company' && t.ownerIndex === landed.ownerIndex).length;
+            rent = (landed.multiplier || 25) * total * (ownerCompanies >= 2 ? 2 : 1);
+            log += `Pagou $${rent} de taxa (${total} nos dados) para ${nextPlayers[landed.ownerIndex].name}!`;
+          } else {
+            rent = getPropertyRent(landed);
+            log += `Pagou $${rent} de aluguel (${getBuildingLabel(landed.houses)}) para ${nextPlayers[landed.ownerIndex].name}!`;
+          }
           newMoney -= rent;
           nextPlayers[landed.ownerIndex].money += rent;
-          log += `Pagou ${rent} de aluguel (${getBuildingLabel(landed.houses)}) para ${nextPlayers[landed.ownerIndex].name}!`;
           const payerRig = rigsRef.current[turnIndex];
           const ownerRig = rigsRef.current[landed.ownerIndex];
           if (payerRig) triggerAvatarState(payerRig, 'stunned', 1.2);
           if (ownerRig) triggerAvatarState(ownerRig, 'celebrate', 1.2);
-        } else {
+        } else if (landed.type === 'property') {
           // Revisitou sua própria propriedade: pode construir Casa -> Hotel -> Shopping!
           const curLevel = landed.houses || 0;
           const bCost = getBuildCost(landed);
@@ -1415,7 +1670,7 @@ export default function BoardMonopoly3DGame({
       window.setTimeout(() => {
         setRolling(false);
         const updated = players.map((p, idx) =>
-          idx === turnIndex ? { ...p, position: 6, skipTurns: 3, consecutiveDoubles: 0 } : p
+          idx === turnIndex ? { ...p, position: JAIL_TILE_INDEX, skipTurns: 3, consecutiveDoubles: 0 } : p
         );
         if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.4);
         finalizeTurn(tiles, updated, `🚨 ${activePlayer.name} tirou 3 duplas seguidas (${d1}+${d2}) e foi para a Prisão!`, [d1, d2]);
@@ -1459,7 +1714,7 @@ export default function BoardMonopoly3DGame({
     } else if (card.kind === 'habeas') {
       pl.habeasCorpus = (pl.habeasCorpus || 0) + 1;
     } else if (card.kind === 'jail') {
-      pl.position = 6;
+      pl.position = JAIL_TILE_INDEX;
       pl.skipTurns = 3;
       pl.consecutiveDoubles = 0;
     } else if (card.kind === 'advance_start') {
@@ -1704,7 +1959,7 @@ export default function BoardMonopoly3DGame({
       {(() => {
         const me = players.find(p => p.id === userData.uid) || players[0];
         if (!me) return null;
-        const bills = breakdownBanknotes(me.money);
+        const bills = billsMapToList(matchStarted ? myBills : billSelection);
         return (
           <div style={{ position: 'fixed', right: '16px', bottom: '16px', maxWidth: '295px', padding: '0.65rem 0.8rem', borderRadius: '12px', background: 'rgba(15,23,42,0.92)', border: '1px solid rgba(34,197,94,0.35)', zIndex: 11 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem', gap: '0.5rem' }}>
@@ -1833,7 +2088,10 @@ export default function BoardMonopoly3DGame({
 
                 <button
                   disabled={chosenBillTotal !== STARTING_MONEY}
-                  onClick={() => setPreGameStep('order')}
+                  onClick={() => {
+                    setMyBills({ ...billSelection });
+                    setPreGameStep('order');
+                  }}
                   className="login-btn"
                   style={{ width: '100%', padding: '0.8rem', background: chosenBillTotal === STARTING_MONEY ? 'linear-gradient(135deg, #22c55e, #15803d)' : 'rgba(255,255,255,0.12)', color: chosenBillTotal === STARTING_MONEY ? '#fff' : '#94a3b8', fontWeight: 800, fontSize: '0.98rem', border: 'none', cursor: chosenBillTotal === STARTING_MONEY ? 'pointer' : 'not-allowed' }}
                 >
@@ -1846,23 +2104,53 @@ export default function BoardMonopoly3DGame({
                   🎲 Passo 2 de 2 · Disputa de Início
                 </div>
                 <h3 style={{ margin: '0 0 0.35rem 0', fontSize: '1.2rem' }}>Quem tirar mais pontos nos dados começa!</h3>
-                <p style={{ margin: '0 0 1rem 0', fontSize: '0.83rem', color: '#cbd5e1' }}>
+                <p style={{ margin: '0 0 0.55rem 0', fontSize: '0.83rem', color: '#cbd5e1' }}>
                   A ordem de jogada vai do maior para o menor resultado nos 2 dados.
                 </p>
+
+                <OrderDice3DCanvas dice={diceValues} rolling={rollingOrder} />
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '1.15rem' }}>
                   {[...players]
                     .sort((a, b) => (orderRolls[b.id]?.total ?? -1) - (orderRolls[a.id]?.total ?? -1))
                     .map((pl, rankIdx) => {
                       const roll = orderRolls[pl.id];
+                      const cfg = pl.avatarConfig || {};
+                      const isModelFile = (u?: string) => !!u && /\.(glb|gltf)(\?|$)/i.test(u);
+                      const modelUrl = cfg.customModelUrl || '';
+                      const skinUrl = [cfg.customSkinUrl, cfg.modelTextureUrl].find((u: any) => u && !isModelFile(u)) || '';
                       return (
-                        <div key={pl.id} style={{ padding: '0.6rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.78)', border: roll && rankIdx === 0 ? '1.5px solid #fbbf24' : '1px solid rgba(255,255,255,0.12)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                            <span style={{ fontWeight: 900, color: roll ? (rankIdx === 0 ? '#fbbf24' : '#94a3b8') : '#64748b', width: '28px', textAlign: 'left' }}>
+                        <div key={pl.id} style={{ padding: '0.55rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.78)', border: roll && rankIdx === 0 ? '1.5px solid #fbbf24' : '1px solid rgba(255,255,255,0.12)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                            <span style={{ fontWeight: 900, color: roll ? (rankIdx === 0 ? '#fbbf24' : '#94a3b8') : '#64748b', width: '26px', textAlign: 'left' }}>
                               {roll ? `${rankIdx + 1}º` : '—'}
                             </span>
-                            <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: pl.shirtColor }} />
-                            <strong style={{ fontSize: '0.9rem' }}>{pl.name}</strong>
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.2rem' }}>
+                              {pl.isCpu ? (
+                                modelUrl || skinUrl ? (
+                                  <MonsterThumb
+                                    thumbKey={`order_${pl.id}_${modelUrl}_${skinUrl}_${cfg.customRotY || 0}`}
+                                    modelUrl={modelUrl}
+                                    skinUrl={skinUrl}
+                                    slim={cfg.gender === 'female'}
+                                    rotY={cfg.customRotY}
+                                    zoom={cfg.customZoom}
+                                    size={44}
+                                  />
+                                ) : (
+                                  <div style={{ width: 44, height: 44, borderRadius: 8, overflow: 'hidden', background: 'rgba(255,255,255,0.06)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
+                                    <AvatarCharacter config={cfg} size={56} interactive={false} />
+                                  </div>
+                                )
+                              ) : userData.photoURL && !cfg.customModelUrl && !cfg.skinColor ? (
+                                <img src={userData.photoURL} alt={pl.name} style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover' }} />
+                              ) : (
+                                <div style={{ width: 44, height: 44, borderRadius: 8, overflow: 'hidden', background: 'rgba(255,255,255,0.06)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
+                                  <AvatarCharacter config={cfg} size={56} interactive={false} />
+                                </div>
+                              )}
+                              <strong style={{ fontSize: '0.84rem' }}>{pl.name}</strong>
+                            </div>
                           </div>
                           <span style={{ fontWeight: 800, color: roll ? '#4ade80' : '#64748b', fontSize: '0.88rem' }}>
                             {roll ? `🎲 ${roll.d1} + ${roll.d2} = ${roll.total}` : 'Aguardando...'}
@@ -1988,48 +2276,51 @@ export default function BoardMonopoly3DGame({
             </p>
             <BanknotePaymentPicker
               targetAmount={getBuildCost(pendingUpgradeTile)}
-              availableMoney={activePlayer?.money || 0}
+              billCounts={myBills}
               cancelLabel="Agora não"
               confirmLabel="🏗️ Pagar e Construir!"
               onCancel={() => handleUpgradeProperty(false)}
-              onConfirm={() => handleUpgradeProperty(true)}
+              onConfirm={(sel, chg) => {
+                setMyBills(prev => {
+                  const next = { ...prev };
+                  Object.entries(sel).forEach(([v, c]) => { next[Number(v)] = Math.max(0, (next[Number(v)] || 0) - c); });
+                  if (chg > 0) for (const cb of breakdownBanknotes(chg)) next[cb.value] = (next[cb.value] || 0) + cb.count;
+                  return next;
+                });
+                handleUpgradeProperty(true);
+              }}
             />
           </div>
         </div>
       )}
 
-      {/* Modal Minhas Propriedades (Vender ao Banco) */}
+      {/* Modal Suas Cartas de Título de Posse (Visualizar & Vender ao Banco) */}
       {showManageProps && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.68)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 35, padding: '1rem' }} onClick={() => setShowManageProps(false)}>
-          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '460px', width: '100%', padding: '1.3rem', border: '1px solid rgba(56,189,248,0.45)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.8rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.05rem' }}>🏠 Suas Propriedades</h3>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 35, padding: '1rem' }} onClick={() => setShowManageProps(false)}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '720px', width: '100%', padding: '1.35rem', border: '1px solid rgba(56,189,248,0.45)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <h3 style={{ margin: 0, fontSize: '1.08rem' }}>🃏 Suas Cartas de Título de Posse</h3>
               <button onClick={() => setShowManageProps(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontWeight: 800 }}>✕</button>
             </div>
             {(() => {
               const myIdx = players.findIndex(p => p.id === userData.uid);
               const myProps = tiles.filter(t => t.ownerIndex === myIdx);
               if (myProps.length === 0) {
-                return <p style={{ color: '#94a3b8', fontSize: '0.85rem' }}>Você ainda não possui propriedades.</p>;
+                return <p style={{ color: '#94a3b8', fontSize: '0.85rem' }}>Você ainda não possui nenhum Título de Posse.</p>;
               }
               return (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '320px', overflowY: 'auto' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: '0.75rem', maxHeight: '420px', overflowY: 'auto', paddingRight: '4px' }}>
                   {myProps.map(t => (
-                    <div key={t.index} style={{ padding: '0.6rem 0.75rem', borderRadius: '8px', background: 'rgba(255,255,255,0.04)', borderLeft: `4px solid ${t.color}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                      <div>
-                        <div style={{ fontWeight: 'bold', fontSize: '0.86rem' }}>{t.name}</div>
-                        <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>
-                          {getBuildingLabel(t.houses)} · Aluguel: <strong style={{ color: '#fbbf24' }}>${getPropertyRent(t)}</strong>
-                        </div>
-                      </div>
+                    <div key={t.index} style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      <TitleDeedCard tile={t} compact />
                       <button
                         onClick={() => handleSellPropertyToBank(t.index)}
                         className="login-btn"
-                        style={{ padding: '0.35rem 0.65rem', fontSize: '0.74rem', background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(239,68,68,0.45)', color: '#fca5a5' }}
+                        style={{ padding: '0.38rem 0.6rem', fontSize: '0.72rem', background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(239,68,68,0.45)', color: '#fca5a5', width: '100%' }}
                       >
                         {(t.houses || 0) > 0
                           ? `Vender Imóvel (+$${Math.round(getBuildCost(t) * 0.5)})`
-                          : `Vender Terreno (+$${Math.round((t.price || 100) * 0.75)})`}
+                          : `Vender Posse (+$${Math.round((t.price || 100) * 0.75)})`}
                       </button>
                     </div>
                   ))}
@@ -2040,22 +2331,31 @@ export default function BoardMonopoly3DGame({
         </div>
       )}
 
-      {/* Modal de Compra de Propriedade (com pagamento em cédulas) */}
+      {/* Modal de Compra de Propriedade / Companhia (com Título de Posse + Pagamento em Cédulas) */}
       {pendingBuyTile && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30, padding: '1rem' }}>
-          <div className="glass-panel" style={{ maxWidth: '470px', width: '100%', padding: '1.35rem', border: `2px solid ${pendingBuyTile.color}`, textAlign: 'center' }}>
-            <Sparkles size={28} color="#fbbf24" style={{ marginBottom: '0.35rem' }} />
-            <h3 style={{ margin: '0 0 0.3rem 0' }}>Comprar Terreno: {pendingBuyTile.name}</h3>
-            <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.84rem', color: '#cbd5e1' }}>
-              Aluguel inicial do terreno: <strong style={{ color: '#fbbf24' }}>${pendingBuyTile.rent}</strong>
-            </p>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.68)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30, padding: '1rem' }}>
+          <div className="glass-panel" style={{ maxWidth: '500px', width: '100%', padding: '1.35rem', border: `2px solid ${pendingBuyTile.color}`, textAlign: 'center', maxHeight: '92vh', overflowY: 'auto' }}>
+            <div style={{ fontSize: '0.72rem', fontWeight: 900, color: '#fbbf24', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
+              📜 Título de Posse Disponível
+            </div>
+            <div style={{ maxWidth: '280px', margin: '0 auto 0.9rem' }}>
+              <TitleDeedCard tile={pendingBuyTile} />
+            </div>
             <BanknotePaymentPicker
               targetAmount={pendingBuyTile.price || 0}
-              availableMoney={activePlayer?.money || 0}
+              billCounts={myBills}
               cancelLabel="Passar"
-              confirmLabel="💵 Pagar e Comprar!"
+              confirmLabel="💵 Pagar e Adquirir Posse!"
               onCancel={() => handleBuyProperty(false)}
-              onConfirm={() => handleBuyProperty(true)}
+              onConfirm={(sel, chg) => {
+                setMyBills(prev => {
+                  const next = { ...prev };
+                  Object.entries(sel).forEach(([v, c]) => { next[Number(v)] = Math.max(0, (next[Number(v)] || 0) - c); });
+                  if (chg > 0) for (const cb of breakdownBanknotes(chg)) next[cb.value] = (next[cb.value] || 0) + cb.count;
+                  return next;
+                });
+                handleBuyProperty(true);
+              }}
             />
           </div>
         </div>
@@ -2104,7 +2404,7 @@ export default function BoardMonopoly3DGame({
               className="login-btn"
               style={{ padding: '0.65rem 1rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(56,189,248,0.45)', color: '#7dd3fc', fontWeight: 'bold' }}
             >
-              🏠 Propriedades
+              🏠 Cartas de Posse
             </button>
           </div>
         )}

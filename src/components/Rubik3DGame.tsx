@@ -639,9 +639,10 @@ export default function Rubik3DGame({
         } catch { /* ignore */ }
       }
 
+      const displayName = formatAvatarDisplayName(userData);
       recordRubikBestTime({
         studentId: userData.uid,
-        studentName: userData.name,
+        studentName: displayName,
         classId: userData.classId,
         photoURL: userData.photoURL,
         category,
@@ -651,7 +652,7 @@ export default function Rubik3DGame({
       });
 
       if (isPvp && roomChannelRef.current) {
-        roomChannelRef.current.send({ type: 'broadcast', event: 'rubik_solved', payload: { name: userData.name, timeMs: finalMs } });
+        roomChannelRef.current.send({ type: 'broadcast', event: 'rubik_solved', payload: { name: displayName, timeMs: finalMs } });
       }
       onQuestComplete?.(true, Math.max(50, 300 - Math.floor(finalMs / 1000)));
       return;
