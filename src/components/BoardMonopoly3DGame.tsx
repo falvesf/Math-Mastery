@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Building2, Coins, Dices, Home, Sparkles, Timer, Trophy, X } from 'lucide-react';
+import { Building2, Coins, Dices, Home, RotateCcw, Sparkles, Timer, Trophy, X } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import { fetchBoardRanking, formatStopwatchMs, recordBoardMatchResult, type BoardRankingEntry } from '../lib/gameRankings';
 import {
@@ -54,6 +54,7 @@ interface BoardPlayer {
   skipTurns: number;
   habeasCorpus?: number;
   consecutiveDoubles?: number;
+  loanDebt?: number;
   bankrupt: boolean;
   shirtColor: string;
   avatarConfig?: any;
@@ -812,6 +813,8 @@ export default function BoardMonopoly3DGame({
   const [pendingBuyTile, setPendingBuyTile] = useState<BoardTile | null>(null);
   const [pendingUpgradeTile, setPendingUpgradeTile] = useState<BoardTile | null>(null);
   const [showManageProps, setShowManageProps] = useState(false);
+  const [showBankModal, setShowBankModal] = useState(false);
+  const [pendingDebt, setPendingDebt] = useState<{ log: string; dice: [number, number]; keepTurn: boolean } | null>(null);
   const [pendingChanceCard, setPendingChanceCard] = useState<{
     playerIndex: number;
     card: ChanceCard;
@@ -1318,7 +1321,7 @@ export default function BoardMonopoly3DGame({
     return chanceDeckRef.current.shift()!;
   };
 
-  const liquidateIfInDebt = (playerIdx: number, tilesList: BoardTile[], playersList: BoardPlayer[]): { tiles: BoardTile[]; players: BoardPlayer[]; soldNotes: string[] } => {
+  const liquidateCpuIfInDebt = (playerIdx: number, tilesList: BoardTile[], playersList: BoardPlayer[]): { tiles: BoardTile[]; players: BoardPlayer[]; soldNotes: string[] } => {
     const nextTiles = [...tilesList];
     const nextPlayers = playersList.map(p => ({ ...p }));
     const pl = nextPlayers[playerIdx];
@@ -1326,7 +1329,16 @@ export default function BoardMonopoly3DGame({
 
     if (!pl || pl.money >= 0) return { tiles: nextTiles, players: nextPlayers, soldNotes };
 
-    // 1. Vende construções (casas/hotéis/shoppings) pela metade do valor de construção
+    // 1. CPU tenta pegar empréstimo bancário (25% juros, teto $1.250 de dívida) antes de vender imóveis
+    while (pl.money < 0 && (pl.loanDebt || 0) <= 1000) {
+      const loanAmount = pl.money < -200 && (pl.loanDebt || 0) <= 750 ? 400 : 200;
+      const withInterest = Math.round(loanAmount * 1.25);
+      pl.money += loanAmount;
+      pl.loanDebt = (pl.loanDebt || 0) + withInterest;
+      soldNotes.push(`pegou empréstimo de $${loanAmount} (dívida +$${withInterest})`);
+    }
+
+    // 2. Vende construções (casas/hotéis/shoppings) pela metade do valor de construção
     for (let i = 0; i < nextTiles.length && pl.money < 0; i++) {
       const t = nextTiles[i];
       if (t.ownerIndex === playerIdx && (t.houses || 0) > 0) {
@@ -1341,7 +1353,7 @@ export default function BoardMonopoly3DGame({
       }
     }
 
-    // 2. Vende terrenos ao banco (75% do valor) se ainda estiver negativo
+    // 3. Vende terrenos ao banco (75% do valor) se ainda estiver negativo
     for (let i = 0; i < nextTiles.length && pl.money < 0; i++) {
       const t = nextTiles[i];
       if (t.ownerIndex === playerIdx) {
@@ -1362,11 +1374,26 @@ export default function BoardMonopoly3DGame({
     let resolvedPlayers = nextPlayers;
     let finalLog = log;
 
-    const liq = liquidateIfInDebt(turnIndex, resolvedTiles, resolvedPlayers);
-    resolvedTiles = liq.tiles;
-    resolvedPlayers = liq.players;
-    if (liq.soldNotes.length > 0) {
-      finalLog += ` (Para pagar dívidas: ${liq.soldNotes.join(', ')}${resolvedPlayers[turnIndex].bankrupt ? ' — FALIU!' : ''})`;
+    const currentPl = resolvedPlayers[turnIndex];
+    if (currentPl && currentPl.money < 0 && !currentPl.isCpu && !pendingDebt) {
+      const ownsAnything = resolvedTiles.some(t => t.ownerIndex === turnIndex);
+      const canBorrow = (currentPl.loanDebt || 0) <= 1000;
+      if (ownsAnything || canBorrow) {
+        setTiles(resolvedTiles);
+        setPlayers(resolvedPlayers);
+        setPendingDebt({ log: finalLog, dice, keepTurn });
+        setEventLog(`⚠️ Saldo negativo ($${currentPl.money})! Escolha uma posse para vender ou faça um empréstimo no Banco.`);
+        return;
+      }
+      resolvedPlayers = resolvedPlayers.map((p, idx) => (idx === turnIndex ? { ...p, bankrupt: true } : p));
+      finalLog += ' — FALIU!';
+    } else if (currentPl && currentPl.money < 0 && currentPl.isCpu) {
+      const liq = liquidateCpuIfInDebt(turnIndex, resolvedTiles, resolvedPlayers);
+      resolvedTiles = liq.tiles;
+      resolvedPlayers = liq.players;
+      if (liq.soldNotes.length > 0) {
+        finalLog += ` (${liq.soldNotes.join(', ')}${resolvedPlayers[turnIndex].bankrupt ? ' — FALIU!' : ''})`;
+      }
     }
 
     const alive = resolvedPlayers.filter(p => !p.bankrupt);
@@ -1383,7 +1410,8 @@ export default function BoardMonopoly3DGame({
       const myHotels = myOwned.filter(t => (t.houses || 0) === 4).length;
       const myShoppings = myOwned.filter(t => (t.houses || 0) === 5).length;
       const myNetWorth =
-        (myPlayer?.money || 0) +
+        (myPlayer?.money || 0) -
+        (myPlayer?.loanDebt || 0) +
         myOwned.reduce((acc, t) => acc + (t.price || 0) + (t.houses || 0) * getBuildCost(t), 0);
       recordBoardMatchResult({
         studentId: userData.uid,
@@ -1489,6 +1517,48 @@ export default function BoardMonopoly3DGame({
     pushLog(`Ordem definida nos dados! ${sortedPlayers[0]?.name} começa jogando.`);
   };
 
+  const handleRestartMatch = () => {
+    hopQueuesRef.current = [[], [], [], []];
+    hopAnimRef.current = [null, null, null, null];
+    chanceDeckRef.current = createShuffledDeck();
+    const initBills: Record<number, number> = {};
+    STARTING_BILL_PACKET.forEach(p => { initBills[p.value] = p.count; });
+    setBillSelection(initBills);
+    setMyBills(initBills);
+    setTiles(INITIAL_TILES.map(t => ({ ...t })));
+    setPlayers(prev =>
+      prev.map(pl => ({
+        ...pl,
+        money: STARTING_MONEY,
+        position: 0,
+        skipTurns: 0,
+        habeasCorpus: 0,
+        consecutiveDoubles: 0,
+        loanDebt: 0,
+        bankrupt: false,
+      }))
+    );
+    setTurnIndex(0);
+    setDiceValues([1, 1]);
+    setRolling(false);
+    setPendingBuyTile(null);
+    setPendingUpgradeTile(null);
+    setPendingChanceCard(null);
+    setPendingDebt(null);
+    setShowBankModal(false);
+    setShowManageProps(false);
+    setShowRanking(false);
+    setWinner(null);
+    setOrderRolls({});
+    setRollingOrder(false);
+    setPreGameStep('bills');
+    setMatchStarted(false);
+    setElapsedMs(0);
+    matchStartRef.current = null;
+    setActionHistory([]);
+    setEventLog('Role os 2 dados 3D para iniciar!');
+  };
+
   const activePlayer = players[turnIndex];
     if (!activePlayer || activePlayer.bankrupt) return;
 
@@ -1528,13 +1598,19 @@ export default function BoardMonopoly3DGame({
       const mover = basePlayers[turnIndex];
       const newPos = (oldPos + total) % tiles.length;
       const passedStart = oldPos + total >= tiles.length;
-      let newMoney = mover.money + (passedStart ? 200 : 0);
-      let log = `${logPrefix}${passedStart ? ' (passou pelo Início +200)' : ''}. `;
+      let paidLoanOnStart = 0;
+      let nextLoanDebt = mover.loanDebt || 0;
+      if (passedStart && nextLoanDebt > 0) {
+        paidLoanOnStart = Math.min(nextLoanDebt, 100);
+        nextLoanDebt -= paidLoanOnStart;
+      }
+      let newMoney = mover.money + (passedStart ? 200 - paidLoanOnStart : 0);
+      let log = `${logPrefix}${passedStart ? ` (passou pelo Início +200${paidLoanOnStart > 0 ? `, -$${paidLoanOnStart} empréstimo` : ''})` : ''}. `;
 
       const landed = tiles[newPos];
       let nextTiles = [...tiles];
       let nextPlayers = basePlayers.map((p, idx) =>
-        idx === turnIndex ? { ...p, position: newPos, money: newMoney, consecutiveDoubles: nextDoublesCount } : p
+        idx === turnIndex ? { ...p, position: newPos, money: newMoney, loanDebt: nextLoanDebt, consecutiveDoubles: nextDoublesCount } : p
       );
 
       if (landed.type === 'tax') {
@@ -1760,10 +1836,10 @@ export default function BoardMonopoly3DGame({
   // Turno automático da CPU (só inicia após distribuição das cédulas e início da partida)
   useEffect(() => {
     const active = players[turnIndex];
-    if (!matchStarted || !active || !active.isCpu || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard) return;
+    if (!matchStarted || !active || !active.isCpu || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
     const t = window.setTimeout(() => handleRollDice(), 1800);
     return () => window.clearTimeout(t);
-  }, [matchStarted, turnIndex, players, rolling, winner, pendingBuyTile, pendingUpgradeTile, pendingChanceCard]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [matchStarted, turnIndex, players, rolling, winner, pendingBuyTile, pendingUpgradeTile, pendingChanceCard, pendingDebt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleBuyProperty = (buy: boolean) => {
     if (!pendingBuyTile) return;
@@ -1832,6 +1908,46 @@ export default function BoardMonopoly3DGame({
     setPlayers(nextPlayers);
   };
 
+  const handleTakeBankLoan = (amount: number) => {
+    const myIdx = players.findIndex(p => p.id === userData.uid);
+    if (myIdx < 0) return;
+    const me = players[myIdx];
+    const withInterest = Math.round(amount * 1.25);
+    if ((me.loanDebt || 0) + withInterest > 1250) return;
+    setPlayers(prev =>
+      prev.map((p, idx) =>
+        idx === myIdx ? { ...p, money: p.money + amount, loanDebt: (p.loanDebt || 0) + withInterest } : p
+      )
+    );
+    pushLog(`${me.name} pegou empréstimo de $${amount} no Banco (dívida +$${withInterest} c/ 25% juros).`);
+  };
+
+  const handleRepayBankLoan = (payAmount: number) => {
+    const myIdx = players.findIndex(p => p.id === userData.uid);
+    if (myIdx < 0) return;
+    const me = players[myIdx];
+    const actual = Math.min(payAmount, me.loanDebt || 0, Math.max(0, me.money));
+    if (actual <= 0) return;
+    setPlayers(prev =>
+      prev.map((p, idx) =>
+        idx === myIdx ? { ...p, money: p.money - actual, loanDebt: (p.loanDebt || 0) - actual } : p
+      )
+    );
+    pushLog(`${me.name} pagou $${actual} do empréstimo ao Banco!`);
+  };
+
+  const handleResolvePendingDebt = (declareBankrupt = false) => {
+    if (!pendingDebt) return;
+    const { log, dice, keepTurn } = pendingDebt;
+    const myIdx = players.findIndex(p => p.id === userData.uid);
+    let nextPlayers = players.map(p => ({ ...p }));
+    if (declareBankrupt && myIdx >= 0) {
+      nextPlayers[myIdx].bankrupt = true;
+    }
+    setPendingDebt(null);
+    finalizeTurn(tiles, nextPlayers, declareBankrupt ? `${log} — FALIU!` : `${log} (Dívida quitada!)`, dice, declareBankrupt ? false : keepTurn);
+  };
+
   const openRankingModal = async () => {
     setShowRanking(true);
     const list = await fetchBoardRanking(tenantId);
@@ -1889,6 +2005,48 @@ export default function BoardMonopoly3DGame({
     pushLog(`Ordem definida nos dados! ${sortedPlayers[0]?.name} começa jogando.`);
   };
 
+  const handleRestartMatch = () => {
+    hopQueuesRef.current = [[], [], [], []];
+    hopAnimRef.current = [null, null, null, null];
+    chanceDeckRef.current = createShuffledDeck();
+    const initBills: Record<number, number> = {};
+    STARTING_BILL_PACKET.forEach(p => { initBills[p.value] = p.count; });
+    setBillSelection(initBills);
+    setMyBills(initBills);
+    setTiles(INITIAL_TILES.map(t => ({ ...t })));
+    setPlayers(prev =>
+      prev.map(pl => ({
+        ...pl,
+        money: STARTING_MONEY,
+        position: 0,
+        skipTurns: 0,
+        habeasCorpus: 0,
+        consecutiveDoubles: 0,
+        loanDebt: 0,
+        bankrupt: false,
+      }))
+    );
+    setTurnIndex(0);
+    setDiceValues([1, 1]);
+    setRolling(false);
+    setPendingBuyTile(null);
+    setPendingUpgradeTile(null);
+    setPendingChanceCard(null);
+    setPendingDebt(null);
+    setShowBankModal(false);
+    setShowManageProps(false);
+    setShowRanking(false);
+    setWinner(null);
+    setOrderRolls({});
+    setRollingOrder(false);
+    setPreGameStep('bills');
+    setMatchStarted(false);
+    setElapsedMs(0);
+    matchStartRef.current = null;
+    setActionHistory([]);
+    setEventLog('Role os 2 dados 3D para iniciar!');
+  };
+
   const activePlayer = players[turnIndex];
   const isMyTurn = !activePlayer?.isCpu && (!isPvp || activePlayer?.id === userData.uid);
 
@@ -1935,6 +2093,7 @@ export default function BoardMonopoly3DGame({
               <div style={{ fontSize: '0.78rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
                 <Coins size={12} /> {p.money.toLocaleString('pt-BR')} • {owned.length === 1 ? '1 terreno' : `${owned.length} terrenos`}
                 {builtCount > 0 ? <> • <Home size={12} /> {builtCount}</> : null}
+                {(p.loanDebt || 0) > 0 ? <span style={{ color: '#f87171', fontSize: '0.7rem' }}>• 🏦 -${p.loanDebt}</span> : null}
               </div>
             </div>
           );
@@ -2292,6 +2451,141 @@ export default function BoardMonopoly3DGame({
         </div>
       )}
 
+      {/* Modal Banco & Empréstimos (25% juros) */}
+      {showBankModal && (() => {
+        const myIdx = players.findIndex(p => p.id === userData.uid);
+        const me = myIdx >= 0 ? players[myIdx] : players[0];
+        const curDebt = me?.loanDebt || 0;
+        return (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 38, padding: '1rem' }} onClick={() => setShowBankModal(false)}>
+            <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '450px', width: '100%', padding: '1.35rem', border: '1px solid rgba(251,191,36,0.5)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                <h3 style={{ margin: 0, color: '#fbbf24' }}>🏦 Banco & Empréstimos</h3>
+                <button onClick={() => setShowBankModal(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontWeight: 800 }}>✕</button>
+              </div>
+              <p style={{ fontSize: '0.82rem', color: '#cbd5e1', margin: '0 0 0.9rem 0' }}>
+                Precisa de dinheiro para investir ou pagar dívidas? O Banco empresta com <strong>25% de juros</strong> (teto de $1.250 em dívida). Ao passar pelo Início, até $100 são abatidos automaticamente.
+              </p>
+              <div style={{ padding: '0.65rem 0.85rem', borderRadius: '8px', background: 'rgba(15,23,42,0.75)', marginBottom: '0.9rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
+                <span>Saldo atual: <strong style={{ color: '#4ade80' }}>${me?.money.toLocaleString('pt-BR')}</strong></span>
+                <span>Dívida no Banco: <strong style={{ color: curDebt > 0 ? '#f87171' : '#94a3b8' }}>${curDebt}</strong></span>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+                {[200, 400, 600].map(amt => {
+                  const cost = Math.round(amt * 1.25);
+                  const allowed = curDebt + cost <= 1250;
+                  return (
+                    <button
+                      key={amt}
+                      disabled={!allowed}
+                      onClick={() => handleTakeBankLoan(amt)}
+                      className="login-btn"
+                      style={{ flex: 1, minWidth: '115px', padding: '0.55rem', fontSize: '0.78rem', background: allowed ? 'rgba(251,191,36,0.2)' : 'rgba(255,255,255,0.06)', border: '1px solid rgba(251,191,36,0.45)', color: allowed ? '#fde047' : '#64748b', cursor: allowed ? 'pointer' : 'not-allowed' }}
+                    >
+                      +${amt} <span style={{ display: 'block', fontSize: '0.66rem', opacity: 0.85 }}>(dívida +${cost})</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {curDebt > 0 && (me?.money || 0) > 0 && (
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button onClick={() => handleRepayBankLoan(100)} className="login-btn" style={{ flex: 1, padding: '0.5rem', fontSize: '0.78rem', background: 'rgba(34,197,94,0.2)', border: '1px solid rgba(34,197,94,0.45)', color: '#86efac' }}>
+                    Amortizar $100
+                  </button>
+                  <button onClick={() => handleRepayBankLoan(curDebt)} className="login-btn" style={{ flex: 1, padding: '0.5rem', fontSize: '0.78rem', background: '#22c55e', color: '#000', fontWeight: 800, border: 'none' }}>
+                    Quitar Tudo (${Math.min(curDebt, me?.money || 0)})
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal de Escolha Manual para Quitar Dívida (antes de falir) */}
+      {pendingDebt && (() => {
+        const myIdx = players.findIndex(p => p.id === userData.uid);
+        const me = myIdx >= 0 ? players[myIdx] : players[0];
+        const myProps = tiles.filter(t => t.ownerIndex === myIdx);
+        const curDebt = me?.loanDebt || 0;
+        const canRecover = (me?.money || 0) >= 0;
+        const canLoanMore = curDebt + 250 <= 1250;
+        return (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 42, padding: '1rem' }}>
+            <div className="glass-panel" style={{ maxWidth: '520px', width: '100%', padding: '1.35rem', border: '2px solid #ef4444', maxHeight: '90vh', overflowY: 'auto' }}>
+              <h3 style={{ margin: '0 0 0.35rem 0', color: '#f87171' }}>⚠️ Saldo Negativo: ${me?.money}</h3>
+              <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.84rem', color: '#cbd5e1' }}>
+                Escolha qual posse/imóvel deseja vender ao banco ou faça um empréstimo com juros (25%) para quitar sua dívida e evitar a falência:
+              </p>
+
+              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.85rem', flexWrap: 'wrap' }}>
+                {[200, 400].map(amt => {
+                  const cost = Math.round(amt * 1.25);
+                  const ok = curDebt + cost <= 1250;
+                  return (
+                    <button
+                      key={amt}
+                      disabled={!ok}
+                      onClick={() => handleTakeBankLoan(amt)}
+                      className="login-btn"
+                      style={{ flex: 1, padding: '0.5rem', fontSize: '0.78rem', background: ok ? 'rgba(251,191,36,0.2)' : 'rgba(255,255,255,0.06)', border: '1px solid rgba(251,191,36,0.45)', color: ok ? '#fde047' : '#64748b' }}
+                    >
+                      🏦 Empréstimo +${amt} (dívida +${cost})
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', maxHeight: '240px', overflowY: 'auto', marginBottom: '1rem' }}>
+                {myProps.length === 0 ? (
+                  <p style={{ color: '#94a3b8', fontSize: '0.82rem', margin: 0 }}>Você não possui mais terrenos para vender.</p>
+                ) : (
+                  myProps.map(t => (
+                    <div key={t.index} style={{ padding: '0.55rem 0.75rem', borderRadius: '8px', background: 'rgba(255,255,255,0.04)', borderLeft: `4px solid ${t.color}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                      <div>
+                        <div style={{ fontWeight: 'bold', fontSize: '0.85rem' }}>{t.name}</div>
+                        <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                          {t.type === 'company' ? 'Companhia' : getBuildingLabel(t.houses)}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleSellPropertyToBank(t.index)}
+                        className="login-btn"
+                        style={{ padding: '0.35rem 0.65rem', fontSize: '0.74rem', background: 'rgba(239,68,68,0.22)', border: '1px solid rgba(239,68,68,0.5)', color: '#fca5a5' }}
+                      >
+                        {(t.houses || 0) > 0
+                          ? `Vender Imóvel (+$${Math.round(getBuildCost(t) * 0.5)})`
+                          : `Vender Posse (+$${Math.round((t.price || 100) * 0.75)})`}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.6rem' }}>
+                {!canRecover && myProps.length === 0 && !canLoanMore && (
+                  <button
+                    onClick={() => handleResolvePendingDebt(true)}
+                    className="login-btn"
+                    style={{ flex: 1, padding: '0.7rem', background: '#ef4444', color: '#fff', fontWeight: 800, border: 'none' }}
+                  >
+                    💀 Declarar Falência
+                  </button>
+                )}
+                <button
+                  disabled={!canRecover}
+                  onClick={() => handleResolvePendingDebt(false)}
+                  className="login-btn"
+                  style={{ flex: 1, padding: '0.7rem', background: canRecover ? '#22c55e' : 'rgba(255,255,255,0.1)', color: canRecover ? '#000' : '#94a3b8', fontWeight: 800, border: 'none', cursor: canRecover ? 'pointer' : 'not-allowed' }}
+                >
+                  ✅ Quitar Dívida e Continuar
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Modal Suas Cartas de Título de Posse (Visualizar & Vender ao Banco) */}
       {showManageProps && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 35, padding: '1rem' }} onClick={() => setShowManageProps(false)}>
@@ -2373,7 +2667,7 @@ export default function BoardMonopoly3DGame({
             🃏 Pegar Carta do Tabuleiro
           </button>
         )}
-        {matchStarted && !winner && isMyTurn && !pendingBuyTile && !pendingUpgradeTile && !pendingChanceCard && (
+        {matchStarted && !winner && isMyTurn && !pendingBuyTile && !pendingUpgradeTile && !pendingChanceCard && !pendingDebt && (
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
             {activePlayer.skipTurns > 0 && (
               <>
@@ -2404,11 +2698,27 @@ export default function BoardMonopoly3DGame({
             >
               🏠 Cartas de Posse
             </button>
+            <button
+              onClick={() => setShowBankModal(true)}
+              className="login-btn"
+              style={{ padding: '0.65rem 1rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.45)', color: '#fde047', fontWeight: 'bold' }}
+            >
+              🏦 Banco
+            </button>
           </div>
         )}
         {winner && (
-          <div style={{ padding: '0.75rem 1.5rem', borderRadius: '999px', background: '#fbbf24', color: '#000', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Trophy size={18} /> Vitória de {winner.name}!
+          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
+            <div style={{ padding: '0.75rem 1.5rem', borderRadius: '999px', background: '#fbbf24', color: '#000', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Trophy size={18} /> Vitória de {winner.name}!
+            </div>
+            <button
+              onClick={handleRestartMatch}
+              className="login-btn"
+              style={{ padding: '0.75rem 1.45rem', borderRadius: '999px', background: 'linear-gradient(135deg, #22c55e, #15803d)', color: '#fff', fontWeight: 800, border: 'none', display: 'flex', alignItems: 'center', gap: '0.45rem', boxShadow: '0 6px 20px rgba(34,197,94,0.35)' }}
+            >
+              <RotateCcw size={17} /> Reiniciar Jogo
+            </button>
           </div>
         )}
       </div>
