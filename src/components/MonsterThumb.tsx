@@ -5,6 +5,7 @@ import * as THREE from 'skinview3d/node_modules/three';
 import { GLTFLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import { PlayerObject } from 'skinview3d';
 import { applyEnvironment, tuneMaterialsForEnv, applyTextureAnisotropy } from '../lib/studioEnv';
+import { generateMinecraftSkinUrl } from '../lib/SkinGenerator';
 
 /**
  * Miniatura 3D do monstro usando UM ÚNICO contexto WebGL compartilhado.
@@ -82,8 +83,14 @@ function blockFallback() {
   return g;
 }
 
-async function buildThumb(opts: { modelUrl?: string; skinUrl?: string; slim?: boolean; rotY?: number; zoom?: number }): Promise<string> {
+async function buildThumb(opts: { modelUrl?: string; skinUrl?: string; avatarConfig?: any; slim?: boolean; rotY?: number; zoom?: number }): Promise<string> {
   ensureRenderer();
+  let effectiveSkinUrl = opts.skinUrl;
+  if (!opts.modelUrl && !effectiveSkinUrl && opts.avatarConfig) {
+    try {
+      effectiveSkinUrl = await generateMinecraftSkinUrl(opts.avatarConfig);
+    } catch { /* cai para fallback */ }
+  }
   // 1) .glb → modelo 3D real
   if (opts.modelUrl) {
     try {
@@ -114,13 +121,13 @@ async function buildThumb(opts: { modelUrl?: string; skinUrl?: string; slim?: bo
     } catch { /* cai para skin/bloco */ }
   }
   // 2) skin (avatar bloco) → PlayerObject com a skin
-  if (opts.skinUrl) {
+  if (effectiveSkinUrl) {
     try {
       const po: any = new PlayerObject();
       po.skin.modelType = opts.slim ? 'slim' : 'default';
       const tl = new THREE.TextureLoader();
       if (tl.setCrossOrigin) tl.setCrossOrigin('anonymous');
-      const tex: any = await new Promise((res, rej) => tl.load(opts.skinUrl as string, res, undefined, rej));
+      const tex: any = await new Promise((res, rej) => tl.load(effectiveSkinUrl as string, res, undefined, rej));
       if (tex) { tex.colorSpace = (THREE as any).SRGBColorSpace; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; po.skin.map = tex; }
       return renderObject(po, opts.rotY, opts.zoom, false);
     } catch { /* cai para o bloco genérico */ }
@@ -148,6 +155,7 @@ interface MonsterThumbProps {
   thumbKey: string;
   modelUrl?: string;
   skinUrl?: string;
+  avatarConfig?: any;
   slim?: boolean;
   rotY?: number;
   zoom?: number;
@@ -155,7 +163,7 @@ interface MonsterThumbProps {
   fallbackIcon?: any;
 }
 
-export default function MonsterThumb({ thumbKey, modelUrl, skinUrl, slim, rotY, zoom, size = 56, fallbackIcon }: MonsterThumbProps) {
+export default function MonsterThumb({ thumbKey, modelUrl, skinUrl, avatarConfig, slim, rotY, zoom, size = 56, fallbackIcon }: MonsterThumbProps) {
   const [url, setUrl] = useState<string | null>(thumbCache.has(thumbKey) ? thumbCache.get(thumbKey)! : null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -163,7 +171,7 @@ export default function MonsterThumb({ thumbKey, modelUrl, skinUrl, slim, rotY, 
     const cached = thumbCache.get(thumbKey);
     if (cached !== undefined) { setUrl(cached); return; }
     setUrl(null); setErr(null);
-    getOrBuild(thumbKey, { modelUrl, skinUrl, slim, rotY, zoom })
+    getOrBuild(thumbKey, { modelUrl, skinUrl, avatarConfig, slim, rotY, zoom })
       .then((u) => { if (!alive) return; if (u) setUrl(u); else setErr('render vazio'); })
       .catch((e) => { if (alive) setErr(String((e && (e as any).message) || e)); });
     return () => { alive = false; };

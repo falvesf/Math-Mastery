@@ -1325,6 +1325,122 @@ export default function BoardMonopoly3DGame({
     return pts;
   };
 
+  const startAmbulanceSiren = (): (() => void) | undefined => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return undefined;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const masterGain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = 660;
+      masterGain.gain.value = 0.07;
+      osc.connect(masterGain);
+      masterGain.connect(ctx.destination);
+      osc.start();
+      let high = false;
+      const iv = window.setInterval(() => {
+        high = !high;
+        try { osc.frequency.setValueAtTime(high ? 880 : 660, ctx.currentTime); } catch { /* noop */ }
+      }, 340);
+      return () => {
+        window.clearInterval(iv);
+        try {
+          masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.04);
+          window.setTimeout(() => {
+            try { osc.stop(); ctx.close(); } catch { /* noop */ }
+          }, 90);
+        } catch { /* noop */ }
+      };
+    } catch {
+      return undefined;
+    }
+  };
+
+  const buildAmbulance3D = () => {
+    const amb = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(1.02, 0.56, 1.8),
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.3 })
+    );
+    body.position.y = 0.42;
+    const redMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35 });
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.12, 0.42), redMat);
+    crossH.position.set(0, 0.46, -0.15);
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.34, 0.14), redMat);
+    crossV.position.set(0, 0.46, -0.15);
+    const roofCrossH = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.14), redMat);
+    roofCrossH.position.set(0, 0.72, -0.15);
+    const roofCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.42), redMat);
+    roofCrossV.position.set(0, 0.72, -0.15);
+    const windshield = new THREE.Mesh(
+      new THREE.BoxGeometry(0.86, 0.24, 0.08),
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.2 })
+    );
+    windshield.position.set(0, 0.52, 0.88);
+    const wheelGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.12, 12);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.8 });
+    [[-0.5, 0.16, 0.55], [0.5, 0.16, 0.55], [-0.5, 0.16, -0.55], [0.5, 0.16, -0.55]].forEach(([wx, wy, wz]) => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(wx, wy, wz);
+      amb.add(w);
+    });
+    const lightA = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.1, 0.14),
+      new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 1.5 })
+    );
+    lightA.position.set(-0.18, 0.76, 0.45);
+    const lightB = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.1, 0.14),
+      new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 1.2 })
+    );
+    lightB.position.set(0.18, 0.76, 0.45);
+    amb.add(body, crossH, crossV, roofCrossH, roofCrossV, windshield, lightA, lightB);
+    return { amb, lightA, lightB };
+  };
+
+  const ambulanceAnimRef = useRef<{
+    playerIdx: number;
+    phase: 'kneel_cry' | 'collapse' | 'to_player' | 'to_start';
+    timer: number;
+    waypoints: THREE.Vector3[];
+    toStartWaypoints: THREE.Vector3[];
+    segIdx: number;
+    segElapsed: number;
+    segDuration: number;
+    ambGroup?: THREE.Group;
+    lightA?: THREE.Mesh;
+    lightB?: THREE.Mesh;
+    stopSiren?: () => void;
+  } | null>(null);
+  const prevBankruptRef = useRef<boolean[]>([]);
+
+  const startBankruptcyAmbulance = (playerIdx: number, tileIdx: number) => {
+    const totalTiles = tilesRef.current.length;
+    const toPlayer = buildShortestTilePath(0, tileIdx, totalTiles);
+    const toStart = buildShortestTilePath(tileIdx, 0, totalTiles);
+    if (ambulanceAnimRef.current?.ambGroup && sceneRef.current) {
+      sceneRef.current.remove(ambulanceAnimRef.current.ambGroup);
+      ambulanceAnimRef.current.stopSiren?.();
+    }
+    const rig = rigsRef.current[playerIdx];
+    if (rig) {
+      rig.group.visible = true;
+      rig.state = 'stunned';
+    }
+    ambulanceAnimRef.current = {
+      playerIdx,
+      phase: 'kneel_cry',
+      timer: 0,
+      waypoints: toPlayer.length > 1 ? toPlayer : [getTileWorldPos(0), getTileWorldPos(tileIdx)],
+      toStartWaypoints: toStart.length > 1 ? toStart : [getTileWorldPos(tileIdx), getTileWorldPos(0)],
+      segIdx: 0,
+      segElapsed: 0,
+      segDuration: 0.085,
+    };
+  };
+
   const startPoliceEscort = (playerIdx: number, fromTile: number, onComplete: () => void) => {
     const scene = sceneRef.current;
     const totalTiles = tilesRef.current.length;
@@ -1799,12 +1915,103 @@ export default function BoardMonopoly3DGame({
             }
           }
         } else {
-          if (celebrationRef.current?.winnerIdx !== idx && escortAnimRef.current?.playerIdx !== idx) {
+          if (celebrationRef.current?.winnerIdx !== idx && escortAnimRef.current?.playerIdx !== idx && ambulanceAnimRef.current?.playerIdx !== idx) {
             rig.group.position.lerp(rig.basePosition, Math.min(1, dt * 8));
           }
-          updateAvatarRigAnimation(rig, rigDt, rigElapsed);
+          if (ambulanceAnimRef.current?.playerIdx !== idx) {
+            updateAvatarRigAnimation(rig, rigDt, rigElapsed);
+          }
         }
       });
+
+      // Animação dramática de falência + resgate pela ambulância (a partir do Início, ida e volta pela melhor rota)
+      const amb = ambulanceAnimRef.current;
+      if (amb) {
+        const wRig = rigsRef.current[amb.playerIdx];
+        amb.timer += rawDt;
+        if (amb.phase === 'kneel_cry') {
+          if (wRig) {
+            wRig.group.visible = true;
+            const p = Math.min(1, amb.timer / 2.2);
+            wRig.group.position.y = 0.1 - p * 0.28;
+            if (wRig.head) {
+              wRig.head.rotation.x = p * 0.55;
+              wRig.head.rotation.y = Math.sin(amb.timer * 10) * 0.45;
+            }
+            if (wRig.leftArm) wRig.leftArm.rotation.x = -p * 1.1;
+            if (wRig.rightArm) wRig.rightArm.rotation.x = -p * 1.1;
+          }
+          if (amb.timer >= 2.4) {
+            amb.phase = 'collapse';
+            amb.timer = 0;
+          }
+        } else if (amb.phase === 'collapse') {
+          if (wRig) {
+            const p = Math.min(1, amb.timer / 0.9);
+            wRig.group.rotation.x = -p * (Math.PI / 2);
+            wRig.group.position.y = 0.22;
+            if (wRig.head) wRig.head.rotation.set(0, 0, 0);
+          }
+          if (amb.timer >= 1.25) {
+            const { amb: ambObj, lightA, lightB } = buildAmbulance3D();
+            ambObj.position.copy(amb.waypoints[0]);
+            scene.add(ambObj);
+            amb.ambGroup = ambObj;
+            amb.lightA = lightA;
+            amb.lightB = lightB;
+            amb.stopSiren = startAmbulanceSiren();
+            amb.segIdx = 0;
+            amb.segElapsed = 0;
+            amb.phase = 'to_player';
+          }
+        } else if (amb.phase === 'to_player' || amb.phase === 'to_start') {
+          const pts = amb.phase === 'to_player' ? amb.waypoints : amb.toStartWaypoints;
+          amb.segElapsed += rawDt;
+          while (amb.segElapsed >= amb.segDuration && amb.segIdx < pts.length - 1) {
+            amb.segElapsed -= amb.segDuration;
+            amb.segIdx += 1;
+          }
+          if (amb.ambGroup) {
+            const blink = Math.sin(clock.elapsedTime * 20) > 0;
+            if (amb.lightA) (amb.lightA.material as THREE.MeshStandardMaterial).emissiveIntensity = blink ? 2.5 : 0.2;
+            if (amb.lightB) (amb.lightB.material as THREE.MeshStandardMaterial).emissiveIntensity = blink ? 0.2 : 2.5;
+          }
+          if (amb.segIdx >= pts.length - 1) {
+            if (amb.phase === 'to_player') {
+              if (wRig) {
+                wRig.group.visible = false;
+                wRig.group.rotation.x = 0;
+                if (wRig.head) wRig.head.rotation.set(0, 0, 0);
+                if (wRig.leftArm) wRig.leftArm.rotation.x = 0;
+                if (wRig.rightArm) wRig.rightArm.rotation.x = 0;
+              }
+              amb.segIdx = 0;
+              amb.segElapsed = 0;
+              amb.phase = 'to_start';
+            } else {
+              if (amb.ambGroup) {
+                scene.remove(amb.ambGroup);
+                amb.ambGroup.traverse((obj: any) => {
+                  if (obj.geometry) obj.geometry.dispose?.();
+                  if (obj.material) obj.material.dispose?.();
+                });
+              }
+              amb.stopSiren?.();
+              ambulanceAnimRef.current = null;
+            }
+          } else if (amb.ambGroup) {
+            const pA = pts[amb.segIdx];
+            const pB = pts[amb.segIdx + 1];
+            const t = Math.min(1, amb.segElapsed / amb.segDuration);
+            amb.ambGroup.position.lerpVectors(pA, pB, t);
+            const dx = pB.x - pA.x;
+            const dz = pB.z - pA.z;
+            if (Math.hypot(dx, dz) > 0.01) {
+              amb.ambGroup.rotation.y = Math.atan2(dx, dz);
+            }
+          }
+        }
+      }
 
       // Animação da viatura policial (reverso até a Prisão) ou corrida rápida até o Início
       const esc = escortAnimRef.current;
@@ -2056,6 +2263,7 @@ export default function BoardMonopoly3DGame({
     return () => {
       disposed = true;
       stopPoliceSiren();
+      ambulanceAnimRef.current?.stopSiren?.();
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
@@ -2071,15 +2279,22 @@ export default function BoardMonopoly3DGame({
   useEffect(() => {
     const offsets = PAWN_OFFSETS;
     players.forEach((p, idx) => {
+      const wasBankrupt = prevBankruptRef.current[idx] || false;
+      if (p.bankrupt && !wasBankrupt) {
+        startBankruptcyAmbulance(idx, p.position);
+      }
       const rig = rigsRef.current[idx];
       if (!rig) return;
-      rig.group.visible = !p.bankrupt;
-      if (escortAnimRef.current || celebrationRef.current || rollingRef.current || hopAnimRef.current[idx] || (hopQueuesRef.current[idx]?.length || 0) > 0) {
+      if (ambulanceAnimRef.current?.playerIdx !== idx) {
+        rig.group.visible = !p.bankrupt;
+      }
+      if (ambulanceAnimRef.current?.playerIdx === idx || escortAnimRef.current || celebrationRef.current || rollingRef.current || hopAnimRef.current[idx] || (hopQueuesRef.current[idx]?.length || 0) > 0) {
         return;
       }
       const pos = getTileWorldPos(p.position);
       rig.basePosition.set(pos.x + offsets[idx][0], 0.1, pos.z + offsets[idx][1]);
     });
+    prevBankruptRef.current = players.map(p => p.bankrupt);
 
     const hg = housesGroupRef.current;
     if (hg) {
@@ -2414,8 +2629,9 @@ export default function BoardMonopoly3DGame({
         setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'sad', until: Date.now() + 2600 } }));
         if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
       } else if (landed.index === GOTO_JAIL_TILE_INDEX) {
-        nextPlayers[turnIndex] = { ...nextPlayers[turnIndex], position: JAIL_TILE_INDEX, skipTurns: 3, jailCount: (nextPlayers[turnIndex].jailCount || 0) + 1, consecutiveDoubles: 0 };
-        log += `🚓 Viatura levou para a Prisão!`;
+        const nextJail = (nextPlayers[turnIndex].jailCount || 0) + 1;
+        nextPlayers[turnIndex] = { ...nextPlayers[turnIndex], position: JAIL_TILE_INDEX, skipTurns: nextJail, jailCount: nextJail, consecutiveDoubles: 0 };
+        log += `🚓 Viatura levou para a Prisão (${nextJail} ${nextJail === 1 ? 'rodada' : 'rodadas'})!`;
         setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'sad', until: Date.now() + 2600 } }));
         setEventLog(`🚓 ${mover.name} foi pego pela viatura e está indo para a Prisão!`);
         startPoliceEscort(turnIndex, newPos, () => {
@@ -2546,14 +2762,13 @@ export default function BoardMonopoly3DGame({
           finalizeTurn(tilesRef.current, updated, `${activePlayer.name} tirou ${d1}+${d2} (não deu dupla) e continua na Prisão.`, [d1, d2]);
           return;
         }
-        // Saiu por dupla OU completou 3 tentativas e paga fiança progressiva automática
-        const bail = isDoubles ? 0 : getBailCost(activePlayer);
+        // Saiu por dupla OU cumpriu a pena na prisão (sem pagar fiança!)
         const freedPlayers = playersRef.current.map((p, idx) =>
-          idx === turnIndex ? { ...p, skipTurns: 0, money: p.money - bail, consecutiveDoubles: 0 } : p
+          idx === turnIndex ? { ...p, skipTurns: 0, consecutiveDoubles: 0 } : p
         );
         const prefix = isDoubles
           ? `🎉 ${activePlayer.name} tirou dupla (${d1}+${d2}) e saiu da Prisão`
-          : `💰 ${activePlayer.name} pagou $${bail} de fiança após 3 rodadas e saiu da Prisão (${d1}+${d2})`;
+          : `🕊️ ${activePlayer.name} cumpriu sua pena na Prisão e saiu livre (${d1}+${d2})`;
         setEventLog(`${prefix}! Avançando ${total} casas...`);
         const pawnOffsets = PAWN_OFFSETS;
         const steps: { target: THREE.Vector3; onReach?: () => void }[] = [];
@@ -2580,9 +2795,11 @@ export default function BoardMonopoly3DGame({
     if (nextDoublesCount >= 3) {
       scheduleGameTimer(() => {
         setRolling(false);
-        const updated = playersRef.current.map((p, idx) =>
-          idx === turnIndex ? { ...p, position: JAIL_TILE_INDEX, skipTurns: 3, jailCount: (p.jailCount || 0) + 1, consecutiveDoubles: 0 } : p
-        );
+        const updated = playersRef.current.map((p, idx) => {
+          if (idx !== turnIndex) return p;
+          const nextJail = (p.jailCount || 0) + 1;
+          return { ...p, position: JAIL_TILE_INDEX, skipTurns: nextJail, jailCount: nextJail, consecutiveDoubles: 0 };
+        });
         setEventLog(`🚓 ${activePlayer.name} tirou 3 duplas seguidas e foi escoltado pela viatura até a Prisão!`);
         startPoliceEscort(turnIndex, activePlayer.position, () => {
           finalizeTurn(tilesRef.current, updated, `🚨 ${activePlayer.name} tirou 3 duplas seguidas (${d1}+${d2}) e foi para a Prisão!`, [d1, d2]);
@@ -2626,9 +2843,10 @@ export default function BoardMonopoly3DGame({
     } else if (card.kind === 'habeas') {
       pl.habeasCorpus = (pl.habeasCorpus || 0) + 1;
     } else if (card.kind === 'jail') {
+      const nextJail = (pl.jailCount || 0) + 1;
       pl.position = JAIL_TILE_INDEX;
-      pl.skipTurns = 3;
-      pl.jailCount = (pl.jailCount || 0) + 1;
+      pl.skipTurns = nextJail;
+      pl.jailCount = nextJail;
       pl.consecutiveDoubles = 0;
     } else if (card.kind === 'advance_start') {
       pl.position = 0;
@@ -2810,6 +3028,12 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleForfeitMatch = () => {
+    if (ambulanceAnimRef.current?.ambGroup && sceneRef.current) {
+      sceneRef.current.remove(ambulanceAnimRef.current.ambGroup);
+    }
+    ambulanceAnimRef.current?.stopSiren?.();
+    ambulanceAnimRef.current = null;
+    prevBankruptRef.current = [];
     if (escortAnimRef.current?.carGroup && sceneRef.current) {
       sceneRef.current.remove(escortAnimRef.current.carGroup);
     }
@@ -2999,6 +3223,12 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleRestartMatch = () => {
+    if (ambulanceAnimRef.current?.ambGroup && sceneRef.current) {
+      sceneRef.current.remove(ambulanceAnimRef.current.ambGroup);
+    }
+    ambulanceAnimRef.current?.stopSiren?.();
+    ambulanceAnimRef.current = null;
+    prevBankruptRef.current = [];
     if (escortAnimRef.current?.carGroup && sceneRef.current) {
       sceneRef.current.remove(escortAnimRef.current.carGroup);
     }
@@ -3051,6 +3281,10 @@ export default function BoardMonopoly3DGame({
       const rig = rigsRef.current[origIdx] || null;
       if (rig) {
         rig.group.visible = true;
+        rig.group.rotation.set(0, 0, 0);
+        if (rig.head) rig.head.rotation.set(0, 0, 0);
+        if (rig.leftArm) rig.leftArm.rotation.x = 0;
+        if (rig.rightArm) rig.rightArm.rotation.x = 0;
         rig.state = 'idle';
         rig.stateTimer = 0;
         rig.basePosition.set(startPos.x + pawnOffsets[newIdx][0], 0.1, startPos.z + pawnOffsets[newIdx][1]);
@@ -3189,7 +3423,9 @@ export default function BoardMonopoly3DGame({
       <div style={{ position: 'fixed', left: '16px', top: '72px', display: 'flex', flexDirection: 'column', gap: '0.45rem', zIndex: 10, maxWidth: '275px' }}>
         {players.map((p, idx) => {
           const owned = tiles.filter(t => t.ownerIndex === idx);
-          const builtCount = owned.reduce((acc, t) => acc + (t.houses || 0), 0);
+          const ownedProps = owned.filter(t => t.type === 'property');
+          const ownedCompanies = owned.filter(t => t.type === 'company');
+          const builtCount = ownedProps.reduce((acc, t) => acc + (t.houses || 0), 0);
           const timed = playerMoods[p.id];
           const activeTimed = timed && timed.until > Date.now() ? timed.mood : null;
           const mood: FaceMood = p.bankrupt
@@ -3213,7 +3449,12 @@ export default function BoardMonopoly3DGame({
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name} {p.bankrupt ? '(Faliu)' : ''}</span>
                 </div>
                 <div style={{ fontSize: '0.74rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.28rem', flexWrap: 'wrap', marginTop: '2px' }}>
-                  <Coins size={11} /> {p.money.toLocaleString('pt-BR')} • {owned.length === 1 ? '1 terreno' : `${owned.length} terrenos`}
+                  {ownedCompanies.length > 0 && (
+                    <span title={ownedCompanies.map(c => c.name).join(', ')} style={{ fontSize: '0.8rem' }}>
+                      {ownedCompanies.map(c => c.icon).join(' ')} •
+                    </span>
+                  )}
+                  <Coins size={11} /> {p.money.toLocaleString('pt-BR')} • {ownedProps.length === 1 ? '1 terreno' : `${ownedProps.length} terrenos`}
                   {builtCount > 0 ? <> • <Home size={11} /> {builtCount}</> : null}
                   {(p.loanDebt || 0) > 0 ? <span style={{ color: '#f87171', fontSize: '0.68rem' }}>• 🏦 -${p.loanDebt}</span> : null}
                 </div>
