@@ -1095,31 +1095,39 @@ export default function BoardMonopoly3DGame({
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<BoardRankingEntry[]>([]);
   const [playerMoods, setPlayerMoods] = useState<Record<string, { mood: 'happy' | 'sad'; until: number }>>({});
-  const prevSnapRef = useRef<{ money: number; skipTurns: number; props: number }[]>([]);
+  const prevSnapRef = useRef<{ money: number; skipTurns: number; props: number; buildings: number }[]>([]);
   const chanceDeckRef = useRef<ChanceCard[]>(createShuffledDeck());
 
   useEffect(() => {
     const now = Date.now();
     const updates: Record<string, { mood: 'happy' | 'sad'; until: number }> = {};
-    const curSnap = players.map((pl, idx) => ({
-      money: pl.money,
-      skipTurns: pl.skipTurns,
-      props: tiles.filter(t => t.ownerIndex === idx).length,
-    }));
+    const curSnap = players.map((pl, idx) => {
+      const owned = tiles.filter(t => t.ownerIndex === idx);
+      return {
+        money: pl.money,
+        skipTurns: pl.skipTurns,
+        props: owned.length,
+        buildings: owned.reduce((acc, t) => acc + (t.houses || 0), 0),
+      };
+    });
 
     if (matchStarted && prevSnapRef.current.length === players.length) {
       players.forEach((pl, idx) => {
         const prev = prevSnapRef.current[idx];
         const cur = curSnap[idx];
         if (!prev) return;
-        if (cur.skipTurns > prev.skipTurns || cur.money < prev.money - 10) {
-          // Comprou terreno/imóvel não é tristeza — só é tristeza se perdeu dinheiro sem ganhar posse!
-          if (cur.props > prev.props) {
-            updates[pl.id] = { mood: 'happy', until: now + 2600 };
-          } else {
-            updates[pl.id] = { mood: 'sad', until: now + 2600 };
-          }
-        } else if (cur.money > prev.money || cur.props > prev.props) {
+        const gainedAsset = cur.props > prev.props || cur.buildings > prev.buildings;
+        const lostAsset = cur.props < prev.props || cur.buildings < prev.buildings;
+        if (lostAsset) {
+          // Vender posse/imóvel para pagar dívida deixa o personagem triste/atordoado
+          updates[pl.id] = { mood: 'sad', until: now + 2600 };
+          if (rigsRef.current[idx]) triggerAvatarState(rigsRef.current[idx], 'stunned', 1.2);
+        } else if (gainedAsset) {
+          // Adquirir terreno, companhia ou construção deixa feliz, mesmo com o gasto!
+          updates[pl.id] = { mood: 'happy', until: now + 2600 };
+        } else if (cur.skipTurns > prev.skipTurns || cur.money < prev.money - 10) {
+          updates[pl.id] = { mood: 'sad', until: now + 2600 };
+        } else if (cur.money > prev.money) {
           updates[pl.id] = { mood: 'happy', until: now + 2600 };
         }
         const moneyDelta = cur.money - prev.money;
