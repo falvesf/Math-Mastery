@@ -1014,6 +1014,8 @@ export default function BoardMonopoly3DGame({
   });
   const [orderRolls, setOrderRolls] = useState<Record<string, { d1: number; d2: number; total: number }>>({});
   const [rollingOrder, setRollingOrder] = useState(false);
+  const [randomizingOpponents, setRandomizingOpponents] = useState(false);
+  const sceneRef = useRef<THREE.Scene | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [gameSpeed, setGameSpeed] = useState<0 | 1 | 2 | 3>(1);
   const gameSpeedRef = useRef<0 | 1 | 2 | 3>(1);
@@ -1150,6 +1152,7 @@ export default function BoardMonopoly3DGame({
     if (!el) return;
 
     const scene = new THREE.Scene();
+    sceneRef.current = scene;
     scene.background = new THREE.Color('#09131c');
 
     const camera = new THREE.PerspectiveCamera(45, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 100);
@@ -1805,7 +1808,7 @@ export default function BoardMonopoly3DGame({
             return;
           } else if (mover.isCpu && newMoney >= (landed.price || 0)) {
             const remainingAfterBuy = newMoney - (landed.price || 0);
-            const cpuWantsToBuy = remainingAfterBuy >= 60 || ((landed.price || 0) <= 150 && Math.random() < 0.7);
+            const cpuWantsToBuy = remainingAfterBuy >= 120 ? Math.random() < 0.78 : Math.random() < 0.45;
             if (cpuWantsToBuy) {
               newMoney -= landed.price || 0;
               nextTiles[newPos] = { ...landed, ownerIndex: turnIndex, houses: 0 };
@@ -1844,7 +1847,7 @@ export default function BoardMonopoly3DGame({
               setPendingUpgradeTile(landed);
               setEventLog(`${log} Revisitou ${landed.name} (${getBuildingLabel(curLevel)}). Deseja construir ${getBuildingLabel(curLevel + 1)}?`);
               return;
-            } else if (newMoney >= bCost + 180 && Math.random() < 0.8) {
+            } else if (newMoney >= bCost + 240 && Math.random() < 0.55) {
               newMoney -= bCost;
               nextTiles[newPos] = { ...landed, houses: curLevel + 1 };
               log += `Expandiu ${landed.name} para ${getBuildingLabel(curLevel + 1)} (-${bCost})!`;
@@ -2116,6 +2119,37 @@ export default function BoardMonopoly3DGame({
     pushLog(`${me.name} pagou $${actual} do empréstimo ao Banco!`);
   };
 
+  const handleForfeitMatch = () => {
+    pendingTimersRef.current = [];
+    setRolling(false);
+    setPendingBuyTile(null);
+    setPendingUpgradeTile(null);
+    setPendingChanceCard(null);
+    setPendingDebt(null);
+    setShowBankModal(false);
+    setShowManageProps(false);
+    const curPlayers = playersRef.current;
+    const curTiles = tilesRef.current;
+    const myIdx = curPlayers.findIndex(p => p.id === userData.uid);
+    const nextPlayers = curPlayers.map((p, idx) => (idx === myIdx ? { ...p, bankrupt: true } : p));
+    const nextTiles = curTiles.map(t => (t.ownerIndex === myIdx ? { ...t, ownerIndex: null, houses: 0 } : t));
+    tilesRef.current = nextTiles;
+    playersRef.current = nextPlayers;
+    setTiles(nextTiles);
+    setPlayers(nextPlayers);
+
+    const others = nextPlayers.filter(p => !p.bankrupt);
+    const champ =
+      others.sort((a, b) => b.money - a.money)[0] ||
+      nextPlayers.find(p => p.id !== userData.uid) ||
+      nextPlayers[0];
+    const finalMs = matchStartRef.current ? Date.now() - matchStartRef.current : elapsedMs;
+    setElapsedMs(finalMs);
+    setWinner(champ);
+    pushLog(`${formatAvatarDisplayName(userData)} desistiu da partida. ${champ.name} venceu!`);
+    onQuestComplete?.(false, 0);
+  };
+
   const handleResolvePendingDebt = (declareBankrupt = false) => {
     if (!pendingDebt) return;
     const { log, dice, keepTurn } = pendingDebt;
@@ -2144,6 +2178,46 @@ export default function BoardMonopoly3DGame({
   };
 
   const chosenBillTotal = Object.entries(billSelection).reduce((sum, [val, cnt]) => sum + Number(val) * cnt, 0);
+
+  const handleRandomizeOpponents = async () => {
+    if (isPvp || randomizingOpponents || rollingOrder) return;
+    setRandomizingOpponents(true);
+    setOrderRolls({});
+    try {
+      const monsters = await fetchMissionOrRandomMonsters(null, clampedCount - 1);
+      setPlayers(prev =>
+        prev.map((pl, idx) =>
+          idx > 0 && monsters[idx - 1]
+            ? { ...pl, name: monsters[idx - 1].name, avatarConfig: monsters[idx - 1].config }
+            : pl
+        )
+      );
+      const scene = sceneRef.current;
+      if (scene) {
+        const startPos = getTileWorldPos(0);
+        const pawnOffsets = [
+          [-0.32, -0.32],
+          [0.32, -0.32],
+          [-0.32, 0.32],
+          [0.32, 0.32],
+        ];
+        for (let idx = 1; idx < clampedCount; idx++) {
+          const oldRig = rigsRef.current[idx];
+          if (oldRig?.group) scene.remove(oldRig.group);
+          const m = monsters[idx - 1];
+          const rig = m
+            ? await loadMonsterRig(m, 1.1)
+            : buildSingleSceneAvatar({ shirtColor: players[idx]?.shirtColor || '#ef4444', hairColor: '#1e293b' }, 1.1);
+          rig.basePosition.set(startPos.x + pawnOffsets[idx][0], 0.1, startPos.z + pawnOffsets[idx][1]);
+          rig.group.position.copy(rig.basePosition);
+          scene.add(rig.group);
+          rigsRef.current[idx] = rig;
+        }
+      }
+    } finally {
+      setRandomizingOpponents(false);
+    }
+  };
 
   const handleRollTurnOrder = () => {
     if (rollingOrder) return;
@@ -2248,9 +2322,21 @@ export default function BoardMonopoly3DGame({
 
       {/* Barra Superior */}
       <div style={{ position: 'fixed', top: '14px', left: '16px', right: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', zIndex: 10 }}>
-        <button onClick={onExit} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
-          ← Sair
-        </button>
+        <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+          <button onClick={onExit} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
+            ← Sair
+          </button>
+          {matchStarted && !winner && (
+            <button
+              onClick={handleForfeitMatch}
+              title="Desistir da partida atual"
+              className="login-btn"
+              style={{ padding: '0.5rem 0.85rem', background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.45)', color: '#fca5a5', fontWeight: 700 }}
+            >
+              🏳️ Desistir
+            </button>
+          )}
+        </div>
 
         <div style={{ padding: '0.5rem 1.2rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(34,197,94,0.45)', color: '#4ade80', fontWeight: 'bold', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <Building2 size={17} /> Banco Imobiliário 3D • Vez de {activePlayer?.name}
@@ -2595,14 +2681,27 @@ export default function BoardMonopoly3DGame({
                 </div>
 
                 {Object.keys(orderRolls).length < players.length ? (
-                  <button
-                    disabled={rollingOrder}
-                    onClick={handleRollTurnOrder}
-                    className="login-btn"
-                    style={{ width: '100%', padding: '0.8rem', background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#000', fontWeight: 900, fontSize: '1rem', border: 'none' }}
-                  >
-                    {rollingOrder ? '🎲 Rolando dados dos participantes...' : '🎲 Rolar Dados para Definir Ordem!'}
-                  </button>
+                  <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                    {!isPvp && Object.keys(orderRolls).length === 0 && (
+                      <button
+                        type="button"
+                        disabled={rollingOrder || randomizingOpponents}
+                        onClick={handleRandomizeOpponents}
+                        className="login-btn"
+                        style={{ flex: '0 0 auto', padding: '0.8rem 1rem', background: 'rgba(56,189,248,0.18)', border: '1px solid rgba(56,189,248,0.45)', color: '#7dd3fc', fontWeight: 800, fontSize: '0.9rem' }}
+                      >
+                        {randomizingOpponents ? '⏳ Sorteando...' : '🔀 Aleatorizar Oponentes'}
+                      </button>
+                    )}
+                    <button
+                      disabled={rollingOrder || randomizingOpponents}
+                      onClick={handleRollTurnOrder}
+                      className="login-btn"
+                      style={{ flex: 1, minWidth: '220px', padding: '0.8rem', background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#000', fontWeight: 900, fontSize: '1rem', border: 'none' }}
+                    >
+                      {rollingOrder ? '🎲 Rolando dados dos participantes...' : '🎲 Rolar Dados para Definir Ordem!'}
+                    </button>
+                  </div>
                 ) : (
                   <button
                     onClick={handleStartMatchWithOrder}
@@ -2836,23 +2935,21 @@ export default function BoardMonopoly3DGame({
                 )}
               </div>
 
-              <div style={{ display: 'flex', gap: '0.6rem' }}>
-                {!canRecover && myProps.length === 0 && !canLoanMore && (
-                  <button
-                    onClick={() => handleResolvePendingDebt(true)}
-                    className="login-btn"
-                    style={{ flex: 1, padding: '0.7rem', background: '#ef4444', color: '#fff', fontWeight: 800, border: 'none' }}
-                  >
-                    💀 Declarar Falência
-                  </button>
-                )}
+              <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
                 <button
                   disabled={!canRecover}
                   onClick={() => handleResolvePendingDebt(false)}
                   className="login-btn"
-                  style={{ flex: 1, padding: '0.7rem', background: canRecover ? '#22c55e' : 'rgba(255,255,255,0.1)', color: canRecover ? '#000' : '#94a3b8', fontWeight: 800, border: 'none', cursor: canRecover ? 'pointer' : 'not-allowed' }}
+                  style={{ flex: 1, minWidth: '200px', padding: '0.7rem', background: canRecover ? '#22c55e' : 'rgba(255,255,255,0.1)', color: canRecover ? '#000' : '#94a3b8', fontWeight: 800, border: 'none', cursor: canRecover ? 'pointer' : 'not-allowed' }}
                 >
                   ✅ Quitar Dívida e Continuar
+                </button>
+                <button
+                  onClick={handleForfeitMatch}
+                  className="login-btn"
+                  style={{ flex: 1, minWidth: '170px', padding: '0.7rem', background: 'rgba(239,68,68,0.22)', border: '1px solid rgba(239,68,68,0.55)', color: '#fca5a5', fontWeight: 800 }}
+                >
+                  🏳️ Desistir da Partida
                 </button>
               </div>
             </div>
