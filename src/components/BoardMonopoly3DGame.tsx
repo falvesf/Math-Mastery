@@ -1041,6 +1041,7 @@ export default function BoardMonopoly3DGame({
   const [turnIndex, setTurnIndex] = useState(0);
   const [diceValues, setDiceValues] = useState<[number, number]>([1, 1]);
   const [rolling, setRolling] = useState(false);
+  const [escortBusy, setEscortBusy] = useState(false);
   const [eventLog, setEventLog] = useState<string>('Role os 2 dados 3D para iniciar!');
   const [actionHistory, setActionHistory] = useState<string[]>([]);
   const [pendingBuyTile, setPendingBuyTile] = useState<BoardTile | null>(null);
@@ -1218,6 +1219,113 @@ export default function BoardMonopoly3DGame({
   const celebrationRef = useRef<{ winnerIdx: number; phase: 'walk_to_dice' | 'throw_dice' | 'celebrate'; timer: number; fireworkCooldown: number } | null>(null);
   const turnArrowRef = useRef<THREE.Group | null>(null);
   const floatingTextsRef = useRef<{ sprite: THREE.Sprite; life: number; maxLife: number }[]>([]);
+  const escortAnimRef = useRef<{
+    playerIdx: number;
+    kind: 'police' | 'advance_start';
+    waypoints: THREE.Vector3[];
+    segIdx: number;
+    segElapsed: number;
+    segDuration: number;
+    carGroup?: THREE.Group;
+    redLight?: THREE.Mesh;
+    blueLight?: THREE.Mesh;
+    onComplete: () => void;
+  } | null>(null);
+
+  const buildPoliceCar3D = () => {
+    const car = new THREE.Group();
+    const chassis = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.34, 1.65),
+      new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.35 })
+    );
+    chassis.position.y = 0.28;
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(0.82, 0.28, 0.88),
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.3 })
+    );
+    cabin.position.set(0, 0.56, -0.08);
+    const wheelGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.12, 12);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.8 });
+    [[-0.48, 0.16, 0.5], [0.48, 0.16, 0.5], [-0.48, 0.16, -0.5], [0.48, 0.16, -0.5]].forEach(([wx, wy, wz]) => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(wx, wy, wz);
+      car.add(w);
+    });
+    const redMat = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 1.2 });
+    const blueMat = new THREE.MeshStandardMaterial({ color: '#3b82f6', emissive: '#3b82f6', emissiveIntensity: 1.2 });
+    const redLight = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.16), redMat);
+    redLight.position.set(-0.18, 0.74, -0.06);
+    const blueLight = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.16), blueMat);
+    blueLight.position.set(0.18, 0.74, -0.06);
+    car.add(chassis, cabin, redLight, blueLight);
+    return { car, redLight, blueLight };
+  };
+
+  const startPoliceEscort = (playerIdx: number, fromTile: number, onComplete: () => void) => {
+    const scene = sceneRef.current;
+    const totalTiles = tilesRef.current.length;
+    const waypoints: THREE.Vector3[] = [];
+    let cur = ((fromTile % totalTiles) + totalTiles) % totalTiles;
+    const p0 = getTileWorldPos(cur);
+    waypoints.push(new THREE.Vector3(p0.x, 0.1, p0.z));
+    let guard = 0;
+    while (cur !== JAIL_TILE_INDEX && guard < totalTiles) {
+      cur = (cur - 1 + totalTiles) % totalTiles;
+      const tp = getTileWorldPos(cur);
+      waypoints.push(new THREE.Vector3(tp.x, 0.1, tp.z));
+      guard += 1;
+    }
+    if (!scene || waypoints.length <= 1) {
+      onComplete();
+      return;
+    }
+    const { car, redLight, blueLight } = buildPoliceCar3D();
+    car.position.copy(waypoints[0]);
+    scene.add(car);
+    setEscortBusy(true);
+    escortAnimRef.current = {
+      playerIdx,
+      kind: 'police',
+      waypoints,
+      segIdx: 0,
+      segElapsed: 0,
+      segDuration: 0.09,
+      carGroup: car,
+      redLight,
+      blueLight,
+      onComplete,
+    };
+  };
+
+  const startAdvanceToStartAnim = (playerIdx: number, fromTile: number, onComplete: () => void) => {
+    const totalTiles = tilesRef.current.length;
+    const waypoints: THREE.Vector3[] = [];
+    let cur = ((fromTile % totalTiles) + totalTiles) % totalTiles;
+    const p0 = getTileWorldPos(cur);
+    waypoints.push(new THREE.Vector3(p0.x, 0.1, p0.z));
+    let guard = 0;
+    while (cur !== 0 && guard < totalTiles) {
+      cur = (cur + 1) % totalTiles;
+      const tp = getTileWorldPos(cur);
+      waypoints.push(new THREE.Vector3(tp.x, 0.1, tp.z));
+      guard += 1;
+    }
+    if (waypoints.length <= 1) {
+      onComplete();
+      return;
+    }
+    setEscortBusy(true);
+    escortAnimRef.current = {
+      playerIdx,
+      kind: 'advance_start',
+      waypoints,
+      segIdx: 0,
+      segElapsed: 0,
+      segDuration: 0.085,
+      onComplete,
+    };
+  };
 
   const spawnFloatingMoneySprite = (playerIdx: number, delta: number) => {
     const scene = sceneRef.current;
@@ -1633,12 +1741,70 @@ export default function BoardMonopoly3DGame({
             }
           }
         } else {
-          if (celebrationRef.current?.winnerIdx !== idx) {
+          if (celebrationRef.current?.winnerIdx !== idx && escortAnimRef.current?.playerIdx !== idx) {
             rig.group.position.lerp(rig.basePosition, Math.min(1, dt * 8));
           }
           updateAvatarRigAnimation(rig, rigDt, rigElapsed);
         }
       });
+
+      // Animação da viatura policial (reverso até a Prisão) ou corrida rápida até o Início
+      const esc = escortAnimRef.current;
+      if (esc) {
+        esc.segElapsed += dt;
+        while (esc.segElapsed >= esc.segDuration && esc.segIdx < esc.waypoints.length - 1) {
+          esc.segElapsed -= esc.segDuration;
+          esc.segIdx += 1;
+        }
+        const rig = rigsRef.current[esc.playerIdx];
+        if (esc.segIdx >= esc.waypoints.length - 1) {
+          const endPos = esc.waypoints[esc.waypoints.length - 1];
+          const off = PAWN_OFFSETS[esc.playerIdx] || [0, 0];
+          if (rig) {
+            rig.group.position.set(endPos.x + off[0], 0.1, endPos.z + off[1]);
+            rig.basePosition.copy(rig.group.position);
+            rig.state = esc.kind === 'police' ? 'stunned' : 'celebrate';
+          }
+          if (esc.carGroup) {
+            scene.remove(esc.carGroup);
+            esc.carGroup.traverse((obj: any) => {
+              if (obj.geometry) obj.geometry.dispose?.();
+              if (obj.material) obj.material.dispose?.();
+            });
+          }
+          const cb = esc.onComplete;
+          escortAnimRef.current = null;
+          setEscortBusy(false);
+          cb();
+        } else {
+          const pA = esc.waypoints[esc.segIdx];
+          const pB = esc.waypoints[esc.segIdx + 1];
+          const t = Math.min(1, esc.segElapsed / esc.segDuration);
+          const pos = new THREE.Vector3().lerpVectors(pA, pB, t);
+          const dx = pB.x - pA.x;
+          const dz = pB.z - pA.z;
+          const yaw = Math.hypot(dx, dz) > 0.01 ? Math.atan2(dx, dz) : 0;
+
+          if (esc.kind === 'police' && esc.carGroup) {
+            esc.carGroup.position.copy(pos);
+            esc.carGroup.rotation.y = yaw;
+            const blink = Math.sin(clock.elapsedTime * 22) > 0;
+            if (esc.redLight) (esc.redLight.material as THREE.MeshStandardMaterial).emissiveIntensity = blink ? 2.4 : 0.2;
+            if (esc.blueLight) (esc.blueLight.material as THREE.MeshStandardMaterial).emissiveIntensity = blink ? 0.2 : 2.4;
+            if (rig) {
+              rig.group.position.set(pos.x, 0.24, pos.z);
+              rig.basePosition.copy(rig.group.position);
+              rig.group.rotation.y = yaw;
+              rig.state = 'stunned';
+            }
+          } else if (rig) {
+            rig.group.position.set(pos.x, 0.1, pos.z);
+            rig.basePosition.copy(rig.group.position);
+            rig.group.rotation.y = yaw;
+            rig.state = 'walk';
+          }
+        }
+      }
 
       // Atualiza seta 3D acima da cabeça do jogador da vez
       const arrow = turnArrowRef.current;
@@ -1848,7 +2014,7 @@ export default function BoardMonopoly3DGame({
       const rig = rigsRef.current[idx];
       if (!rig) return;
       rig.group.visible = !p.bankrupt;
-      if (celebrationRef.current || rollingRef.current || hopAnimRef.current[idx] || (hopQueuesRef.current[idx]?.length || 0) > 0) {
+      if (escortAnimRef.current || celebrationRef.current || rollingRef.current || hopAnimRef.current[idx] || (hopQueuesRef.current[idx]?.length || 0) > 0) {
         return;
       }
       const pos = getTileWorldPos(p.position);
@@ -2099,7 +2265,7 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleRollDice = () => {
-    if (gameSpeedRef.current === 0 || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
+    if (escortAnimRef.current || gameSpeedRef.current === 0 || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
     const activePlayer = players[turnIndex];
     if (!activePlayer || activePlayer.bankrupt) return;
 
@@ -2189,10 +2355,12 @@ export default function BoardMonopoly3DGame({
         if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
       } else if (landed.index === GOTO_JAIL_TILE_INDEX) {
         nextPlayers[turnIndex] = { ...nextPlayers[turnIndex], position: JAIL_TILE_INDEX, skipTurns: 3, jailCount: (nextPlayers[turnIndex].jailCount || 0) + 1, consecutiveDoubles: 0 };
-        log += `Foi para a Prisão!`;
+        log += `🚓 Viatura levou para a Prisão!`;
         setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'sad', until: Date.now() + 2600 } }));
-        if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
-        finalizeTurn(nextTiles, nextPlayers, log, [d1, d2], false);
+        setEventLog(`🚓 ${mover.name} foi pego pela viatura e está indo para a Prisão!`);
+        startPoliceEscort(turnIndex, newPos, () => {
+          finalizeTurn(nextTiles, nextPlayers, log, [d1, d2], false);
+        });
         return;
       } else if (landed.type === 'chance') {
         const card = drawChanceCard();
@@ -2355,8 +2523,10 @@ export default function BoardMonopoly3DGame({
         const updated = playersRef.current.map((p, idx) =>
           idx === turnIndex ? { ...p, position: JAIL_TILE_INDEX, skipTurns: 3, jailCount: (p.jailCount || 0) + 1, consecutiveDoubles: 0 } : p
         );
-        if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.4);
-        finalizeTurn(tilesRef.current, updated, `🚨 ${activePlayer.name} tirou 3 duplas seguidas (${d1}+${d2}) e foi para a Prisão!`, [d1, d2]);
+        setEventLog(`🚓 ${activePlayer.name} tirou 3 duplas seguidas e foi escoltado pela viatura até a Prisão!`);
+        startPoliceEscort(turnIndex, activePlayer.position, () => {
+          finalizeTurn(tilesRef.current, updated, `🚨 ${activePlayer.name} tirou 3 duplas seguidas (${d1}+${d2}) e foi para a Prisão!`, [d1, d2]);
+        });
       }, 1550);
       return;
     }
@@ -2389,6 +2559,7 @@ export default function BoardMonopoly3DGame({
     const { playerIndex, card, nextTiles, nextPlayers, baseLog, keepTurn } = pendingChanceCard;
     let updatedPlayers = nextPlayers.map(p => ({ ...p }));
     const pl = updatedPlayers[playerIndex];
+    const originPos = pl.position;
 
     if (card.kind === 'money') {
       pl.money += card.delta;
@@ -2421,13 +2592,28 @@ export default function BoardMonopoly3DGame({
       });
     }
 
-    if (rigsRef.current[playerIndex]) {
-      const good = card.kind === 'habeas' || card.kind === 'advance_start' || card.kind === 'birthday' || card.delta > 0;
-      triggerAvatarState(rigsRef.current[playerIndex], good ? 'celebrate' : 'stunned', 1.2);
-    }
     const log = `${baseLog} Carta: ${card.text}`;
     setPendingChanceCard(null);
-    finalizeTurn(nextTiles, updatedPlayers, log, diceValues, card.kind === 'jail' ? false : !!keepTurn);
+    if (card.kind === 'jail') {
+      setEventLog(`🚓 ${pl.name} recebeu Ordem de Detenção! A viatura está levando-o para a Prisão...`);
+      startPoliceEscort(playerIndex, originPos, () => {
+        finalizeTurn(nextTiles, updatedPlayers, log, diceValues, false);
+      });
+      return;
+    }
+    if (card.kind === 'advance_start') {
+      setEventLog(`🏃 ${pl.name} está avançando rapidamente até o Início (+$200)!`);
+      startAdvanceToStartAnim(playerIndex, originPos, () => {
+        if (rigsRef.current[playerIndex]) triggerAvatarState(rigsRef.current[playerIndex], 'celebrate', 1.2);
+        finalizeTurn(nextTiles, updatedPlayers, log, diceValues, !!keepTurn);
+      });
+      return;
+    }
+    if (rigsRef.current[playerIndex]) {
+      const good = card.kind === 'habeas' || card.kind === 'birthday' || card.delta > 0;
+      triggerAvatarState(rigsRef.current[playerIndex], good ? 'celebrate' : 'stunned', 1.2);
+    }
+    finalizeTurn(nextTiles, updatedPlayers, log, diceValues, !!keepTurn);
   };
 
   // CPU revela e aplica automaticamente a carta de Sorte ou Revés (escala com velocidade do jogo)
@@ -2442,7 +2628,7 @@ export default function BoardMonopoly3DGame({
   // Turno automático da CPU (só inicia após distribuição das cédulas e início da partida; respeita pausa e velocidade)
   useEffect(() => {
     const active = players[turnIndex];
-    if (!matchStarted || gameSpeed === 0 || !active || !active.isCpu || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
+    if (!matchStarted || gameSpeed === 0 || !active || !active.isCpu || rolling || escortBusy || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
     const t = window.setTimeout(() => {
       if (active.skipTurns > 1) {
         if ((active.habeasCorpus || 0) > 0) {
@@ -2458,7 +2644,7 @@ export default function BoardMonopoly3DGame({
       handleRollDice();
     }, Math.round(1800 / gameSpeed));
     return () => window.clearTimeout(t);
-  }, [matchStarted, gameSpeed, turnIndex, players, rolling, winner, pendingBuyTile, pendingUpgradeTile, pendingChanceCard, pendingDebt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [matchStarted, gameSpeed, turnIndex, players, rolling, escortBusy, winner, pendingBuyTile, pendingUpgradeTile, pendingChanceCard, pendingDebt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleBuyProperty = (buy: boolean) => {
     if (!pendingBuyTile) return;
@@ -2564,6 +2750,11 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleForfeitMatch = () => {
+    if (escortAnimRef.current?.carGroup && sceneRef.current) {
+      sceneRef.current.remove(escortAnimRef.current.carGroup);
+    }
+    escortAnimRef.current = null;
+    setEscortBusy(false);
     celebrationRef.current = null;
     if (victoryAudioRef.current) {
       victoryAudioRef.current.pause();
@@ -2747,6 +2938,11 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleRestartMatch = () => {
+    if (escortAnimRef.current?.carGroup && sceneRef.current) {
+      sceneRef.current.remove(escortAnimRef.current.carGroup);
+    }
+    escortAnimRef.current = null;
+    setEscortBusy(false);
     celebrationRef.current = null;
     if (victoryAudioRef.current) {
       victoryAudioRef.current.pause();
@@ -3573,7 +3769,7 @@ export default function BoardMonopoly3DGame({
             </button>
           </div>
         )}
-        {matchStarted && !winner && isMyTurn && !pendingBuyTile && !pendingUpgradeTile && !pendingChanceCard && !pendingDebt && (
+        {matchStarted && !winner && isMyTurn && !escortBusy && !pendingBuyTile && !pendingUpgradeTile && !pendingChanceCard && !pendingDebt && (
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
             {activePlayer.skipTurns > 1 && (
               <>
