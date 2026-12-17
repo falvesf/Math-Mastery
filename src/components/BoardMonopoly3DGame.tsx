@@ -1223,6 +1223,7 @@ export default function BoardMonopoly3DGame({
     playerIdx: number;
     kind: 'police' | 'advance_start';
     waypoints: THREE.Vector3[];
+    pickupSegIdx?: number;
     segIdx: number;
     segElapsed: number;
     segDuration: number;
@@ -1231,6 +1232,52 @@ export default function BoardMonopoly3DGame({
     blueLight?: THREE.Mesh;
     onComplete: () => void;
   } | null>(null);
+  const sirenStopRef = useRef<(() => void) | null>(null);
+
+  const stopPoliceSiren = () => {
+    if (sirenStopRef.current) {
+      try { sirenStopRef.current(); } catch { /* noop */ }
+      sirenStopRef.current = null;
+    }
+  };
+
+  const startPoliceSiren = () => {
+    stopPoliceSiren();
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      const masterGain = ctx.createGain();
+
+      osc.type = 'sawtooth';
+      osc.frequency.value = 780;
+
+      // Oscilação clássica de sirene policial (~620 Hz <-> ~960 Hz)
+      lfo.type = 'sine';
+      lfo.frequency.value = 2.4;
+      lfoGain.gain.value = 180;
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+
+      masterGain.gain.value = 0.08;
+      osc.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      osc.start();
+      lfo.start();
+      sirenStopRef.current = () => {
+        try {
+          masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.04);
+          window.setTimeout(() => {
+            try { osc.stop(); lfo.stop(); ctx.close(); } catch { /* noop */ }
+          }, 90);
+        } catch { /* noop */ }
+      };
+    } catch { /* noop */ }
+  };
 
   const buildPoliceCar3D = () => {
     const car = new THREE.Group();
@@ -1262,20 +1309,29 @@ export default function BoardMonopoly3DGame({
     return { car, redLight, blueLight };
   };
 
+  const buildShortestTilePath = (startTile: number, endTile: number, totalTiles: number): THREE.Vector3[] => {
+    const s = ((startTile % totalTiles) + totalTiles) % totalTiles;
+    const e = ((endTile % totalTiles) + totalTiles) % totalTiles;
+    const cwDist = (e - s + totalTiles) % totalTiles;
+    const ccwDist = (s - e + totalTiles) % totalTiles;
+    const step = cwDist <= ccwDist ? 1 : -1;
+    const steps = Math.min(cwDist, ccwDist);
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const idx = (s + i * step + totalTiles) % totalTiles;
+      const tp = getTileWorldPos(idx);
+      pts.push(new THREE.Vector3(tp.x, 0.1, tp.z));
+    }
+    return pts;
+  };
+
   const startPoliceEscort = (playerIdx: number, fromTile: number, onComplete: () => void) => {
     const scene = sceneRef.current;
     const totalTiles = tilesRef.current.length;
-    const waypoints: THREE.Vector3[] = [];
-    let cur = ((fromTile % totalTiles) + totalTiles) % totalTiles;
-    const p0 = getTileWorldPos(cur);
-    waypoints.push(new THREE.Vector3(p0.x, 0.1, p0.z));
-    let guard = 0;
-    while (cur !== JAIL_TILE_INDEX && guard < totalTiles) {
-      cur = (cur - 1 + totalTiles) % totalTiles;
-      const tp = getTileWorldPos(cur);
-      waypoints.push(new THREE.Vector3(tp.x, 0.1, tp.z));
-      guard += 1;
-    }
+    const toPlayer = buildShortestTilePath(JAIL_TILE_INDEX, fromTile, totalTiles);
+    const toJail = buildShortestTilePath(fromTile, JAIL_TILE_INDEX, totalTiles);
+    const pickupSegIdx = Math.max(0, toPlayer.length - 1);
+    const waypoints = [...toPlayer, ...toJail.slice(1)];
     if (!scene || waypoints.length <= 1) {
       onComplete();
       return;
@@ -1283,14 +1339,16 @@ export default function BoardMonopoly3DGame({
     const { car, redLight, blueLight } = buildPoliceCar3D();
     car.position.copy(waypoints[0]);
     scene.add(car);
+    startPoliceSiren();
     setEscortBusy(true);
     escortAnimRef.current = {
       playerIdx,
       kind: 'police',
       waypoints,
+      pickupSegIdx,
       segIdx: 0,
       segElapsed: 0,
-      segDuration: 0.09,
+      segDuration: 0.085,
       carGroup: car,
       redLight,
       blueLight,
@@ -1774,6 +1832,7 @@ export default function BoardMonopoly3DGame({
           }
           const cb = esc.onComplete;
           escortAnimRef.current = null;
+          stopPoliceSiren();
           setEscortBusy(false);
           cb();
         } else {
@@ -1791,7 +1850,7 @@ export default function BoardMonopoly3DGame({
             const blink = Math.sin(clock.elapsedTime * 22) > 0;
             if (esc.redLight) (esc.redLight.material as THREE.MeshStandardMaterial).emissiveIntensity = blink ? 2.4 : 0.2;
             if (esc.blueLight) (esc.blueLight.material as THREE.MeshStandardMaterial).emissiveIntensity = blink ? 0.2 : 2.4;
-            if (rig) {
+            if (rig && esc.segIdx >= (esc.pickupSegIdx ?? 0)) {
               rig.group.position.set(pos.x, 0.24, pos.z);
               rig.basePosition.copy(rig.group.position);
               rig.group.rotation.y = yaw;
@@ -1996,6 +2055,7 @@ export default function BoardMonopoly3DGame({
 
     return () => {
       disposed = true;
+      stopPoliceSiren();
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
@@ -2754,6 +2814,7 @@ export default function BoardMonopoly3DGame({
       sceneRef.current.remove(escortAnimRef.current.carGroup);
     }
     escortAnimRef.current = null;
+    stopPoliceSiren();
     setEscortBusy(false);
     celebrationRef.current = null;
     if (victoryAudioRef.current) {
@@ -2942,6 +3003,7 @@ export default function BoardMonopoly3DGame({
       sceneRef.current.remove(escortAnimRef.current.carGroup);
     }
     escortAnimRef.current = null;
+    stopPoliceSiren();
     setEscortBusy(false);
     celebrationRef.current = null;
     if (victoryAudioRef.current) {
