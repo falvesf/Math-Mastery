@@ -190,6 +190,14 @@ export async function loadRealPlayerAvatarRig(userData: UserData, targetHeight =
     fitToTargetHeight(player, targetHeight);
     group.add(player);
 
+    // Libera imediatamente o contexto WebGL temporário do SkinViewer para não estourar o limite do navegador
+    try {
+      (viewer as any).controls?.dispose?.();
+      const vr = (viewer as any).renderer;
+      vr?.forceContextLoss?.();
+      vr?.dispose?.();
+    } catch { /* noop */ }
+
     const handAnchor = new THREE.Group();
     if (player?.skin?.rightArm) {
       handAnchor.position.set(0, -10, 4);
@@ -401,6 +409,14 @@ export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 
     fitToTargetHeight(player, targetHeight);
     const group = new THREE.Group();
     group.add(player);
+
+    // Libera imediatamente o contexto WebGL temporário do SkinViewer para não estourar o limite do navegador
+    try {
+      (viewer as any).controls?.dispose?.();
+      const vr = (viewer as any).renderer;
+      vr?.forceContextLoss?.();
+      vr?.dispose?.();
+    } catch { /* noop */ }
     const handAnchor = new THREE.Group();
     group.add(handAnchor);
     const stunStars = attachStunStars(group, targetHeight + 0.35);

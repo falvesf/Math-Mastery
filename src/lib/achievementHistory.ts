@@ -196,10 +196,31 @@ export async function fetchStudentAchievementHistory(studentUid: string, _tenant
     const studentDroppedItemIds = new Set<string>();
     (userItems || []).forEach((itemDoc: any) => {
       const gifted = itemDoc.data?.giftedBy || itemDoc.gifted_by || '';
-      if (gifted.includes('Drop de Monstro') && itemDoc.item_id) {
-        studentDroppedItemIds.add(itemDoc.item_id);
+      const resolvedItemId = itemDoc.item_id || itemDoc.data?.itemId;
+      if (gifted.includes('Drop de Monstro') && resolvedItemId) {
+        studentDroppedItemIds.add(resolvedItemId);
       }
     });
+
+    // Inclui drops permanentes salvos no perfil do usuário e cache local (mesmo após consumir refinamentos/itens)
+    try {
+      const lsKey = `bestiary_drops_${studentUid}`;
+      const lsRaw = typeof window !== 'undefined' ? window.localStorage.getItem(lsKey) : null;
+      const lsArr: string[] = lsRaw ? JSON.parse(lsRaw) : [];
+      lsArr.forEach(id => { if (id) studentDroppedItemIds.add(id); });
+    } catch { /* noop */ }
+
+    try {
+      const { data: userRow } = await supabase
+        .from('users')
+        .select('inventory_preferences')
+        .eq('id', studentUid)
+        .maybeSingle();
+      const persisted: string[] = Array.isArray(userRow?.inventory_preferences?.discoveredBestiaryDrops)
+        ? userRow.inventory_preferences.discoveredBestiaryDrops
+        : [];
+      persisted.forEach(id => { if (id) studentDroppedItemIds.add(id); });
+    } catch { /* noop */ }
 
     let earliestDefeatTimeMs = Infinity;
     let earliestDefeatDateStr = '';
@@ -899,6 +920,46 @@ export interface StudentBestiaryCompendium {
  * sinalizando quais foram desbloqueados (derrotados) pelo aluno,
  * suas estatísticas pessoais de combate e espólios conquistados.
  */
+export async function recordBestiaryDropDiscovery(studentUid: string, itemId: string): Promise<void> {
+  if (!studentUid || !itemId) return;
+  try {
+    const lsKey = `bestiary_drops_${studentUid}`;
+    const existingRaw = typeof window !== 'undefined' ? window.localStorage.getItem(lsKey) : null;
+    const existingArr: string[] = existingRaw ? JSON.parse(existingRaw) : [];
+    if (!existingArr.includes(itemId)) {
+      const nextArr = [...existingArr, itemId];
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(lsKey, JSON.stringify(nextArr));
+      }
+    }
+  } catch { /* noop */ }
+
+  try {
+    const { data: userRow } = await supabase
+      .from('users')
+      .select('inventory_preferences')
+      .eq('id', studentUid)
+      .maybeSingle();
+    const prefs = (userRow?.inventory_preferences && typeof userRow.inventory_preferences === 'object')
+      ? userRow.inventory_preferences
+      : {};
+    const prevDrops: string[] = Array.isArray(prefs.discoveredBestiaryDrops) ? prefs.discoveredBestiaryDrops : [];
+    if (!prevDrops.includes(itemId)) {
+      await supabase
+        .from('users')
+        .update({
+          inventory_preferences: {
+            ...prefs,
+            discoveredBestiaryDrops: [...prevDrops, itemId],
+          },
+        })
+        .eq('id', studentUid);
+    }
+  } catch (err) {
+    console.warn('Erro ao persistir descoberta de drop no bestiário:', err);
+  }
+}
+
 export async function fetchStudentBestiaryCompendium(studentUid: string, _tenantId?: string): Promise<StudentBestiaryCompendium> {
   try {
     // 1. Busca presets de monstros em preset_skins
@@ -924,10 +985,31 @@ export async function fetchStudentBestiaryCompendium(studentUid: string, _tenant
     const studentDroppedItemIds = new Set<string>();
     (userItems || []).forEach((itemDoc: any) => {
       const gifted = itemDoc.data?.giftedBy || itemDoc.gifted_by || '';
-      if (gifted.includes('Drop de Monstro') && itemDoc.item_id) {
-        studentDroppedItemIds.add(itemDoc.item_id);
+      const resolvedItemId = itemDoc.item_id || itemDoc.data?.itemId;
+      if (gifted.includes('Drop de Monstro') && resolvedItemId) {
+        studentDroppedItemIds.add(resolvedItemId);
       }
     });
+
+    // Inclui drops permanentes salvos no perfil do usuário e cache local (mesmo após consumir refinamentos/itens)
+    try {
+      const lsKey = `bestiary_drops_${studentUid}`;
+      const lsRaw = typeof window !== 'undefined' ? window.localStorage.getItem(lsKey) : null;
+      const lsArr: string[] = lsRaw ? JSON.parse(lsRaw) : [];
+      lsArr.forEach(id => { if (id) studentDroppedItemIds.add(id); });
+    } catch { /* noop */ }
+
+    try {
+      const { data: userRow } = await supabase
+        .from('users')
+        .select('inventory_preferences')
+        .eq('id', studentUid)
+        .maybeSingle();
+      const persisted: string[] = Array.isArray(userRow?.inventory_preferences?.discoveredBestiaryDrops)
+        ? userRow.inventory_preferences.discoveredBestiaryDrops
+        : [];
+      persisted.forEach(id => { if (id) studentDroppedItemIds.add(id); });
+    } catch { /* noop */ }
 
     // 4. Mapear quests para extrair nomes de monstros
     const questIds = Array.from(new Set((attempts || []).map((a: any) => a.quest_id).filter(Boolean)));

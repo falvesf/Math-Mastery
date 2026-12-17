@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useLayoutEffect, useCallback, useMemo } fr
 import { useParams, useNavigate } from 'react-router-dom';
 
 import { supabase } from '../lib/supabase';
+import { recordBestiaryDropDiscovery } from '../lib/achievementHistory';
 import { resolveMissionGameMode } from '../lib/gameModes';
 import { RANKS, getRankForXp } from '../lib/ranks';
 import { useAuth } from '../contexts/AuthContext';
@@ -3366,6 +3367,7 @@ const dealTransformDamageToPlayer = (damage: number) => {
     collectedBattleDropsRef.current.push({ ...drop.dropData, quantity: 1, isMonsterDrop: true });
 
     if (userData?.uid && !isStudyMode) {
+      recordBestiaryDropDiscovery(userData.uid, drop.itemId || drop.dropData?.id).catch(() => {});
       try {
         const globalGachaConfig = await fetchGlobalGachaConfig();
         const item = drop.dropData;

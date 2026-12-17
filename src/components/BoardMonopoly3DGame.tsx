@@ -1160,6 +1160,10 @@ export default function BoardMonopoly3DGame({
     camera.position.set(0, 15.2, 16.5);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
     renderer.setSize(el.clientWidth, el.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
@@ -1428,16 +1432,20 @@ export default function BoardMonopoly3DGame({
         updateAvatarRigAnimation(rig, dt, elapsed);
       });
 
-      // Destaca a carta do topo quando o jogador humano precisa clicar no monte Sorte ou Revés
-      if (deckTopCard) {
-        const waitingDeck = !!pendingChanceCardRef.current?.boardPickPending;
-        deckTopCard.position.y = waitingDeck ? 0.126 + Math.abs(Math.sin(elapsed * 5)) * 0.16 : 3 * 0.042;
-        const mat = deckTopCard.material as THREE.MeshStandardMaterial;
-        mat.emissive.set(waitingDeck ? '#b45309' : '#000000');
-      }
+      try {
+        // Destaca a carta do topo quando o jogador humano precisa clicar no monte Sorte ou Revés
+        if (deckTopCard) {
+          const waitingDeck = !!pendingChanceCardRef.current?.boardPickPending;
+          deckTopCard.position.y = waitingDeck ? 0.126 + Math.abs(Math.sin(elapsed * 5)) * 0.16 : 3 * 0.042;
+          const mat = deckTopCard.material as THREE.MeshStandardMaterial;
+          mat.emissive.set(waitingDeck ? '#b45309' : '#000000');
+        }
 
-      controls.update();
-      renderer.render(scene, camera);
+        controls.update();
+        renderer.render(scene, camera);
+      } catch {
+        // Ignora erro transitório de frame para não interromper o loop 3D
+      }
       animId = requestAnimationFrame(animate);
     };
     animId = requestAnimationFrame(animate);
@@ -1447,6 +1455,7 @@ export default function BoardMonopoly3DGame({
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
       controls.dispose();
       try { renderer.forceContextLoss(); } catch {}
       renderer.dispose();
@@ -2205,7 +2214,19 @@ export default function BoardMonopoly3DGame({
         ];
         for (let idx = 1; idx < clampedCount; idx++) {
           const oldRig = rigsRef.current[idx];
-          if (oldRig?.group) scene.remove(oldRig.group);
+          if (oldRig?.group) {
+            scene.remove(oldRig.group);
+            oldRig.group.traverse((obj: any) => {
+              if (obj.geometry) obj.geometry.dispose?.();
+              if (obj.material) {
+                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                mats.forEach((mt: any) => {
+                  mt.map?.dispose?.();
+                  mt.dispose?.();
+                });
+              }
+            });
+          }
           const m = monsters[idx - 1];
           const rig = m
             ? await loadMonsterRig(m, 1.1)
@@ -2419,6 +2440,7 @@ export default function BoardMonopoly3DGame({
           50% { box-shadow: 0 0 10px 2px rgba(34,197,94,0.55); }
         }
       `}</style>
+      {matchStarted && (
       <div style={{ position: 'fixed', left: '16px', top: '72px', display: 'flex', flexDirection: 'column', gap: '0.45rem', zIndex: 10, maxWidth: '275px' }}>
         {players.map((p, idx) => {
           const owned = tiles.filter(t => t.ownerIndex === idx);
@@ -2455,6 +2477,7 @@ export default function BoardMonopoly3DGame({
           );
         })}
       </div>
+      )}
 
       {/* Histórico das últimas ações (Direita) */}
       {actionHistory.length > 0 && (

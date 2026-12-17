@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
 import { fetchEconomySettings } from '../lib/economy';
 import { supabase } from '../lib/supabase';
+import { recordBestiaryDropDiscovery } from '../lib/achievementHistory';
 import { Loader2, ArrowLeft, Pen, Heart, Skull, Zap } from 'lucide-react';
 import type { QuestDef } from './AdminDashboard';
 import type { LiveSession, LivePlayer } from './LiveQuestAdmin';
@@ -633,6 +634,7 @@ export default function LiveQuestStudent() {
     ]);
 
     if (userData?.uid) {
+      recordBestiaryDropDiscovery(userData.uid, drop.itemId || drop.dropData?.id).catch(() => {});
       try {
         const item = drop.dropData;
         const itemData = {
