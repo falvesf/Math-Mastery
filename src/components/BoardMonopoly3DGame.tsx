@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Building2, Coins, Dices, Home, RotateCcw, Sparkles, Timer, Trophy, X } from 'lucide-react';
+import { Building2, Coins, Dices, Home, RotateCcw, Sparkles as _Sparkles, Timer, Trophy, X } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import { fetchBoardRanking, formatStopwatchMs, recordBoardMatchResult, type BoardRankingEntry } from '../lib/gameRankings';
 import {
@@ -16,6 +16,7 @@ import {
 } from '../lib/threeAvatarBuilder';
 import { supabase } from '../lib/supabase';
 import { useBattleMusic } from '../lib/useBattleMusic';
+import { fadeOutAllSounds } from '../lib/audioBank';
 import MonsterThumb from './MonsterThumb';
 import AvatarCharacter from './AvatarCharacter';
 
@@ -25,9 +26,10 @@ interface BoardMonopoly3DGameProps {
   questId?: string | null;
   isPvp?: boolean;
   roomId?: string | null;
-  playerCount?: number; // até 4 jogadores
+  playerCount?: number; // até 5 jogadores
   battleMusicUrl?: string;
   battleMusicVolume?: number;
+  victoryMusicUrl?: string;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
 }
@@ -223,16 +225,42 @@ const BANKNOTE_DENOMS = [
   { value: 1, word: 'UM', bg: 'linear-gradient(135deg, #bae6fd, #93c5fd)', border: '#0369a1', ink: '#0c4a6e' },
 ];
 
-// Pacote inicial enxuto distribuído pelo Banqueiro antes da partida ($1.200)
-const STARTING_BILL_PACKET = [
-  { value: 500, count: 1 },
-  { value: 100, count: 3 },
-  { value: 50, count: 4 },
-  { value: 10, count: 10 },
-  { value: 5, count: 14 },
-  { value: 1, count: 30 },
+const PAWN_OFFSETS: [number, number][] = [
+  [-0.34, -0.34],
+  [0.34, -0.34],
+  [-0.34, 0.34],
+  [0.34, 0.34],
+  [0, 0],
 ];
-const STARTING_MONEY = STARTING_BILL_PACKET.reduce((acc, b) => acc + b.value * b.count, 0);
+
+function getStartingMoneyForCount(count: number): number {
+  if (count <= 2) return 400;
+  if (count === 3) return 800;
+  if (count === 4) return 1200;
+  return 1500;
+}
+
+function buildDefaultBillsPacket(total: number): Record<number, number> {
+  if (total <= 400) {
+    return { 200: 1, 100: 1, 50: 1, 10: 3, 5: 3, 1: 5 }; // 400
+  }
+  if (total <= 800) {
+    return { 500: 1, 200: 1, 50: 1, 10: 3, 5: 3, 1: 5 }; // 800
+  }
+  if (total <= 1200) {
+    return { 500: 1, 100: 3, 50: 4, 10: 10, 5: 14, 1: 30 }; // 1200
+  }
+  return { 500: 1, 200: 2, 100: 3, 50: 4, 10: 6, 5: 6, 1: 10 }; // 1500
+}
+
+function getTaxAmountForPlayer(playerIdx: number, tilesList: BoardTile[], startingMoney: number): number {
+  const baseTax = Math.round(startingMoney * 0.10);
+  const ownedAssets = tilesList
+    .filter(t => t.ownerIndex === playerIdx)
+    .reduce((acc, t) => acc + (t.price || 0) + (t.houses || 0) * getBuildCost(t), 0);
+  const assetTax = Math.round(ownedAssets * 0.05);
+  return baseTax + assetTax;
+}
 
 function breakdownBanknotes(amount: number): { value: number; word: string; count: number; bg: string; border: string; ink: string }[] {
   let rem = Math.max(0, Math.floor(amount));
@@ -625,7 +653,7 @@ function createBoardTileTexture(tile: BoardTile): THREE.CanvasTexture {
     ctx.fillText('+200 MOEDAS', 128, 212);
   } else if (tile.type === 'tax') {
     ctx.fillStyle = '#dc2626';
-    ctx.fillText('-120 MOEDAS', 128, 212);
+    ctx.fillText('10% + BENS', 128, 212);
   } else if (tile.type === 'chance') {
     ctx.fillStyle = '#b45309';
     ctx.fillText('TIRE CARTA', 128, 212);
@@ -935,25 +963,28 @@ export default function BoardMonopoly3DGame({
   playerCount = 4,
   battleMusicUrl,
   battleMusicVolume = 0.5,
+  victoryMusicUrl,
   onExit,
   onQuestComplete,
 }: BoardMonopoly3DGameProps) {
-  useBattleMusic(battleMusicUrl, battleMusicVolume);
+  const victoryAudioRef = useRef<HTMLAudioElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const clampedCount = Math.max(2, Math.min(4, playerCount));
+  const clampedCount = Math.max(2, Math.min(5, playerCount));
+  const startingMoney = getStartingMoneyForCount(clampedCount);
   const isPvp = !!isPvpProp && !!roomId;
 
   const [tiles, setTiles] = useState<BoardTile[]>(() => INITIAL_TILES.map(t => ({ ...t })));
   const [players, setPlayers] = useState<BoardPlayer[]>(() => {
-    const cpuColors = ['#ef4444', '#22c55e', '#eab308'];
+    const cpuColors = ['#ef4444', '#22c55e', '#eab308', '#a855f7'];
     const list: BoardPlayer[] = [
       {
         id: userData.uid,
         name: formatAvatarDisplayName(userData),
         isCpu: false,
-        money: STARTING_MONEY,
+        money: startingMoney,
         position: 0,
         skipTurns: 0,
+        jailCount: 0,
         bankrupt: false,
         shirtColor: userData.avatarConfig?.shirtColor || '#2563eb',
         avatarConfig: userData.avatarConfig || undefined,
@@ -964,9 +995,10 @@ export default function BoardMonopoly3DGame({
         id: `cpu_${i}`,
         name: isPvp ? `Jogador ${i + 1}` : `Monstro ${i}`,
         isCpu: !isPvp,
-        money: STARTING_MONEY,
+        money: startingMoney,
         position: 0,
         skipTurns: 0,
+        jailCount: 0,
         bankrupt: false,
         shirtColor: cpuColors[i - 1],
       });
@@ -1001,23 +1033,18 @@ export default function BoardMonopoly3DGame({
   const playersRef = useRef(players);
   playersRef.current = players;
   const [winner, setWinner] = useState<BoardPlayer | null>(null);
+  useBattleMusic(winner ? undefined : battleMusicUrl, battleMusicVolume);
   const [matchStarted, setMatchStarted] = useState(false);
   const [preGameStep, setPreGameStep] = useState<'bills' | 'order'>('bills');
-  const [billSelection, setBillSelection] = useState<Record<number, number>>(() => {
-    const init: Record<number, number> = {};
-    STARTING_BILL_PACKET.forEach(p => { init[p.value] = p.count; });
-    return init;
-  });
-  const [myBills, setMyBills] = useState<Record<number, number>>(() => {
-    const init: Record<number, number> = {};
-    STARTING_BILL_PACKET.forEach(p => { init[p.value] = p.count; });
-    return init;
-  });
+  const [billSelection, setBillSelection] = useState<Record<number, number>>(() => buildDefaultBillsPacket(startingMoney));
+  const [myBills, setMyBills] = useState<Record<number, number>>(() => buildDefaultBillsPacket(startingMoney));
   const [orderRolls, setOrderRolls] = useState<Record<string, { d1: number; d2: number; total: number }>>({});
   const [rollingOrder, setRollingOrder] = useState(false);
   const [randomizingOpponents, setRandomizingOpponents] = useState(false);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const elapsedMsRef = useRef(0);
+  elapsedMsRef.current = elapsedMs;
   const [gameSpeed, setGameSpeed] = useState<0 | 1 | 2 | 3>(1);
   const gameSpeedRef = useRef<0 | 1 | 2 | 3>(1);
   gameSpeedRef.current = gameSpeed;
@@ -1084,6 +1111,45 @@ export default function BoardMonopoly3DGame({
   }, [players, matchStarted, userData.uid]);
 
   useEffect(() => {
+    if (!winner) return;
+    const wIdx = playersRef.current.findIndex(p => p.id === winner.id);
+    if (wIdx >= 0) {
+      hopQueuesRef.current[wIdx] = [];
+      hopAnimRef.current[wIdx] = null;
+      diceAnimRef.current = 0;
+      celebrationRef.current = {
+        winnerIdx: wIdx,
+        phase: 'walk_to_dice',
+        timer: 0,
+        fireworkCooldown: 0.2,
+      };
+    }
+    fadeOutAllSounds(1200);
+    if (victoryMusicUrl) {
+      const tid = window.setTimeout(() => {
+        try {
+          if (victoryAudioRef.current) {
+            victoryAudioRef.current.pause();
+            victoryAudioRef.current = null;
+          }
+          const audio = new Audio(victoryMusicUrl);
+          audio.loop = true;
+          audio.volume = Math.max(0.05, Math.min(1, battleMusicVolume ?? 0.5));
+          audio.play().catch(() => {});
+          victoryAudioRef.current = audio;
+        } catch { /* noop */ }
+      }, 650);
+      return () => {
+        window.clearTimeout(tid);
+        if (victoryAudioRef.current) {
+          victoryAudioRef.current.pause();
+          victoryAudioRef.current = null;
+        }
+      };
+    }
+  }, [winner, victoryMusicUrl, battleMusicVolume]);
+
+  useEffect(() => {
     if (!matchStarted || winner) return;
     if (!matchStartRef.current) matchStartRef.current = Date.now();
     const id = window.setInterval(() => {
@@ -1097,6 +1163,9 @@ export default function BoardMonopoly3DGame({
   const diceRefs = useRef<[THREE.Mesh | null, THREE.Mesh | null]>([null, null]);
   const diceTargetRef = useRef<[number, number]>([1, 1]);
   const housesGroupRef = useRef<THREE.Group | null>(null);
+  const fireworksGroupRef = useRef<THREE.Group | null>(null);
+  const fireworksRef = useRef<{ mesh: THREE.Mesh; vel: THREE.Vector3; life: number; maxLife: number; burst: boolean; color: number }[]>([]);
+  const celebrationRef = useRef<{ winnerIdx: number; phase: 'walk_to_dice' | 'throw_dice' | 'celebrate'; timer: number; fireworkCooldown: number } | null>(null);
   const diceAnimRef = useRef(0);
   const dicePhysRef = useRef<{
     pos: THREE.Vector3;
@@ -1109,8 +1178,9 @@ export default function BoardMonopoly3DGame({
   ]);
   const rollingRef = useRef(false);
   rollingRef.current = rolling;
-  const hopQueuesRef = useRef<THREE.Vector3[][]>([[], [], [], []]);
-  const hopAnimRef = useRef<({ from: THREE.Vector3; to: THREE.Vector3; elapsed: number; duration: number } | null)[]>([
+  const hopQueuesRef = useRef<{ target: THREE.Vector3; onReach?: () => void }[][]>([[], [], [], [], []]);
+  const hopAnimRef = useRef<({ from: THREE.Vector3; to: THREE.Vector3; elapsed: number; duration: number; onReach?: () => void } | null)[]>([
+    null,
     null,
     null,
     null,
@@ -1227,6 +1297,10 @@ export default function BoardMonopoly3DGame({
     scene.add(housesGroup);
     housesGroupRef.current = housesGroup;
 
+    const fireworksGroup = new THREE.Group();
+    scene.add(fireworksGroup);
+    fireworksGroupRef.current = fireworksGroup;
+
     // Monte de Cartas "Sorte ou Revés" no centro do tabuleiro (clicável pelo jogador!)
     const deckGroup = new THREE.Group();
     deckGroup.position.set(-2.45, 0.08, -1.65);
@@ -1269,12 +1343,7 @@ export default function BoardMonopoly3DGame({
     // Cria até 4 Avatares reais / Monstros como Pinos no Tabuleiro
     let disposed = false;
     rigsRef.current = new Array(clampedCount).fill(null);
-    const pawnOffsets = [
-      [-0.32, -0.32],
-      [0.32, -0.32],
-      [-0.32, 0.32],
-      [0.32, 0.32],
-    ];
+    const pawnOffsets = PAWN_OFFSETS;
     const startPos = getTileWorldPos(0);
 
     loadRealPlayerAvatarRig(userData, 1.1).then(rig => {
@@ -1378,7 +1447,7 @@ export default function BoardMonopoly3DGame({
             die.position.lerp(phys.restPos, Math.min(1, dt * 10));
           }
         });
-      } else {
+      } else if (!celebrationRef.current) {
         if (diceRefs.current[0]) {
           const [rx, ry, rz] = getDieRotationForValue(diceTargetRef.current[0]);
           diceRefs.current[0].rotation.set(rx, ry, rz);
@@ -1396,12 +1465,14 @@ export default function BoardMonopoly3DGame({
         if (!rig) return;
         let hop = hopAnimRef.current[idx];
         if (!hop && hopQueuesRef.current[idx] && hopQueuesRef.current[idx].length > 0) {
-          const nextTarget = hopQueuesRef.current[idx].shift()!;
+          const nextStep = hopQueuesRef.current[idx].shift()!;
+          const nextTarget = nextStep.target;
           hop = {
             from: rig.group.position.clone(),
             to: nextTarget,
             elapsed: 0,
             duration: 0.32,
+            onReach: nextStep.onReach,
           };
           hopAnimRef.current[idx] = hop;
           rig.state = 'walk';
@@ -1421,18 +1492,157 @@ export default function BoardMonopoly3DGame({
           if (t >= 1) {
             rig.group.position.copy(hop.to);
             rig.basePosition.copy(hop.to);
+            const doneCb = hop.onReach;
             hopAnimRef.current[idx] = null;
             if ((hopQueuesRef.current[idx]?.length || 0) === 0 && rig.state === 'walk') {
               rig.state = 'idle';
             }
+            if (doneCb) doneCb();
           }
-        } else {
+        } else if (celebrationRef.current?.winnerIdx !== idx) {
           rig.group.position.lerp(rig.basePosition, Math.min(1, dt * 8));
         }
-        updateAvatarRigAnimation(rig, dt, elapsed);
+        const rigDt = celebrationRef.current?.winnerIdx === idx ? rawDt : dt;
+        const rigElapsed = celebrationRef.current?.winnerIdx === idx ? clock.elapsedTime : elapsed;
+        updateAvatarRigAnimation(rig, rigDt, rigElapsed);
       });
 
       try {
+        // Animação de celebração do vencedor no centro do tabuleiro + fogos de artifício 3D
+        const cel = celebrationRef.current;
+        if (cel) {
+          cel.timer += rawDt;
+          const wRig = rigsRef.current[cel.winnerIdx];
+          if (wRig) {
+            wRig.group.visible = true;
+            if (cel.phase === 'walk_to_dice') {
+              const targetCenter = new THREE.Vector3(0, 0.1, 0.85);
+              const cur = wRig.group.position;
+              const dx = targetCenter.x - cur.x;
+              const dz = targetCenter.z - cur.z;
+              const dist = Math.hypot(dx, dz);
+              wRig.state = 'walk';
+              if (dist > 0.15 && cel.timer < 5) {
+                const step = Math.min(dist, rawDt * 4.2);
+                cur.x += (dx / dist) * step;
+                cur.z += (dz / dist) * step;
+                cur.y = 0.1 + Math.abs(Math.sin(cel.timer * 10)) * 0.18;
+                wRig.basePosition.copy(cur);
+                wRig.group.rotation.y = Math.atan2(dx, dz);
+              } else {
+                cur.set(0, 0.1, 0.85);
+                wRig.basePosition.copy(cur);
+                wRig.group.rotation.y = Math.PI;
+                cel.phase = 'throw_dice';
+                cel.timer = 0;
+              }
+            } else if (cel.phase === 'throw_dice') {
+              wRig.state = 'celebrate';
+              wRig.group.rotation.y = 0;
+              diceRefs.current.forEach((die, i) => {
+                if (!die) return;
+                if (cel.timer < 0.45) {
+                  const p = cel.timer / 0.45;
+                  const handTarget = new THREE.Vector3(i === 0 ? -0.35 : 0.35, 1.35, 0.45);
+                  die.position.lerp(handTarget, Math.min(1, p * 0.35 + 0.15));
+                } else {
+                  die.position.y += rawDt * 18;
+                  die.position.x += (i === 0 ? -1 : 1) * rawDt * 1.4;
+                  die.rotation.x += rawDt * 14;
+                  die.rotation.z += rawDt * 12;
+                  if (die.position.y > 26) die.visible = false;
+                }
+              });
+              if (cel.timer >= 1.9) {
+                cel.phase = 'celebrate';
+                cel.timer = 0;
+              }
+            } else {
+              wRig.state = 'celebrate';
+              wRig.group.position.lerp(new THREE.Vector3(0, 0.1, 0), Math.min(1, rawDt * 4));
+              wRig.basePosition.copy(wRig.group.position);
+              wRig.group.rotation.y = 0;
+            }
+          }
+
+          // Lança fogos de artifício contínuos ao redor do vencedor
+          const fg = fireworksGroupRef.current;
+          if (fg && (cel.phase === 'celebrate' || cel.phase === 'throw_dice')) {
+            cel.fireworkCooldown -= rawDt;
+            if (cel.fireworkCooldown <= 0) {
+              cel.fireworkCooldown = 0.42;
+              const colors = [0xfbbf24, 0x22c55e, 0x38bdf8, 0xf43f5e, 0xa855f7, 0xf97316];
+              const col = colors[Math.floor(Math.random() * colors.length)];
+              const rocket = new THREE.Mesh(
+                new THREE.SphereGeometry(0.11, 8, 8),
+                new THREE.MeshBasicMaterial({ color: col })
+              );
+              const angle = Math.random() * Math.PI * 2;
+              const rad = 2.2 + Math.random() * 2.8;
+              rocket.position.set(Math.cos(angle) * rad, 0.4, Math.sin(angle) * rad);
+              fg.add(rocket);
+              fireworksRef.current.push({
+                mesh: rocket,
+                vel: new THREE.Vector3((Math.random() - 0.5) * 1.2, 8.5 + Math.random() * 3.5, (Math.random() - 0.5) * 1.2),
+                life: 0,
+                maxLife: 1.4,
+                burst: false,
+                color: col,
+              });
+            }
+          }
+        }
+
+        // Atualiza física dos fogos e faíscas
+        const fg = fireworksGroupRef.current;
+        if (fg && fireworksRef.current.length > 0) {
+          const nextFw: typeof fireworksRef.current = [];
+          for (const fw of fireworksRef.current) {
+            fw.life += rawDt;
+            fw.vel.y -= 7.5 * rawDt;
+            fw.mesh.position.addScaledVector(fw.vel, rawDt);
+            if (!fw.burst && fw.vel.y <= 1.2) {
+              fg.remove(fw.mesh);
+              fw.mesh.geometry.dispose();
+              (fw.mesh.material as THREE.Material).dispose();
+              for (let s = 0; s < 14; s++) {
+                const spark = new THREE.Mesh(
+                  new THREE.SphereGeometry(0.08, 6, 6),
+                  new THREE.MeshBasicMaterial({ color: fw.color, transparent: true, opacity: 1 })
+                );
+                spark.position.copy(fw.mesh.position);
+                fg.add(spark);
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.random() * Math.PI;
+                const spd = 2.5 + Math.random() * 3.8;
+                nextFw.push({
+                  mesh: spark,
+                  vel: new THREE.Vector3(
+                    Math.sin(phi) * Math.cos(theta) * spd,
+                    Math.cos(phi) * spd + 1.5,
+                    Math.sin(phi) * Math.sin(theta) * spd
+                  ),
+                  life: 0,
+                  maxLife: 1.1,
+                  burst: true,
+                  color: fw.color,
+                });
+              }
+            } else if (fw.life < fw.maxLife) {
+              if (fw.burst) {
+                const mat = fw.mesh.material as THREE.MeshBasicMaterial;
+                mat.opacity = Math.max(0, 1 - fw.life / fw.maxLife);
+              }
+              nextFw.push(fw);
+            } else {
+              fg.remove(fw.mesh);
+              fw.mesh.geometry.dispose();
+              (fw.mesh.material as THREE.Material).dispose();
+            }
+          }
+          fireworksRef.current = nextFw;
+        }
+
         // Destaca a carta do topo quando o jogador humano precisa clicar no monte Sorte ou Revés
         if (deckTopCard) {
           const waitingDeck = !!pendingChanceCardRef.current?.boardPickPending;
@@ -1465,12 +1675,7 @@ export default function BoardMonopoly3DGame({
 
   // Atualiza posição 3D dos pinos e casas construídas
   useEffect(() => {
-    const offsets = [
-      [-0.3, -0.3],
-      [0.3, -0.3],
-      [-0.3, 0.3],
-      [0.3, 0.3],
-    ];
+    const offsets = PAWN_OFFSETS;
     players.forEach((p, idx) => {
       const rig = rigsRef.current[idx];
       if (!rig) return;
@@ -1662,13 +1867,14 @@ export default function BoardMonopoly3DGame({
     const alive = resolvedPlayers.filter(p => !p.bankrupt);
     if (alive.length === 1) {
       const champ = alive[0];
-      const finalMs = matchStartRef.current ? Date.now() - matchStartRef.current : elapsedMs;
+      const finalMs = elapsedMsRef.current;
       setElapsedMs(finalMs);
       setWinner(champ);
       pushLog(`${champ.name} venceu o Banco Imobiliário 3D!`);
       const myIdx = resolvedPlayers.findIndex(p => p.id === userData.uid);
       const myPlayer = myIdx >= 0 ? resolvedPlayers[myIdx] : resolvedPlayers[0];
       const myOwned = resolvedTiles.filter(t => t.ownerIndex === myIdx);
+      const myTotalBuildings = myOwned.reduce((acc, t) => acc + (t.houses || 0), 0);
       const myHouses = myOwned.reduce((acc, t) => acc + ((t.houses || 0) <= 3 ? (t.houses || 0) : 0), 0);
       const myHotels = myOwned.filter(t => (t.houses || 0) === 4).length;
       const myShoppings = myOwned.filter(t => (t.houses || 0) === 5).length;
@@ -1683,8 +1889,10 @@ export default function BoardMonopoly3DGame({
         photoURL: userData.photoURL,
         won: champ.id === userData.uid,
         netWorth: myNetWorth,
+        cash: myPlayer?.money || 0,
         durationMs: finalMs,
         propertiesOwned: myOwned.length,
+        totalBuildings: myTotalBuildings,
         housesBuilt: myHouses,
         hotelsBuilt: myHotels,
         shoppingsBuilt: myShoppings,
@@ -1752,6 +1960,29 @@ export default function BoardMonopoly3DGame({
     diceTargetRef.current = [d1, d2];
     setDiceValues([d1, d2]);
 
+    let startCreditedInStep = false;
+    let startLoanPaid = 0;
+
+    const creditPassStartNow = () => {
+      if (startCreditedInStep) return;
+      startCreditedInStep = true;
+      const curList = playersRef.current;
+      const curMover = curList[turnIndex];
+      if (!curMover) return;
+      const curDebt = curMover.loanDebt || 0;
+      startLoanPaid = curDebt > 0 ? Math.min(curDebt, 100) : 0;
+      const nextList = curList.map((p, idx) =>
+        idx === turnIndex
+          ? { ...p, money: p.money + 200 - startLoanPaid, loanDebt: curDebt - startLoanPaid }
+          : p
+      );
+      playersRef.current = nextList;
+      setPlayers(nextList);
+      setPlayerMoods(prev => ({ ...prev, [curMover.id]: { mood: 'happy', until: Date.now() + 2200 } }));
+      if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.0);
+      setEventLog(`🎉 ${curMover.name} passou pelo Início e recebeu +$200${startLoanPaid > 0 ? ` (-$${startLoanPaid} empréstimo)` : ''}!`);
+    };
+
     const resolveLandingOnTile = (
       oldPos: number,
       basePlayers: BoardPlayer[],
@@ -1764,13 +1995,16 @@ export default function BoardMonopoly3DGame({
       const mover = basePlayers[turnIndex];
       const newPos = (oldPos + total) % latestTiles.length;
       const passedStart = oldPos + total >= latestTiles.length;
-      let paidLoanOnStart = 0;
+      let paidLoanOnStart = startLoanPaid;
       let nextLoanDebt = mover.loanDebt || 0;
-      if (passedStart && nextLoanDebt > 0) {
-        paidLoanOnStart = Math.min(nextLoanDebt, 100);
-        nextLoanDebt -= paidLoanOnStart;
+      let newMoney = mover.money;
+      if (passedStart && !startCreditedInStep) {
+        if (nextLoanDebt > 0) {
+          paidLoanOnStart = Math.min(nextLoanDebt, 100);
+          nextLoanDebt -= paidLoanOnStart;
+        }
+        newMoney += 200 - paidLoanOnStart;
       }
-      let newMoney = mover.money + (passedStart ? 200 - paidLoanOnStart : 0);
       let log = `${logPrefix}${passedStart ? ` (passou pelo Início +200${paidLoanOnStart > 0 ? `, -$${paidLoanOnStart} empréstimo` : ''})` : ''}. `;
 
       const landed = latestTiles[newPos];
@@ -1780,12 +2014,15 @@ export default function BoardMonopoly3DGame({
       );
 
       if (landed.type === 'tax') {
-        newMoney -= 120;
-        log += `Pagou 120 moedas de ${landed.name}.`;
+        const taxAmt = getTaxAmountForPlayer(turnIndex, nextTiles, startingMoney);
+        newMoney -= taxAmt;
+        log += `Pagou $${taxAmt} de ${landed.name}.`;
+        setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'sad', until: Date.now() + 2600 } }));
         if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
       } else if (landed.index === GOTO_JAIL_TILE_INDEX) {
         nextPlayers[turnIndex] = { ...nextPlayers[turnIndex], position: JAIL_TILE_INDEX, skipTurns: 3, jailCount: (nextPlayers[turnIndex].jailCount || 0) + 1, consecutiveDoubles: 0 };
         log += `Foi para a Prisão!`;
+        setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'sad', until: Date.now() + 2600 } }));
         if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
         finalizeTurn(nextTiles, nextPlayers, log, [d1, d2], false);
         return;
@@ -1843,13 +2080,32 @@ export default function BoardMonopoly3DGame({
           }
           newMoney -= rent;
           nextPlayers[landed.ownerIndex].money += rent;
+          setPlayerMoods(prev => ({
+            ...prev,
+            [mover.id]: { mood: 'sad', until: Date.now() + 2600 },
+            [nextPlayers[landed.ownerIndex!].id]: { mood: 'happy', until: Date.now() + 2600 },
+          }));
           const payerRig = rigsRef.current[turnIndex];
           const ownerRig = rigsRef.current[landed.ownerIndex];
           if (payerRig) triggerAvatarState(payerRig, 'stunned', 1.2);
           if (ownerRig) triggerAvatarState(ownerRig, 'celebrate', 1.2);
+        } else if (landed.type === 'company') {
+          const dividend = Math.max(15, Math.round((landed.price || 200) * 0.10));
+          newMoney += dividend;
+          log += `Lucrou +$${dividend} de dividendos na sua ${landed.name}!`;
+          setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'happy', until: Date.now() + 2200 } }));
+          if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
         } else if (landed.type === 'property') {
-          // Revisitou sua própria propriedade: pode construir Casa -> Hotel -> Shopping!
+          // Revisitou sua própria propriedade: lucra com edificações e pode expandir Casa -> Hotel -> Shopping!
           const curLevel = landed.houses || 0;
+          if (curLevel >= 1) {
+            const assetVal = (landed.price || 100) + curLevel * getBuildCost(landed);
+            const profit = Math.max(10, Math.round(assetVal * 0.05));
+            newMoney += profit;
+            log += `Lucrou +$${profit} com ${getBuildingLabel(curLevel)} em ${landed.name}! `;
+            setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'happy', until: Date.now() + 2200 } }));
+            if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.0);
+          }
           const bCost = getBuildCost(landed);
           if (curLevel < 5 && newMoney >= bCost) {
             if (!mover.isCpu) {
@@ -1864,7 +2120,7 @@ export default function BoardMonopoly3DGame({
               log += `Expandiu ${landed.name} para ${getBuildingLabel(curLevel + 1)} (-${bCost})!`;
               if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
             }
-          } else {
+          } else if (curLevel === 0) {
             log += `Visitou sua própria propriedade (${landed.name} - ${getBuildingLabel(curLevel)}).`;
           }
         }
@@ -1898,15 +2154,21 @@ export default function BoardMonopoly3DGame({
           ? `🎉 ${activePlayer.name} tirou dupla (${d1}+${d2}) e saiu da Prisão`
           : `💰 ${activePlayer.name} pagou $${bail} de fiança após 3 rodadas e saiu da Prisão (${d1}+${d2})`;
         setEventLog(`${prefix}! Avançando ${total} casas...`);
-        const pawnOffsets = [[-0.32, -0.32], [0.32, -0.32], [-0.32, 0.32], [0.32, 0.32]];
-        const steps: THREE.Vector3[] = [];
+        const pawnOffsets = PAWN_OFFSETS;
+        const steps: { target: THREE.Vector3; onReach?: () => void }[] = [];
         for (let s = 1; s <= total; s++) {
-          const tp = getTileWorldPos((activePlayer.position + s) % tilesRef.current.length);
-          steps.push(new THREE.Vector3(tp.x + pawnOffsets[turnIndex][0], 0.1, tp.z + pawnOffsets[turnIndex][1]));
+          const tileIdx = (activePlayer.position + s) % tilesRef.current.length;
+          const tp = getTileWorldPos(tileIdx);
+          steps.push({
+            target: new THREE.Vector3(tp.x + pawnOffsets[turnIndex][0], 0.1, tp.z + pawnOffsets[turnIndex][1]),
+            onReach: tileIdx === 0 ? creditPassStartNow : undefined,
+          });
         }
+        playersRef.current = freedPlayers;
+        setPlayers(freedPlayers);
         hopQueuesRef.current[turnIndex].push(...steps);
         scheduleGameTimer(() => {
-          resolveLandingOnTile(activePlayer.position, freedPlayers, prefix, 0, false);
+          resolveLandingOnTile(activePlayer.position, playersRef.current, prefix, 0, false);
         }, total * 335 + 280);
       }, 1550);
       return;
@@ -1927,20 +2189,18 @@ export default function BoardMonopoly3DGame({
     }
 
     const oldPos = activePlayer.position;
-    const pawnOffsets = [
-      [-0.32, -0.32],
-      [0.32, -0.32],
-      [-0.32, 0.32],
-      [0.32, 0.32],
-    ];
+    const pawnOffsets = PAWN_OFFSETS;
 
     scheduleGameTimer(() => {
       setEventLog(`🦶 ${activePlayer.name} tirou ${d1} + ${d2} = ${total}${isDoubles ? ' (DUPLA!)' : ''} e está avançando ${total} casas...`);
-      const steps: THREE.Vector3[] = [];
+      const steps: { target: THREE.Vector3; onReach?: () => void }[] = [];
       for (let s = 1; s <= total; s++) {
         const tileIdx = (oldPos + s) % tilesRef.current.length;
         const tp = getTileWorldPos(tileIdx);
-        steps.push(new THREE.Vector3(tp.x + pawnOffsets[turnIndex][0], 0.1, tp.z + pawnOffsets[turnIndex][1]));
+        steps.push({
+          target: new THREE.Vector3(tp.x + pawnOffsets[turnIndex][0], 0.1, tp.z + pawnOffsets[turnIndex][1]),
+          onReach: tileIdx === 0 ? creditPassStartNow : undefined,
+        });
       }
       hopQueuesRef.current[turnIndex].push(...steps);
     }, 1550);
@@ -2131,6 +2391,18 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleForfeitMatch = () => {
+    celebrationRef.current = null;
+    if (victoryAudioRef.current) {
+      victoryAudioRef.current.pause();
+      victoryAudioRef.current = null;
+    }
+    if (fireworksGroupRef.current) {
+      while (fireworksGroupRef.current.children.length > 0) {
+        fireworksGroupRef.current.remove(fireworksGroupRef.current.children[0]);
+      }
+    }
+    fireworksRef.current = [];
+    diceRefs.current.forEach(d => { if (d) d.visible = true; });
     pendingTimersRef.current = [];
     setRolling(false);
     setPendingBuyTile(null);
@@ -2302,13 +2574,24 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleRestartMatch = () => {
+    celebrationRef.current = null;
+    if (victoryAudioRef.current) {
+      victoryAudioRef.current.pause();
+      victoryAudioRef.current = null;
+    }
+    if (fireworksGroupRef.current) {
+      while (fireworksGroupRef.current.children.length > 0) {
+        fireworksGroupRef.current.remove(fireworksGroupRef.current.children[0]);
+      }
+    }
+    fireworksRef.current = [];
+    diceRefs.current.forEach(d => { if (d) d.visible = true; });
     pendingTimersRef.current = [];
     setGameSpeed(1);
-    hopQueuesRef.current = [[], [], [], []];
-    hopAnimRef.current = [null, null, null, null];
+    hopQueuesRef.current = [[], [], [], [], []];
+    hopAnimRef.current = [null, null, null, null, null];
     chanceDeckRef.current = createShuffledDeck();
-    const initBills: Record<number, number> = {};
-    STARTING_BILL_PACKET.forEach(p => { initBills[p.value] = p.count; });
+    const initBills = buildDefaultBillsPacket(startingMoney);
     setBillSelection(initBills);
     setMyBills(initBills);
     setTiles(INITIAL_TILES.map(t => ({ ...t })));
@@ -2322,7 +2605,7 @@ export default function BoardMonopoly3DGame({
     });
     const resetPlayers = indexed.map(({ pl }) => ({
       ...pl,
-      money: STARTING_MONEY,
+      money: startingMoney,
       position: 0,
       skipTurns: 0,
       jailCount: 0,
@@ -2332,12 +2615,7 @@ export default function BoardMonopoly3DGame({
       bankrupt: false,
     }));
     const startPos = getTileWorldPos(0);
-    const pawnOffsets = [
-      [-0.32, -0.32],
-      [0.32, -0.32],
-      [-0.32, 0.32],
-      [0.32, 0.32],
-    ];
+    const pawnOffsets = PAWN_OFFSETS;
     rigsRef.current = indexed.map(({ origIdx }, newIdx) => {
       const rig = rigsRef.current[origIdx] || null;
       if (rig) {
@@ -2571,39 +2849,39 @@ export default function BoardMonopoly3DGame({
                 <div style={{ fontSize: '0.75rem', fontWeight: 900, color: '#4ade80', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.3rem' }}>
                   🏦 Passo 1 de 2 · Banco
                 </div>
-                <h3 style={{ margin: '0 0 0.35rem 0', fontSize: '1.2rem' }}>Escolha suas Cédulas Iniciais (${STARTING_MONEY.toLocaleString('pt-BR')})</h3>
+                <h3 style={{ margin: '0 0 0.35rem 0', fontSize: '1.2rem' }}>Escolha suas Cédulas Iniciais (${startingMoney.toLocaleString('pt-BR')})</h3>
                 <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.83rem', color: '#cbd5e1' }}>
-                  Monte seu pacote de <strong style={{ color: '#fbbf24' }}>${STARTING_MONEY.toLocaleString('pt-BR')}</strong> com as notas que preferir (lembre de separar notas menores para troco!):
+                  Monte seu pacote de <strong style={{ color: '#fbbf24' }}>${startingMoney.toLocaleString('pt-BR')}</strong> com as notas que preferir (lembre de separar notas menores para troco!):
                 </p>
 
                 <div style={{ display: 'flex', gap: '0.45rem', justifyContent: 'center', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
                   <button
                     type="button"
-                    onClick={() => {
-                      const init: Record<number, number> = {};
-                      STARTING_BILL_PACKET.forEach(p => { init[p.value] = p.count; });
-                      setBillSelection(init);
-                    }}
+                    onClick={() => setBillSelection(buildDefaultBillsPacket(startingMoney))}
                     className="login-btn"
                     style={{ padding: '0.35rem 0.7rem', fontSize: '0.74rem', background: 'rgba(34,197,94,0.18)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac' }}
                   >
-                    ⚖️ Troco Fácil ($1.200)
+                    ⚖️ Troco Fácil (${startingMoney.toLocaleString('pt-BR')})
                   </button>
                   <button
                     type="button"
-                    onClick={() => setBillSelection({ 500: 2, 200: 1 })}
+                    onClick={() => {
+                      const hi: Record<number, number> = {};
+                      for (const b of breakdownBanknotes(startingMoney)) hi[b.value] = b.count;
+                      setBillSelection(hi);
+                    }}
                     className="login-btn"
                     style={{ padding: '0.35rem 0.7rem', fontSize: '0.74rem', background: 'rgba(168,85,247,0.18)', border: '1px solid rgba(168,85,247,0.4)', color: '#e9d5ff' }}
                   >
-                    💎 Notas Altas ($1.200)
+                    💎 Notas Altas (${startingMoney.toLocaleString('pt-BR')})
                   </button>
                   <button
                     type="button"
-                    onClick={() => setBillSelection({ 100: 12 })}
+                    onClick={() => setBillSelection({ 100: Math.floor(startingMoney / 100) })}
                     className="login-btn"
                     style={{ padding: '0.35rem 0.7rem', fontSize: '0.74rem', background: 'rgba(56,189,248,0.18)', border: '1px solid rgba(56,189,248,0.4)', color: '#bae6fd' }}
                   >
-                    💵 12× $100
+                    💵 {Math.floor(startingMoney / 100)}× $100
                   </button>
                   <button
                     type="button"
@@ -2618,8 +2896,8 @@ export default function BoardMonopoly3DGame({
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: '0.6rem', marginBottom: '0.95rem', padding: '0.75rem', borderRadius: '12px', background: 'rgba(15,23,42,0.7)', border: '1px solid rgba(255,255,255,0.1)' }}>
                   {BANKNOTE_DENOMS.map(denom => {
                     const cnt = billSelection[denom.value] || 0;
-                    const canAdd1 = chosenBillTotal + denom.value <= STARTING_MONEY;
-                    const canAdd5 = chosenBillTotal + denom.value * 5 <= STARTING_MONEY;
+                    const canAdd1 = chosenBillTotal + denom.value <= startingMoney;
+                    const canAdd5 = chosenBillTotal + denom.value * 5 <= startingMoney;
                     return (
                       <div key={denom.value} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', padding: '0.4rem', borderRadius: '8px', background: 'rgba(255,255,255,0.03)' }}>
                         <RealisticBanknote {...denom} count={cnt} compact />
@@ -2658,25 +2936,25 @@ export default function BoardMonopoly3DGame({
 
                 <div style={{ marginBottom: '0.9rem', fontSize: '0.92rem', fontWeight: 800 }}>
                   Total escolhido:{' '}
-                  <span style={{ color: chosenBillTotal === STARTING_MONEY ? '#4ade80' : '#fbbf24' }}>
+                  <span style={{ color: chosenBillTotal === startingMoney ? '#4ade80' : '#fbbf24' }}>
                     ${chosenBillTotal.toLocaleString('pt-BR')}
                   </span>{' '}
-                  / ${STARTING_MONEY.toLocaleString('pt-BR')}
-                  {chosenBillTotal < STARTING_MONEY && (
+                  / ${startingMoney.toLocaleString('pt-BR')}
+                  {chosenBillTotal < startingMoney && (
                     <span style={{ color: '#94a3b8', fontSize: '0.78rem', marginLeft: '6px' }}>
-                      (Faltam ${(STARTING_MONEY - chosenBillTotal).toLocaleString('pt-BR')})
+                      (Faltam ${(startingMoney - chosenBillTotal).toLocaleString('pt-BR')})
                     </span>
                   )}
                 </div>
 
                 <button
-                  disabled={chosenBillTotal !== STARTING_MONEY}
+                  disabled={chosenBillTotal !== startingMoney}
                   onClick={() => {
                     setMyBills({ ...billSelection });
                     setPreGameStep('order');
                   }}
                   className="login-btn"
-                  style={{ width: '100%', padding: '0.8rem', background: chosenBillTotal === STARTING_MONEY ? 'linear-gradient(135deg, #22c55e, #15803d)' : 'rgba(255,255,255,0.12)', color: chosenBillTotal === STARTING_MONEY ? '#fff' : '#94a3b8', fontWeight: 800, fontSize: '0.98rem', border: 'none', cursor: chosenBillTotal === STARTING_MONEY ? 'pointer' : 'not-allowed' }}
+                  style={{ width: '100%', padding: '0.8rem', background: chosenBillTotal === startingMoney ? 'linear-gradient(135deg, #22c55e, #15803d)' : 'rgba(255,255,255,0.12)', color: chosenBillTotal === startingMoney ? '#fff' : '#94a3b8', fontWeight: 800, fontSize: '0.98rem', border: 'none', cursor: chosenBillTotal === startingMoney ? 'pointer' : 'not-allowed' }}
                 >
                   💵 Confirmar Cédulas e Sortear Ordem nos Dados →
                 </button>
@@ -2799,12 +3077,21 @@ export default function BoardMonopoly3DGame({
                       <div>
                         <div style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>{r.studentName}</div>
                         <div style={{ fontSize: '0.73rem', color: '#94a3b8' }}>
-                          {r.wins}V · {r.propertiesOwned} terrenos · 🏠 {r.housesBuilt} · 🏨 {r.hotelsBuilt} · 🏬 {r.shoppingsBuilt}
+                          {r.wins}V · {r.propertiesOwned} terrenos · 🏗️ {r.totalBuildings ?? (r.housesBuilt + r.hotelsBuilt + r.shoppingsBuilt)} (🏠{r.housesBuilt} 🏨{r.hotelsBuilt} 🏬{r.shoppingsBuilt})
                           {r.bestTimeMs ? ` · ⏱️ ${formatStopwatchMs(r.bestTimeMs)}` : ''}
                         </div>
                       </div>
                     </div>
-                    <strong style={{ color: '#4ade80', fontSize: '0.92rem' }}>${r.bestNetWorth.toLocaleString('pt-BR')}</strong>
+                    <div style={{ textAlign: 'right' }}>
+                      <strong style={{ color: '#4ade80', fontSize: '0.92rem', display: 'block' }} title="Patrimônio Total (Saldo + Terrenos + Construções)">
+                        Patrimônio: ${r.bestNetWorth.toLocaleString('pt-BR')}
+                      </strong>
+                      {r.bestCash !== undefined && (
+                        <span style={{ fontSize: '0.72rem', color: '#fbbf24' }}>
+                          Caixa: ${r.bestCash.toLocaleString('pt-BR')}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -2946,7 +3233,8 @@ export default function BoardMonopoly3DGame({
         const myProps = tiles.filter(t => t.ownerIndex === myIdx);
         const curDebt = me?.loanDebt || 0;
         const canRecover = (me?.money || 0) >= 0;
-        const canLoanMore = curDebt + 250 <= 1250;
+        const _canLoanMore = curDebt + 250 <= 1250;
+        void _canLoanMore;
         return (
           <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 42, padding: '1rem' }}>
             <div className="glass-panel" style={{ maxWidth: '720px', width: '100%', padding: '1.35rem', border: '2px solid #ef4444', maxHeight: '90vh', overflowY: 'auto' }}>

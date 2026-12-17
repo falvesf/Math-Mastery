@@ -64,10 +64,10 @@ export const GAME_MODES: Record<MissionGameMode, GameModeMeta> = {
     shortLabel: 'Banco Imobiliário',
     badgeIcon: '🎲',
     color: '#22c55e',
-    description: 'Jogo de tabuleiro para até 4 jogadores com 2 dados 3D, propriedades, cartas e avatares como pinos.',
+    description: 'Jogo de tabuleiro para até 5 jogadores com 2 dados 3D, propriedades, cartas e avatares como pinos.',
     objectiveText: 'Objetivo: vencer os adversários no Banco Imobiliário.',
     supportsPvp: true,
-    maxPlayers: 4,
+    maxPlayers: 5,
   },
 };
 

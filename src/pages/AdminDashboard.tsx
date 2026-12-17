@@ -94,6 +94,7 @@ export interface QuestDef {
     chestModelId?: string;
     _gameMode?: string;
     _boardPlayerCount?: number;
+  _boardVictoryMusicUrl?: string;
     _rubikCategory?: string;
   };
   mode?: 'classic' | 'live';
@@ -919,11 +920,12 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
             ...raw,
             gameMode: raw.gameMode || cc?._gameMode || 'rpg',
             boardPlayerCount: raw.boardPlayerCount ?? cc?._boardPlayerCount ?? 4,
+            boardVictoryMusicUrl: raw.boardVictoryMusicUrl ?? cc?._boardVictoryMusicUrl ?? '',
             rubikCategory: raw.rubikCategory || cc?._rubikCategory || '3x3',
           };
         }
         if (cc?._gameMode) {
-          return { mode: 'none', scenarioId: '', monsters: [], bossId: '', gameMode: cc._gameMode, boardPlayerCount: cc._boardPlayerCount ?? 4, rubikCategory: cc._rubikCategory || '3x3' };
+          return { mode: 'none', scenarioId: '', monsters: [], bossId: '', gameMode: cc._gameMode, boardPlayerCount: cc._boardPlayerCount ?? 4, boardVictoryMusicUrl: cc._boardVictoryMusicUrl ?? '', rubikCategory: cc._rubikCategory || '3x3' };
         }
         return null;
       })(),
@@ -2059,6 +2061,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         ...(questChestConfig || { itemIds: ['', '', '', ''], itemQuantities: [1, 1, 1, 1], slotChances: [50, 25, 10, 5], dropChance: 100 }),
         _gameMode: (questMapConfig as any)?.gameMode || 'rpg',
         _boardPlayerCount: (questMapConfig as any)?.boardPlayerCount || 4,
+        _boardVictoryMusicUrl: (questMapConfig as any)?.boardVictoryMusicUrl || '',
         _rubikCategory: (questMapConfig as any)?.rubikCategory || '3x3',
       },
       mode: questMode,
@@ -2133,6 +2136,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         ...(questChestConfig || { itemIds: ['', '', '', ''], itemQuantities: [1, 1, 1, 1], slotChances: [50, 25, 10, 5], dropChance: 100 }),
         _gameMode: (questMapConfig as any)?.gameMode || 'rpg',
         _boardPlayerCount: (questMapConfig as any)?.boardPlayerCount || 4,
+        _boardVictoryMusicUrl: (questMapConfig as any)?.boardVictoryMusicUrl || '',
         _rubikCategory: (questMapConfig as any)?.rubikCategory || '3x3',
       };
       await supabase.from('quests').update({ chestconfig: chestPayload }).eq('id', questId);
@@ -3779,7 +3783,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                       {selectedGameMode === 'board' && (
                         <div style={{ marginTop: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                           <span style={{ fontSize: '0.82rem', color: '#6ee7b7', fontWeight: 'bold' }}>Participantes (Jogador + Monstros CPU):</span>
-                          {[2, 3, 4].map(cnt => {
+                          {[2, 3, 4, 5].map(cnt => {
                             const active = ((questMapConfig as any)?.boardPlayerCount || 4) === cnt;
                             return (
                               <button

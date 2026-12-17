@@ -256,7 +256,7 @@ export interface QuestConfigModalProps {
   questBattleBiome: 'plains' | 'nether' | 'desert' | 'snow' | 'end';
   setQuestBattleBiome: (v: 'plains' | 'nether' | 'desert' | 'snow' | 'end') => void;
   // Mapa explorável
-  questMapConfig: { mode: 'none' | 'scenario' | 'procedural'; scenarioId: string; monsters: string[]; bossId: string; gameMode?: MissionGameMode; boardPlayerCount?: number; rubikCategory?: RubikCategory };
+  questMapConfig: { mode: 'none' | 'scenario' | 'procedural'; scenarioId: string; monsters: string[]; bossId: string; gameMode?: MissionGameMode; boardPlayerCount?: number; boardVictoryMusicUrl?: string; rubikCategory?: RubikCategory };
   setQuestMapConfig: (v: any) => void;
   questBattleBgPosX: number;
   setQuestBattleBgPosX: (v: number) => void;
@@ -1034,8 +1034,18 @@ function ArenaTab(p: QuestConfigModalProps) {
       <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '1rem' }}>
         Escolha uma música do banco de áudio para tocar durante a batalha. Defina o volume.
       </p>
-      <div style={{ maxWidth: '520px' }}>
+      <div style={{ maxWidth: '520px', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
         <SoundField label="Música da Batalha" value={p.questBattleMusicUrl} onChange={p.setQuestBattleMusicUrl} categoryFilter="music" placeholder="URL da música..." volume={p.questBattleMusicVolume ?? 0.5} />
+        {gameMode === 'board' && (
+          <SoundField
+            label="Música de Comemoração do Vencedor (Banco Imobiliário)"
+            value={(p.questMapConfig as any)?.boardVictoryMusicUrl || ''}
+            onChange={(val) => p.setQuestMapConfig((prev: any) => ({ ...(prev || {}), boardVictoryMusicUrl: val }))}
+            categoryFilter="music"
+            placeholder="URL da música de vitória..."
+            volume={p.questBattleMusicVolume ?? 0.5}
+          />
+        )}
         <div>
           <label style={{ display: 'block', marginBottom: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Volume da música: {Math.round((p.questBattleMusicVolume ?? 0.5) * 100)}%</label>
           <input type="range" min="0" max="1" step="0.05" value={p.questBattleMusicVolume ?? 0.5} onChange={e => p.setQuestBattleMusicVolume(parseFloat(e.target.value))} style={{ width: '100%', accentColor: 'var(--gold-primary)' }} />

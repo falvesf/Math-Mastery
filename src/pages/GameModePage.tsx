@@ -25,6 +25,7 @@ export default function GameModePage() {
   const lockedCatParam = searchParams.get('cat') as RubikCategory | null;
   const themeParam = searchParams.get('theme') || undefined;
   const opponentNameParam = searchParams.get('oppName') || undefined;
+  const victoryMusicParam = searchParams.get('victoryMusic') || undefined;
   const [pvpPeerJoined, setPvpPeerJoined] = useState(false);
 
   const [questLoaded, setQuestLoaded] = useState<boolean>(!questId);
@@ -32,6 +33,7 @@ export default function GameModePage() {
     title: string;
     xpReward: number;
     boardPlayerCount: number;
+    boardVictoryMusicUrl?: string;
     rubikCategory?: RubikCategory;
     battleMusicUrl?: string;
     battleMusicVolume?: number;
@@ -67,15 +69,20 @@ export default function GameModePage() {
     )
       .then(({ data }) => {
         if (data) {
-          const cfg = (data.map_config || {}) as { boardPlayerCount?: number; rubikCategory?: RubikCategory };
-          const cc = (data.chestconfig || {}) as { _boardPlayerCount?: number; _rubikCategory?: RubikCategory };
-          const bCount = Math.min(4, Math.max(2, Number(cfg.boardPlayerCount ?? cc._boardPlayerCount) || 4));
+          const cfg = (data.map_config || {}) as { boardPlayerCount?: number; boardVictoryMusicUrl?: string; rubikCategory?: RubikCategory };
+          const cc = (data.chestconfig || {}) as { _boardPlayerCount?: number; _boardVictoryMusicUrl?: string; _rubikCategory?: RubikCategory };
+          const bCount = Math.min(5, Math.max(2, Number(cfg.boardPlayerCount ?? cc._boardPlayerCount) || 4));
+          const bVictoryMusic = cfg.boardVictoryMusicUrl || cc._boardVictoryMusicUrl || undefined;
+          if (bVictoryMusic && typeof window !== 'undefined') {
+            try { window.localStorage.setItem(`board_victory_music_${tenantId || 'default'}`, bVictoryMusic); } catch {}
+          }
           const rCat = (cfg.rubikCategory || cc._rubikCategory || '3x3') as RubikCategory;
           setActiveRubikCat(rCat);
           setQuestInfo({
             title: data.title,
             xpReward: Number(data.xp_reward || 100),
             boardPlayerCount: bCount,
+            boardVictoryMusicUrl: bVictoryMusic,
             rubikCategory: rCat,
             battleMusicUrl: (data as any).battle_music_url || undefined,
             battleMusicVolume: (data as any).battle_music_volume ?? 0.5,
@@ -236,9 +243,14 @@ export default function GameModePage() {
         questId={questId}
         isPvp={isPvpMode}
         roomId={isPvpMode ? (joinRoomId || roomId) : null}
-        playerCount={isPvpMode ? 4 : (questInfo?.boardPlayerCount ?? 4)}
+        playerCount={isPvpMode ? 5 : (questInfo?.boardPlayerCount ?? 4)}
         battleMusicUrl={questInfo?.battleMusicUrl}
         battleMusicVolume={questInfo?.battleMusicVolume}
+        victoryMusicUrl={
+          questInfo?.boardVictoryMusicUrl ||
+          victoryMusicParam ||
+          (typeof window !== 'undefined' ? window.localStorage.getItem(`board_victory_music_${tenantId || 'default'}`) || undefined : undefined)
+        }
         onExit={handleExit}
         onQuestComplete={handleQuestComplete}
       />

@@ -32,8 +32,10 @@ export interface BoardRankingEntry {
   photoURL?: string;
   wins: number;
   bestNetWorth: number;
+  bestCash?: number;
   bestTimeMs?: number;
   propertiesOwned: number;
+  totalBuildings?: number;
   housesBuilt: number;
   hotelsBuilt: number;
   shoppingsBuilt: number;
@@ -237,8 +239,10 @@ export async function recordBoardMatchResult(params: {
   photoURL?: string;
   won: boolean;
   netWorth: number;
+  cash?: number;
   durationMs?: number;
   propertiesOwned: number;
+  totalBuildings?: number;
   housesBuilt: number;
   hotelsBuilt: number;
   shoppingsBuilt: number;
@@ -279,8 +283,10 @@ export async function recordBoardMatchResult(params: {
       photoURL: params.photoURL,
       wins,
       bestNetWorth,
+      bestCash: Math.max(prev?.bestCash || 0, Math.round(params.cash ?? params.netWorth)),
       bestTimeMs,
       propertiesOwned: Math.max(prev?.propertiesOwned || 0, params.propertiesOwned),
+      totalBuildings: Math.max(prev?.totalBuildings || 0, params.totalBuildings ?? 0),
       housesBuilt: (prev?.housesBuilt || 0) + params.housesBuilt,
       hotelsBuilt: (prev?.hotelsBuilt || 0) + params.hotelsBuilt,
       shoppingsBuilt: (prev?.shoppingsBuilt || 0) + params.shoppingsBuilt,
