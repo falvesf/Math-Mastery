@@ -1015,6 +1015,14 @@ export default function BoardMonopoly3DGame({
   const [orderRolls, setOrderRolls] = useState<Record<string, { d1: number; d2: number; total: number }>>({});
   const [rollingOrder, setRollingOrder] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [gameSpeed, setGameSpeed] = useState<0 | 1 | 2 | 3>(1);
+  const gameSpeedRef = useRef<0 | 1 | 2 | 3>(1);
+  gameSpeedRef.current = gameSpeed;
+  const gameElapsedRef = useRef(0);
+  const pendingTimersRef = useRef<{ remaining: number; cb: () => void }[]>([]);
+  const scheduleGameTimer = (cb: () => void, baseMs: number) => {
+    pendingTimersRef.current.push({ remaining: baseMs, cb });
+  };
   const matchStartRef = useRef<number | null>(null);
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<BoardRankingEntry[]>([]);
@@ -1076,7 +1084,8 @@ export default function BoardMonopoly3DGame({
     if (!matchStarted || winner) return;
     if (!matchStartRef.current) matchStartRef.current = Date.now();
     const id = window.setInterval(() => {
-      if (matchStartRef.current) setElapsedMs(Date.now() - matchStartRef.current);
+      if (gameSpeedRef.current === 0) return;
+      setElapsedMs(prev => prev + 100);
     }, 100);
     return () => window.clearInterval(id);
   }, [matchStarted, winner]);
@@ -1311,8 +1320,24 @@ export default function BoardMonopoly3DGame({
     const clock = new THREE.Clock();
     let animId = 0;
     const animate = () => {
-      const dt = clock.getDelta();
-      const elapsed = clock.elapsedTime;
+      const rawDt = Math.min(clock.getDelta(), 0.05);
+      const speed = gameSpeedRef.current;
+      const dt = rawDt * speed;
+      gameElapsedRef.current += dt;
+      const elapsed = gameElapsedRef.current;
+
+      if (dt > 0 && pendingTimersRef.current.length > 0) {
+        const dtMs = dt * 1000;
+        const stillPending: { remaining: number; cb: () => void }[] = [];
+        const ready: (() => void)[] = [];
+        for (const t of pendingTimersRef.current) {
+          t.remaining -= dtMs;
+          if (t.remaining <= 0) ready.push(t.cb);
+          else stillPending.push(t);
+        }
+        pendingTimersRef.current = stillPending;
+        ready.forEach(cb => cb());
+      }
 
       if (diceAnimRef.current > 0) {
         diceAnimRef.current = Math.max(0, diceAnimRef.current - dt);
@@ -1684,7 +1709,7 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleRollDice = () => {
-    if (rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
+    if (gameSpeedRef.current === 0 || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
     const activePlayer = players[turnIndex];
     if (!activePlayer || activePlayer.bankrupt) return;
 
@@ -1841,18 +1866,18 @@ export default function BoardMonopoly3DGame({
 
     // Se está na Prisão (Detenção): precisa tirar dupla para sair sem pagar fiança!
     if (activePlayer.skipTurns > 0) {
-      window.setTimeout(() => {
+      scheduleGameTimer(() => {
         if (!isDoubles && activePlayer.skipTurns > 1) {
           setRolling(false);
-          const updated = players.map((p, idx) =>
+          const updated = playersRef.current.map((p, idx) =>
             idx === turnIndex ? { ...p, skipTurns: p.skipTurns - 1, consecutiveDoubles: 0 } : p
           );
-          finalizeTurn(tiles, updated, `${activePlayer.name} tirou ${d1}+${d2} (não deu dupla) e continua na Prisão.`, [d1, d2]);
+          finalizeTurn(tilesRef.current, updated, `${activePlayer.name} tirou ${d1}+${d2} (não deu dupla) e continua na Prisão.`, [d1, d2]);
           return;
         }
         // Saiu por dupla OU completou 3 tentativas e paga fiança progressiva automática
         const bail = isDoubles ? 0 : getBailCost(activePlayer);
-        const freedPlayers = players.map((p, idx) =>
+        const freedPlayers = playersRef.current.map((p, idx) =>
           idx === turnIndex ? { ...p, skipTurns: 0, money: p.money - bail, consecutiveDoubles: 0 } : p
         );
         const prefix = isDoubles
@@ -1862,11 +1887,11 @@ export default function BoardMonopoly3DGame({
         const pawnOffsets = [[-0.32, -0.32], [0.32, -0.32], [-0.32, 0.32], [0.32, 0.32]];
         const steps: THREE.Vector3[] = [];
         for (let s = 1; s <= total; s++) {
-          const tp = getTileWorldPos((activePlayer.position + s) % tiles.length);
+          const tp = getTileWorldPos((activePlayer.position + s) % tilesRef.current.length);
           steps.push(new THREE.Vector3(tp.x + pawnOffsets[turnIndex][0], 0.1, tp.z + pawnOffsets[turnIndex][1]));
         }
         hopQueuesRef.current[turnIndex].push(...steps);
-        window.setTimeout(() => {
+        scheduleGameTimer(() => {
           resolveLandingOnTile(activePlayer.position, freedPlayers, prefix, 0, false);
         }, total * 335 + 280);
       }, 1550);
@@ -1876,13 +1901,13 @@ export default function BoardMonopoly3DGame({
     // 3 duplas seguidas => Prisão direta!
     const nextDoublesCount = isDoubles ? (activePlayer.consecutiveDoubles || 0) + 1 : 0;
     if (nextDoublesCount >= 3) {
-      window.setTimeout(() => {
+      scheduleGameTimer(() => {
         setRolling(false);
-        const updated = players.map((p, idx) =>
+        const updated = playersRef.current.map((p, idx) =>
           idx === turnIndex ? { ...p, position: JAIL_TILE_INDEX, skipTurns: 3, jailCount: (p.jailCount || 0) + 1, consecutiveDoubles: 0 } : p
         );
         if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.4);
-        finalizeTurn(tiles, updated, `🚨 ${activePlayer.name} tirou 3 duplas seguidas (${d1}+${d2}) e foi para a Prisão!`, [d1, d2]);
+        finalizeTurn(tilesRef.current, updated, `🚨 ${activePlayer.name} tirou 3 duplas seguidas (${d1}+${d2}) e foi para a Prisão!`, [d1, d2]);
       }, 1550);
       return;
     }
@@ -1895,18 +1920,18 @@ export default function BoardMonopoly3DGame({
       [0.32, 0.32],
     ];
 
-    window.setTimeout(() => {
+    scheduleGameTimer(() => {
       setEventLog(`🦶 ${activePlayer.name} tirou ${d1} + ${d2} = ${total}${isDoubles ? ' (DUPLA!)' : ''} e está avançando ${total} casas...`);
       const steps: THREE.Vector3[] = [];
       for (let s = 1; s <= total; s++) {
-        const tileIdx = (oldPos + s) % tiles.length;
+        const tileIdx = (oldPos + s) % tilesRef.current.length;
         const tp = getTileWorldPos(tileIdx);
         steps.push(new THREE.Vector3(tp.x + pawnOffsets[turnIndex][0], 0.1, tp.z + pawnOffsets[turnIndex][1]));
       }
       hopQueuesRef.current[turnIndex].push(...steps);
     }, 1550);
 
-    window.setTimeout(() => {
+    scheduleGameTimer(() => {
       const normalPrefix = `${activePlayer.name} tirou ${d1} + ${d2} = ${total}${isDoubles ? ' (Dupla!)' : ''}`;
       resolveLandingOnTile(oldPos, playersRef.current, normalPrefix, nextDoublesCount, isDoubles);
     }, 1550 + total * 335 + 320);
@@ -1958,19 +1983,19 @@ export default function BoardMonopoly3DGame({
     finalizeTurn(nextTiles, updatedPlayers, log, diceValues, card.kind === 'jail' ? false : !!keepTurn);
   };
 
-  // CPU revela e aplica automaticamente a carta de Sorte ou Revés após 2.2s para o jogador acompanhar
+  // CPU revela e aplica automaticamente a carta de Sorte ou Revés (escala com velocidade do jogo)
   useEffect(() => {
-    if (!pendingChanceCard) return;
+    if (!pendingChanceCard || gameSpeed === 0) return;
     const pl = players[pendingChanceCard.playerIndex];
     if (!pl?.isCpu) return;
-    const t = window.setTimeout(() => applyPendingChanceCard(), 2200);
+    const t = window.setTimeout(() => applyPendingChanceCard(), Math.round(2200 / gameSpeed));
     return () => window.clearTimeout(t);
-  }, [pendingChanceCard]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pendingChanceCard, gameSpeed]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Turno automático da CPU (só inicia após distribuição das cédulas e início da partida)
+  // Turno automático da CPU (só inicia após distribuição das cédulas e início da partida; respeita pausa e velocidade)
   useEffect(() => {
     const active = players[turnIndex];
-    if (!matchStarted || !active || !active.isCpu || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
+    if (!matchStarted || gameSpeed === 0 || !active || !active.isCpu || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
     const t = window.setTimeout(() => {
       if (active.skipTurns > 0) {
         if ((active.habeasCorpus || 0) > 0) {
@@ -1984,9 +2009,9 @@ export default function BoardMonopoly3DGame({
         }
       }
       handleRollDice();
-    }, 1800);
+    }, Math.round(1800 / gameSpeed));
     return () => window.clearTimeout(t);
-  }, [matchStarted, turnIndex, players, rolling, winner, pendingBuyTile, pendingUpgradeTile, pendingChanceCard, pendingDebt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [matchStarted, gameSpeed, turnIndex, players, rolling, winner, pendingBuyTile, pendingUpgradeTile, pendingChanceCard, pendingDebt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleBuyProperty = (buy: boolean) => {
     if (!pendingBuyTile) return;
@@ -2170,6 +2195,8 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleRestartMatch = () => {
+    pendingTimersRef.current = [];
+    setGameSpeed(1);
     hopQueuesRef.current = [[], [], [], []];
     hopAnimRef.current = [null, null, null, null];
     chanceDeckRef.current = createShuffledDeck();
@@ -2230,6 +2257,50 @@ export default function BoardMonopoly3DGame({
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          {matchStarted && !winner && !isPvp && (
+            <div
+              title="Velocidade da partida (Pausar / 1x / 2x / 3x)"
+              style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '4px', borderRadius: '10px', background: 'rgba(15,23,42,0.9)', border: gameSpeed === 0 ? '1px solid rgba(239,68,68,0.65)' : '1px solid rgba(255,255,255,0.18)' }}
+            >
+              {([
+                { val: 0 as const, label: '⏸', title: 'Pausar jogo' },
+                { val: 1 as const, label: '▶ 1x', title: 'Velocidade normal (1x)' },
+                { val: 2 as const, label: '▶▶ 2x', title: 'Velocidade rápida (2x)' },
+                { val: 3 as const, label: '▶▶▶ 3x', title: 'Velocidade turbo (3x)' },
+              ]).map(opt => {
+                const active = gameSpeed === opt.val;
+                return (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    title={opt.title}
+                    onClick={() => setGameSpeed(opt.val)}
+                    style={{
+                      padding: '0.32rem 0.58rem',
+                      borderRadius: '7px',
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontWeight: 800,
+                      fontSize: '0.76rem',
+                      background: active
+                        ? opt.val === 0
+                          ? '#ef4444'
+                          : opt.val === 1
+                            ? '#22c55e'
+                            : opt.val === 2
+                              ? '#38bdf8'
+                              : '#f59e0b'
+                        : 'transparent',
+                      color: active ? (opt.val === 0 ? '#fff' : '#000') : '#94a3b8',
+                      transition: 'all 0.15s',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div style={{ padding: '0.5rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.18)', color: '#fbbf24', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem', fontFamily: 'monospace', fontSize: '0.95rem' }}>
             <Timer size={16} /> {formatStopwatchMs(elapsedMs)}
           </div>
@@ -2338,7 +2409,16 @@ export default function BoardMonopoly3DGame({
       {/* Modal Pré-Partida: 1) Escolha de Cédulas ($1.200) -> 2) Disputa nos Dados pela Ordem */}
       {!matchStarted && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(5px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40, padding: '1rem' }}>
-          <div className="glass-panel" style={{ maxWidth: '610px', width: '100%', padding: '1.5rem', border: '2px solid rgba(34,197,94,0.55)', textAlign: 'center', maxHeight: '92vh', overflowY: 'auto' }}>
+          <div className="glass-panel" style={{ position: 'relative', maxWidth: '610px', width: '100%', padding: '1.5rem', border: '2px solid rgba(34,197,94,0.55)', textAlign: 'center', maxHeight: '92vh', overflowY: 'auto' }}>
+            <button
+              type="button"
+              onClick={onExit}
+              className="login-btn"
+              title="Sair da missão"
+              style={{ position: 'absolute', top: '0.9rem', left: '0.9rem', padding: '0.35rem 0.75rem', fontSize: '0.78rem', background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(239,68,68,0.4)', color: '#fca5a5', borderRadius: '8px', cursor: 'pointer' }}
+            >
+              ← Sair
+            </button>
             {preGameStep === 'bills' ? (
               <>
                 <div style={{ fontSize: '0.75rem', fontWeight: 900, color: '#4ade80', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.3rem' }}>
@@ -2860,6 +2940,18 @@ export default function BoardMonopoly3DGame({
           >
             🃏 Pegar Carta do Tabuleiro
           </button>
+        )}
+        {matchStarted && !winner && gameSpeed === 0 && (
+          <div style={{ padding: '0.4rem 1rem', borderRadius: '999px', background: 'rgba(239,68,68,0.22)', border: '1px solid rgba(239,68,68,0.55)', color: '#fca5a5', fontSize: '0.8rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            <span>⏸️ Jogo Pausado</span>
+            <button
+              type="button"
+              onClick={() => setGameSpeed(1)}
+              style={{ background: '#22c55e', color: '#000', border: 'none', borderRadius: '999px', padding: '0.2rem 0.65rem', fontWeight: 800, fontSize: '0.74rem', cursor: 'pointer' }}
+            >
+              ▶ Retomar (1x)
+            </button>
+          </div>
         )}
         {matchStarted && !winner && isMyTurn && !pendingBuyTile && !pendingUpgradeTile && !pendingChanceCard && !pendingDebt && (
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
