@@ -2195,14 +2195,23 @@ export default function BoardMonopoly3DGame({
     setRandomizingOpponents(true);
     setOrderRolls({});
     try {
-      const monsters = await fetchMissionOrRandomMonsters(null, clampedCount - 1);
-      setPlayers(prev =>
-        prev.map((pl, idx) =>
-          idx > 0 && monsters[idx - 1]
-            ? { ...pl, name: monsters[idx - 1].name, avatarConfig: monsters[idx - 1].config }
-            : pl
-        )
-      );
+      const curPlayers = playersRef.current;
+      const cpuIndices = curPlayers
+        .map((pl, idx) => (pl.isCpu && pl.id !== userData.uid ? idx : -1))
+        .filter(idx => idx >= 0);
+      const monsters = await fetchMissionOrRandomMonsters(null, Math.max(1, cpuIndices.length));
+      const monsterByPlayerIdx = new Map<number, any>();
+      cpuIndices.forEach((pIdx, mPos) => {
+        if (monsters[mPos]) monsterByPlayerIdx.set(pIdx, monsters[mPos]);
+      });
+
+      const nextPlayers = curPlayers.map((pl, idx) => {
+        const m = monsterByPlayerIdx.get(idx);
+        return m ? { ...pl, name: m.name, avatarConfig: m.config } : pl;
+      });
+      playersRef.current = nextPlayers;
+      setPlayers(nextPlayers);
+
       const scene = sceneRef.current;
       if (scene) {
         const startPos = getTileWorldPos(0);
@@ -2212,7 +2221,7 @@ export default function BoardMonopoly3DGame({
           [-0.32, 0.32],
           [0.32, 0.32],
         ];
-        for (let idx = 1; idx < clampedCount; idx++) {
+        for (const idx of cpuIndices) {
           const oldRig = rigsRef.current[idx];
           if (oldRig?.group) {
             scene.remove(oldRig.group);
@@ -2227,12 +2236,13 @@ export default function BoardMonopoly3DGame({
               }
             });
           }
-          const m = monsters[idx - 1];
+          const m = monsterByPlayerIdx.get(idx);
           const rig = m
             ? await loadMonsterRig(m, 1.1)
-            : buildSingleSceneAvatar({ shirtColor: players[idx]?.shirtColor || '#ef4444', hairColor: '#1e293b' }, 1.1);
+            : buildSingleSceneAvatar({ shirtColor: nextPlayers[idx]?.shirtColor || '#ef4444', hairColor: '#1e293b' }, 1.1);
           rig.basePosition.set(startPos.x + pawnOffsets[idx][0], 0.1, startPos.z + pawnOffsets[idx][1]);
           rig.group.position.copy(rig.basePosition);
+          rig.group.visible = true;
           scene.add(rig.group);
           rigsRef.current[idx] = rig;
         }
@@ -2302,19 +2312,45 @@ export default function BoardMonopoly3DGame({
     setBillSelection(initBills);
     setMyBills(initBills);
     setTiles(INITIAL_TILES.map(t => ({ ...t })));
-    setPlayers(prev =>
-      prev.map(pl => ({
-        ...pl,
-        money: STARTING_MONEY,
-        position: 0,
-        skipTurns: 0,
-        jailCount: 0,
-        habeasCorpus: 0,
-        consecutiveDoubles: 0,
-        loanDebt: 0,
-        bankrupt: false,
-      }))
-    );
+    const curPlayers = playersRef.current;
+    const indexed = curPlayers.map((pl, origIdx) => ({ pl, origIdx }));
+    indexed.sort((a, b) => {
+      const aHuman = a.pl.id === userData.uid ? 0 : 1;
+      const bHuman = b.pl.id === userData.uid ? 0 : 1;
+      if (aHuman !== bHuman) return aHuman - bHuman;
+      return a.origIdx - b.origIdx;
+    });
+    const resetPlayers = indexed.map(({ pl }) => ({
+      ...pl,
+      money: STARTING_MONEY,
+      position: 0,
+      skipTurns: 0,
+      jailCount: 0,
+      habeasCorpus: 0,
+      consecutiveDoubles: 0,
+      loanDebt: 0,
+      bankrupt: false,
+    }));
+    const startPos = getTileWorldPos(0);
+    const pawnOffsets = [
+      [-0.32, -0.32],
+      [0.32, -0.32],
+      [-0.32, 0.32],
+      [0.32, 0.32],
+    ];
+    rigsRef.current = indexed.map(({ origIdx }, newIdx) => {
+      const rig = rigsRef.current[origIdx] || null;
+      if (rig) {
+        rig.group.visible = true;
+        rig.state = 'idle';
+        rig.stateTimer = 0;
+        rig.basePosition.set(startPos.x + pawnOffsets[newIdx][0], 0.1, startPos.z + pawnOffsets[newIdx][1]);
+        rig.group.position.copy(rig.basePosition);
+      }
+      return rig;
+    });
+    playersRef.current = resetPlayers;
+    setPlayers(resetPlayers);
     setTurnIndex(0);
     setDiceValues([1, 1]);
     setRolling(false);
