@@ -904,6 +904,7 @@ function OrderDice3DCanvas({ dice, rolling }: { dice: [number, number]; rolling:
 
     return () => {
       cancelAnimationFrame(animId);
+      try { renderer.forceContextLoss(); } catch {}
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
@@ -1447,6 +1448,7 @@ export default function BoardMonopoly3DGame({
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
       controls.dispose();
+      try { renderer.forceContextLoss(); } catch {}
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
