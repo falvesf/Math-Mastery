@@ -192,11 +192,11 @@ export const AdminBanksHub: React.FC<AdminBanksHubProps> = ({ onNavigate }) => {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', width: '100%', paddingTop: '0.5rem' }}>
       {/* Banner de Topo com Glassmorphism */}
       <div style={{
-        background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.75) 0%, rgba(15, 23, 42, 0.9) 100%)',
+        background: 'var(--bg-panel)',
         border: '1px solid var(--border-glass)',
         borderRadius: '16px',
         padding: '1.5rem 2rem',
-        boxShadow: '0 8px 32px rgba(0, 0, 0, 0.35)',
+        boxShadow: 'var(--shadow-glass, 0 8px 32px rgba(0, 0, 0, 0.15))',
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
@@ -267,8 +267,8 @@ export const AdminBanksHub: React.FC<AdminBanksHubProps> = ({ onNavigate }) => {
               style={{
                 position: 'relative',
                 background: isHovered
-                  ? 'linear-gradient(135deg, rgba(30, 41, 59, 0.85) 0%, rgba(15, 23, 42, 0.95) 100%)'
-                  : 'linear-gradient(135deg, rgba(30, 41, 59, 0.5) 0%, rgba(15, 23, 42, 0.75) 100%)',
+                  ? 'var(--bg-panel)'
+                  : 'var(--bg-card)',
                 border: isHovered
                   ? `1px solid ${card.accentColor}`
                   : '1px solid var(--border-glass)',

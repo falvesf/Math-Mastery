@@ -3169,7 +3169,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
       {/* Modal: selecionar quais opções sincronizar do Banco para esta escola */}
       {showSyncOptions && createPortal(
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.7)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000000, padding: '1rem' }}>
-          <div style={{ background: 'var(--bg-glass)', border: '1px solid var(--border-glass)', borderRadius: '16px', padding: '1.75rem', width: '100%', maxWidth: '620px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)', animation: 'slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1)' }}>
+          <div style={{ background: 'var(--bg-panel)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)', borderRadius: '16px', padding: '1.75rem', width: '100%', maxWidth: '620px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: 'var(--shadow-glass, 0 25px 50px -12px rgba(0, 0, 0, 0.5))', animation: 'slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
               <h3 style={{ margin: 0, fontSize: '1.25rem', color: 'var(--text-primary)' }}>Sincronizar do Banco — opções</h3>
               <button onClick={() => setShowSyncOptions(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '0.2rem', display: 'flex' }}><X size={20} /></button>
@@ -3237,7 +3237,9 @@ Responda APENAS com a frase curta em português brasileiro.`;
           padding: '1rem'
         }}>
           <div style={{
-            background: 'var(--bg-glass, #1a2234)',
+            background: 'var(--bg-panel)',
+            color: 'var(--text-primary)',
+            fontFamily: 'var(--font-body)',
             border: syncProgress.direction === 'to_bank'
               ? '1px solid rgba(16, 185, 129, 0.5)'
               : '1px solid rgba(59, 130, 246, 0.5)',
@@ -3334,10 +3336,10 @@ Responda APENAS com a frase curta em português brasileiro.`;
               display: 'grid',
               gridTemplateColumns: 'repeat(3, 1fr)',
               gap: '0.5rem',
-              background: 'rgba(0, 0, 0, 0.25)',
+              background: 'var(--bg-card)',
               padding: '0.75rem',
               borderRadius: '10px',
-              border: '1px solid rgba(255, 255, 255, 0.06)'
+              border: '1px solid var(--border-glass)'
             }}>
               <div style={{ textAlign: 'center' }}>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Atualizados</div>

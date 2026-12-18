@@ -59,7 +59,7 @@ export const AdminSpeechesManager: React.FC = () => {
           gap: '0.35rem',
           padding: '0.3rem',
           borderRadius: '12px',
-          background: 'rgba(15, 23, 42, 0.8)',
+          background: 'var(--bg-card)',
           border: '1px solid var(--border-glass)',
         }}>
           <button

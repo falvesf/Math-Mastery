@@ -330,7 +330,7 @@ export default function QuestQuestionsEditor({ isOpen, onClose, questions, setQu
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-secondary)', fontWeight: 'bold', fontSize: '0.85rem' }}>
                   <Clock size={16} /> Tempo (seg)
                 </label>
-                <input type="number" value={q.timeLimit} onChange={e => updateQ(activeIndex, 'timeLimit', parseInt(e.target.value) || 0)} style={{ width: '70px', padding: '0.4rem', borderRadius: '6px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--accent-red)', color: 'white', fontFamily: 'inherit', fontSize: '1rem', textAlign: 'center' }} />
+                <input type="number" value={q.timeLimit} onChange={e => updateQ(activeIndex, 'timeLimit', parseInt(e.target.value) || 0)} style={{ width: '70px', padding: '0.4rem', borderRadius: '6px', background: 'var(--bg-input)', border: '1px solid var(--accent-red)', color: 'var(--text-primary)', fontFamily: 'inherit', fontSize: '1rem', textAlign: 'center' }} />
               </div>
             </div>
 
@@ -523,7 +523,7 @@ export default function QuestQuestionsEditor({ isOpen, onClose, questions, setQu
                   type="number"
                   value={editingBankQ.time_limit ?? 30}
                   onChange={e => updateBankQ('time_limit', parseInt(e.target.value) || 0)}
-                  style={{ width: '80px', padding: '0.5rem', borderRadius: '6px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--accent-red)', color: 'white', fontFamily: 'inherit', fontSize: '1rem', textAlign: 'center' }}
+                  style={{ width: '80px', padding: '0.5rem', borderRadius: '6px', background: 'var(--bg-input)', border: '1px solid var(--accent-red)', color: 'var(--text-primary)', fontFamily: 'inherit', fontSize: '1rem', textAlign: 'center' }}
                 />
               </div>
 

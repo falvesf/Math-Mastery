@@ -171,7 +171,7 @@ export const AdminPlayerQuotesManager: React.FC = () => {
 
     return (
       <div style={{
-        background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.6) 0%, rgba(15, 23, 42, 0.8) 100%)',
+        background: 'var(--bg-panel)',
         border: '1px solid var(--border-glass)',
         borderRadius: '14px',
         padding: '1.25rem',
@@ -247,7 +247,7 @@ export const AdminPlayerQuotesManager: React.FC = () => {
                       flex: 1,
                       padding: '0.55rem 0.8rem',
                       borderRadius: '8px',
-                      background: 'rgba(15, 23, 42, 0.85)',
+                      background: 'var(--bg-card)',
                       border: '1px solid rgba(255, 255, 255, 0.12)',
                       color: 'var(--text-primary)',
                       fontFamily: 'inherit',
@@ -355,7 +355,7 @@ export const AdminPlayerQuotesManager: React.FC = () => {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', width: '100%', paddingTop: '0.5rem' }}>
       {/* Barra de Ações Superior com Estilo Glassmorphism */}
       <div style={{
-        background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.7) 0%, rgba(15, 23, 42, 0.85) 100%)',
+        background: 'var(--bg-panel)',
         border: '1px solid var(--border-glass)',
         borderRadius: '16px',
         padding: '1.25rem 1.75rem',
@@ -538,7 +538,7 @@ export const AdminPlayerQuotesManager: React.FC = () => {
       {/* Conteúdo da Aba Chances & Frequência */}
       {activeTab === 'rates' && (
         <div style={{
-          background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.6) 0%, rgba(15, 23, 42, 0.8) 100%)',
+          background: 'var(--bg-panel)',
           border: '1px solid var(--border-glass)',
           borderRadius: '16px',
           padding: '1.75rem',

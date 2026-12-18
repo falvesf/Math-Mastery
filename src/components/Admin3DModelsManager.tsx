@@ -677,7 +677,7 @@ export default function Admin3DModelsManager() {
               <select
                 value={category}
                 onChange={e => setCategory(e.target.value as ModelCategory)}
-                style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }}
+                style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
               >
                 {(Object.keys(CATEGORY_LABELS) as ModelCategory[]).map(cat => (
                   <option key={cat} value={cat}>{CATEGORY_LABELS[cat]}</option>
@@ -692,7 +692,7 @@ export default function Admin3DModelsManager() {
                 value={name} 
                 onChange={e => setName(e.target.value)} 
                 placeholder={category === 'chest' ? "Ex: Baú Lendário" : category === 'coin' ? "Ex: Moeda de Ouro" : category === 'key' ? "Ex: Chave Mestra Dourada" : "Ex: Iron Golem"} 
-                style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} 
+                style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} 
               />
             </div>
             
@@ -706,7 +706,7 @@ export default function Admin3DModelsManager() {
                   value={url} 
                   onChange={e => setUrl(e.target.value)} 
                   placeholder={category === 'skin' ? "https://meusite.com/golem.glb" : category === 'chest' ? "https://meusite.com/baú_fechado.png" : category === 'key' ? "https://meusite.com/chave.glb" : "https://meusite.com/moeda.png"} 
-                  style={{ flex: 1, padding: '0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} 
+                  style={{ flex: 1, padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} 
                 />
                 <DirectUploadButton 
                   onUploadComplete={setUrl} 
@@ -747,7 +747,7 @@ export default function Admin3DModelsManager() {
                     value={openUrl} 
                     onChange={e => setOpenUrl(e.target.value)} 
                     placeholder={category === 'chest' ? "https://meusite.com/baú_aberto.png" : "https://meusite.com/moeda_aberta.png"} 
-                    style={{ flex: 1, padding: '0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} 
+                    style={{ flex: 1, padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} 
                   />
                   <DirectUploadButton 
                     onUploadComplete={setOpenUrl} 
@@ -799,7 +799,7 @@ export default function Admin3DModelsManager() {
                 {category === 'scenery' && (
                   <div style={{ marginBottom: '0.75rem' }}>
                     <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Tipo de cenário</label>
-                    <select value={sceneryKind} onChange={e => setSceneryKind(e.target.value)} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }}>
+                    <select value={sceneryKind} onChange={e => setSceneryKind(e.target.value)} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}>
                       {SCENERY_KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
                     </select>
                     <span style={{ display: 'block', marginTop: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
@@ -811,11 +811,11 @@ export default function Admin3DModelsManager() {
                   <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.75rem', padding: '0.6rem', background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: 8 }}>
                     <div style={{ width: 110 }}>
                       <label style={{ display: 'block', marginBottom: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>HP do veio</label>
-                      <input type="number" min={1} value={veinHp} onChange={e => setVeinHp(Math.max(1, parseInt(e.target.value) || 800))} style={{ width: '100%', padding: '0.5rem', borderRadius: 8, background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                      <input type="number" min={1} value={veinHp} onChange={e => setVeinHp(Math.max(1, parseInt(e.target.value) || 800))} style={{ width: '100%', padding: '0.5rem', borderRadius: 8, background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                     </div>
                     <div style={{ width: 110 }}>
                       <label style={{ display: 'block', marginBottom: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Defesa (dureza)</label>
-                      <input type="number" min={1} value={veinDef} onChange={e => setVeinDef(Math.max(1, parseInt(e.target.value) || 15))} style={{ width: '100%', padding: '0.5rem', borderRadius: 8, background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                      <input type="number" min={1} value={veinDef} onChange={e => setVeinDef(Math.max(1, parseInt(e.target.value) || 15))} style={{ width: '100%', padding: '0.5rem', borderRadius: 8, background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                     </div>
                     <div style={{ width: 110 }}>
                       <label style={{ display: 'block', marginBottom: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Cor do minério</label>
@@ -827,11 +827,11 @@ export default function Admin3DModelsManager() {
                     </div>
                     <div style={{ width: 80 }}>
                       <label style={{ display: 'block', marginBottom: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Drop mín</label>
-                      <input type="number" min={1} value={veinDropMin} onChange={e => setVeinDropMin(Math.max(1, parseInt(e.target.value) || 1))} style={{ width: '100%', padding: '0.5rem', borderRadius: 8, background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                      <input type="number" min={1} value={veinDropMin} onChange={e => setVeinDropMin(Math.max(1, parseInt(e.target.value) || 1))} style={{ width: '100%', padding: '0.5rem', borderRadius: 8, background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                     </div>
                     <div style={{ width: 80 }}>
                       <label style={{ display: 'block', marginBottom: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Drop máx</label>
-                      <input type="number" min={1} value={veinDropMax} onChange={e => setVeinDropMax(Math.max(1, parseInt(e.target.value) || 7))} style={{ width: '100%', padding: '0.5rem', borderRadius: 8, background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                      <input type="number" min={1} value={veinDropMax} onChange={e => setVeinDropMax(Math.max(1, parseInt(e.target.value) || 7))} style={{ width: '100%', padding: '0.5rem', borderRadius: 8, background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                     </div>
                     <div style={{ flex: '1 1 260px' }}>
                       <label style={{ display: 'block', marginBottom: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Item ao ESGOTAR o veio (opcional)</label>
@@ -839,7 +839,7 @@ export default function Admin3DModelsManager() {
                     </div>
                     <div style={{ width: 80 }}>
                       <label style={{ display: 'block', marginBottom: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Qtd</label>
-                      <input type="number" min={1} value={veinDepleteQty} onChange={e => setVeinDepleteQty(Math.max(1, parseInt(e.target.value) || 1))} style={{ width: '100%', padding: '0.5rem', borderRadius: 8, background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                      <input type="number" min={1} value={veinDepleteQty} onChange={e => setVeinDepleteQty(Math.max(1, parseInt(e.target.value) || 1))} style={{ width: '100%', padding: '0.5rem', borderRadius: 8, background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                     </div>
                     <div style={{ flexBasis: '100%', fontSize: '0.72rem', color: 'var(--text-secondary)' }}>O veio encolhe conforme o dano e solta 1–{veinDropMax} minérios com 10% de chance por golpe. Ao ESGOTAR, pode soltar o item opcional definido acima. Ele quebra com picareta ou arma de Peso &gt; Defesa.</div>
                   </div>
@@ -847,12 +847,12 @@ export default function Admin3DModelsManager() {
                 <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
                   <div style={{ width: 150 }}>
                     <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Escala no mapa</label>
-                    <input type="number" step={0.1} min={0.1} value={renderScale} onChange={e => setRenderScale(parseFloat(e.target.value) || 1)} style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                    <input type="number" step={0.1} min={0.1} value={renderScale} onChange={e => setRenderScale(parseFloat(e.target.value) || 1)} style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                   </div>
                   {category === 'animal' && (
                     <div style={{ width: 190 }}>
                       <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>🧭 Frente do modelo (GLB)</label>
-                      <select value={animalConfig.modelForward || 'z'} onChange={e => setAnimalConfig({ ...animalConfig, modelForward: e.target.value })} style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }}>
+                      <select value={animalConfig.modelForward || 'z'} onChange={e => setAnimalConfig({ ...animalConfig, modelForward: e.target.value })} style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}>
                         <option value="z">Frente padrão (+Z)</option>
                         <option value="-z">Frente invertida (-Z)</option>
                         <option value="x">Frente para a direita (+X)</option>
@@ -882,14 +882,14 @@ export default function Admin3DModelsManager() {
                   {category === 'scenery' && (
                     <div style={{ width: 150 }}>
                       <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Altura (blocos)</label>
-                      <input type="number" step={0.5} min={0.1} value={renderHeight} onChange={e => setRenderHeight(parseFloat(e.target.value) || 1)} style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                      <input type="number" step={0.5} min={0.1} value={renderHeight} onChange={e => setRenderHeight(parseFloat(e.target.value) || 1)} style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                     </div>
                   )}
                 </div>
                 <div style={{ marginTop: '0.75rem' }}>
                   <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>{category === 'scenery' && sceneryKind === 'rock' ? '⛏️ Som do IMPACTO da picareta na rocha/veio (banco de sons)' : 'Som (banco de sons — opcional)'}</label>
                   <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <input type="text" value={scenerySoundUrl} onChange={e => setScenerySoundUrl(e.target.value)} placeholder="https://.../som.mp3" style={{ flex: '1 1 240px', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                    <input type="text" value={scenerySoundUrl} onChange={e => setScenerySoundUrl(e.target.value)} placeholder="https://.../som.mp3" style={{ flex: '1 1 240px', padding: '0.6rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                     <button type="button" onClick={() => playSound(scenerySoundUrl || '')} disabled={!scenerySoundUrl} title="Ouvir" style={{ padding: '0.5rem 0.7rem', background: 'var(--btn-bg)', border: '1px solid var(--border-glass)', borderRadius: '8px', cursor: scenerySoundUrl ? 'pointer' : 'not-allowed', opacity: scenerySoundUrl ? 1 : 0.4 }}>🔊</button>
                     <button type="button" onClick={() => { setSoundPickerTarget('scenery'); setSoundPickerOpen(true); }} style={{ padding: '0.5rem 0.8rem', background: 'rgba(139,92,246,0.2)', color: '#c084fc', border: '1px solid rgba(139,92,246,0.4)', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Banco de Áudio</button>
                   </div>
@@ -898,7 +898,7 @@ export default function Admin3DModelsManager() {
                   <>
                     <div style={{ marginTop: '0.75rem' }}>
                       <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Falas do balão (separe por ';')</label>
-                      <textarea value={animalLines} onChange={e => setAnimalLines(e.target.value)} rows={2} placeholder="Muuu!; Moo..." style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white', resize: 'vertical' }} />
+                      <textarea value={animalLines} onChange={e => setAnimalLines(e.target.value)} rows={2} placeholder="Muuu!; Moo..." style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', resize: 'vertical' }} />
                     </div>
                     <div style={{ marginTop: '1rem', borderTop: '1px solid var(--border-glass)', paddingTop: '0.9rem' }}>
                       <MonsterAttributesEditor
@@ -922,7 +922,7 @@ export default function Admin3DModelsManager() {
                   <select
                     value={rarity}
                     onChange={e => setRarity(e.target.value)}
-                    style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }}
+                    style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
                   >
                     {RARITIES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
                   </select>
@@ -939,7 +939,7 @@ export default function Admin3DModelsManager() {
                     max="10"
                     value={slotCount}
                     onChange={e => setSlotCount(parseInt(e.target.value) || 4)}
-                    style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }}
+                    style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
                   />
                 </div>
 
@@ -1052,7 +1052,7 @@ export default function Admin3DModelsManager() {
                             value={chestAudioUrl}
                             onChange={e => setChestAudioUrl(e.target.value)}
                             placeholder="URL do áudio (mp3/ogg)..."
-                            style={{ flex: 1, padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }}
+                            style={{ flex: 1, padding: '0.6rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
                           />
                           <DirectUploadButton folder="audio" accept="audio/*" onUploadComplete={setChestAudioUrl} buttonStyle={{ minHeight: '100%', padding: '0 0.75rem' }} />
                           <button type="button" onClick={() => { setSoundPickerTarget('chest'); setSoundPickerOpen(true); }} style={{ padding: '0.5rem 0.8rem', background: 'rgba(139,92,246,0.2)', color: '#c084fc', border: '1px solid rgba(139,92,246,0.4)', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Banco de Áudio</button>
@@ -1062,15 +1062,15 @@ export default function Admin3DModelsManager() {
                             <div style={{ marginTop: '0.5rem', display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem' }}>
                               <div>
                                 <label style={{ display: 'block', color: 'var(--text-secondary)', fontSize: '0.72rem', marginBottom: '0.2rem' }}>Velocidade</label>
-                                <input type="number" min="0.25" max="3" step="0.05" value={chestAudioRate} onChange={e => setChestAudioRate(parseFloat(e.target.value) || 1)} style={{ width: '100%', padding: '0.4rem', borderRadius: '6px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                                <input type="number" min="0.25" max="3" step="0.05" value={chestAudioRate} onChange={e => setChestAudioRate(parseFloat(e.target.value) || 1)} style={{ width: '100%', padding: '0.4rem', borderRadius: '6px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                               </div>
                               <div>
                                 <label style={{ display: 'block', color: 'var(--text-secondary)', fontSize: '0.72rem', marginBottom: '0.2rem' }}>Início (seg)</label>
-                                <input type="number" min="0" step="0.1" value={chestAudioStart} onChange={e => setChestAudioStart(Math.max(0, parseFloat(e.target.value) || 0))} style={{ width: '100%', padding: '0.4rem', borderRadius: '6px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                                <input type="number" min="0" step="0.1" value={chestAudioStart} onChange={e => setChestAudioStart(Math.max(0, parseFloat(e.target.value) || 0))} style={{ width: '100%', padding: '0.4rem', borderRadius: '6px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                               </div>
                               <div>
                                 <label style={{ display: 'block', color: 'var(--text-secondary)', fontSize: '0.72rem', marginBottom: '0.2rem' }}>Duração (0=tudo)</label>
-                                <input type="number" min="0" step="0.1" value={chestAudioDuration} onChange={e => setChestAudioDuration(Math.max(0, parseFloat(e.target.value) || 0))} style={{ width: '100%', padding: '0.4rem', borderRadius: '6px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }} />
+                                <input type="number" min="0" step="0.1" value={chestAudioDuration} onChange={e => setChestAudioDuration(Math.max(0, parseFloat(e.target.value) || 0))} style={{ width: '100%', padding: '0.4rem', borderRadius: '6px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                               </div>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.5rem' }}>
@@ -1132,7 +1132,7 @@ export default function Admin3DModelsManager() {
                       value={coinSoundUrl}
                       onChange={e => setCoinSoundUrl(e.target.value)}
                       placeholder="URL do som..."
-                      style={{ flex: 1, padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid var(--border-glass)', color: 'white' }}
+                      style={{ flex: 1, padding: '0.6rem', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
                     />
                     <button onClick={() => playSound(coinSoundUrl)} disabled={!coinSoundUrl} style={{ padding: '0.5rem 0.7rem', background: 'var(--btn-bg)', border: '1px solid var(--border-glass)', borderRadius: '8px', cursor: coinSoundUrl ? 'pointer' : 'not-allowed', opacity: coinSoundUrl ? 1 : 0.4 }}>▶</button>
                     <DirectUploadButton folder="audio" accept="audio/*" onUploadComplete={setCoinSoundUrl} buttonStyle={{ minHeight: '100%', padding: '0 0.75rem' }} />

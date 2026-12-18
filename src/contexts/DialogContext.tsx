@@ -106,13 +106,15 @@ export function DialogProvider({ children }: { children: ReactNode }) {
           animation: 'fadeIn 0.2s ease-out'
         }}>
           <div style={{
-            background: 'var(--bg-glass)',
+            background: 'var(--bg-panel)',
+            color: 'var(--text-primary)',
+            fontFamily: 'var(--font-body)',
             border: '1px solid var(--border-glass)',
             borderRadius: '16px',
             padding: '2rem',
             width: '100%',
             maxWidth: '450px',
-            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+            boxShadow: 'var(--shadow-glass, 0 25px 50px -12px rgba(0, 0, 0, 0.5))',
             position: 'relative',
             animation: 'slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1)'
           }}>
@@ -155,14 +157,14 @@ export function DialogProvider({ children }: { children: ReactNode }) {
                 {type === 'alert' ? <AlertCircle size={32} /> : <HelpCircle size={32} />}
               </div>
               <div style={{ flex: 1, marginTop: '0.2rem' }}>
-                <h3 style={{ margin: '0 0 0.5rem 0', fontSize: '1.3rem', color: 'white' }}>
+                <h3 style={{ margin: '0 0 0.5rem 0', fontSize: '1.3rem', color: 'var(--text-primary)', fontFamily: 'var(--font-heading)' }}>
                   {dialogState.title || (type === 'alert' ? 'Aviso' : (type === 'confirm' || type === 'confirm-checkbox') ? 'Confirmação' : 'Entrada de Dados')}
                 </h3>
                 <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: '1.5', fontSize: '1.05rem' }}>
                   {dialogState.message}
                 </p>
                 {type === 'confirm-checkbox' && checkboxState && (
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '1.5rem', cursor: 'pointer', color: 'white', padding: '0.75rem', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid var(--accent-red)', borderRadius: '8px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '1.5rem', cursor: 'pointer', color: 'var(--text-primary)', padding: '0.75rem', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid var(--accent-red)', borderRadius: '8px' }}>
                     <input
                       type="checkbox"
                       checked={checkboxState.checked}
@@ -187,8 +189,8 @@ export function DialogProvider({ children }: { children: ReactNode }) {
                       padding: '0.75rem 1rem',
                       borderRadius: '8px',
                       border: '1px solid var(--border-glass)',
-                      background: 'rgba(0,0,0,0.3)',
-                      color: 'white',
+                      background: 'var(--bg-card)',
+                      color: 'var(--text-primary)',
                       fontSize: '1rem'
                     }}
                   />
@@ -205,7 +207,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
                     borderRadius: '8px',
                     border: '1px solid var(--border-glass)',
                     background: 'var(--btn-bg)',
-                    color: 'white',
+                    color: 'var(--text-primary)',
                     fontWeight: 'bold',
                     cursor: 'pointer',
                     transition: 'all 0.2s',

@@ -330,8 +330,10 @@ export const MonsterBestiaryModal: React.FC<MonsterBestiaryModalProps> = ({
           overflow: 'hidden',
           borderRadius: '16px',
           border: '2px solid rgba(168, 85, 247, 0.4)',
-          boxShadow: '0 0 40px rgba(168, 85, 247, 0.25)',
-          background: 'linear-gradient(135deg, #100a1c 0%, #0a0612 100%)'
+          boxShadow: 'var(--shadow-glass, 0 0 40px rgba(168, 85, 247, 0.25))',
+          background: 'var(--bg-panel)',
+          color: 'var(--text-primary)',
+          fontFamily: 'var(--font-body)'
         }}
       >
         {/* Cabeçalho do Bestiário */}
@@ -340,8 +342,8 @@ export const MonsterBestiaryModal: React.FC<MonsterBestiaryModalProps> = ({
           justifyContent: 'space-between',
           alignItems: 'center',
           padding: isMobile ? '0.85rem 1rem' : '1.1rem 1.6rem',
-          borderBottom: '1px solid rgba(168, 85, 247, 0.22)',
-          background: 'rgba(0,0,0,0.4)',
+          borderBottom: '1px solid var(--border-glass)',
+          background: 'var(--bg-card)',
           flexShrink: 0
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -362,7 +364,7 @@ export const MonsterBestiaryModal: React.FC<MonsterBestiaryModalProps> = ({
             </div>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <h3 style={{ margin: 0, fontSize: isMobile ? '1.05rem' : '1.25rem', color: '#f3e8ff', letterSpacing: '0.5px' }}>
+                <h3 style={{ margin: 0, fontSize: isMobile ? '1.05rem' : '1.25rem', color: 'var(--text-primary)', fontFamily: 'var(--font-heading)', letterSpacing: '0.5px' }}>
                   Bestiário do Reino
                 </h3>
                 <span style={{

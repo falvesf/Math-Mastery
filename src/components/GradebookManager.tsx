@@ -2088,7 +2088,7 @@ export default function GradebookManager({
           <div className="glass-panel" style={{ maxWidth: '580px', width: '100%', maxHeight: '80vh', display: 'flex', flexDirection: 'column', padding: '1.35rem', borderRadius: '14px', border: '1px solid var(--border-glass)', background: 'var(--bg-card)', gap: '0.85rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <h3 style={{ margin: 0, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <h3 style={{ margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                   <EyeOff size={18} /> Alunos Ocultados ({hiddenStudentsList.length})
                 </h3>
                 <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
