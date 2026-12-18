@@ -1308,6 +1308,34 @@ export default function Dashboard() {
 
   const currentRank = getRankForXp(userData?.xp || 0, userData?.classId);
   const currentRankIndex = Math.max(0, RANKS.findIndex(r => r.name === currentRank.name));
+  const totalEarnedAttributePoints = currentRankIndex * 4;
+  const totalConfirmedAttributePoints = Object.values(userData?.distributedStats || {}).reduce(
+    (sum: number, val: any) => sum + (Number(val) || 0),
+    0
+  );
+  const unspentAttributePoints = Math.max(0, totalEarnedAttributePoints - totalConfirmedAttributePoints);
+
+  // Ao carregar ou entrar em "Meu Perfil" com pontos de atributos disponíveis,
+  // destaca a face de Status do cubo, mantendo livre a rotação para outras faces.
+  const lastActiveTabForCubeRef = useRef<string | null>(null);
+  const didInitialPointsFocusRef = useRef(false);
+  useEffect(() => {
+    if (activeTab !== 'profile') {
+      lastActiveTabForCubeRef.current = activeTab;
+      return;
+    }
+    const justEnteredProfile = lastActiveTabForCubeRef.current !== 'profile';
+    lastActiveTabForCubeRef.current = 'profile';
+    if (!ranksLoaded || !userData) return;
+    if (unspentAttributePoints > 0 && profileTab !== 'inventory') {
+      if (justEnteredProfile || !didInitialPointsFocusRef.current) {
+        didInitialPointsFocusRef.current = true;
+        setCubeRotation(90);
+      }
+    } else {
+      didInitialPointsFocusRef.current = true;
+    }
+  }, [activeTab, ranksLoaded, userData?.uid, unspentAttributePoints, profileTab]);
 
   // Transition rank images for admins and teachers
   useEffect(() => {
@@ -3449,7 +3477,7 @@ export default function Dashboard() {
 
                 <div style={{ flexShrink: 0, paddingRight: '0.5rem', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start', paddingTop: '2rem', height: '100%' }}>
                   <div
-                    style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', perspective: '1000px', width: '100%' }}
+                    style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem' }}>
                       <button onClick={() => setCubeRotation(prev => prev + 90)} style={{ position: 'relative', zIndex: 200, background: 'var(--btn-bg)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', padding: '0.5rem', borderRadius: '50%', cursor: 'pointer' }}>
@@ -3457,7 +3485,7 @@ export default function Dashboard() {
                       </button>
 
                       <div className="cube-container" style={{ position: 'relative', zIndex: 100 }}>
-                        <div className="cube" style={{ transform: `rotateY(${cubeRotation}deg)` }}>
+                        <div className="cube" style={{ transform: `translateZ(calc(clamp(180px, 25vw, 240px) / -2)) rotateY(${cubeRotation}deg)` }}>
                           {/* Frente: Avatar */}
                           <div className="cube-face cube-face-front" style={{
                             border: `3px solid ${currentRank.color}`,
@@ -3551,8 +3579,10 @@ export default function Dashboard() {
 
                           {/* Esquerda: Status Integrado */}
                           <div className="cube-face cube-face-left" style={{
-                            border: `3px solid ${currentRank.color}`,
-                            boxShadow: `0 0 20px ${currentRank.color}40`,
+                            border: unspentAttributePoints > 0 ? '3px solid var(--gold-primary)' : `3px solid ${currentRank.color}`,
+                            boxShadow: unspentAttributePoints > 0
+                              ? '0 0 24px rgba(245, 158, 11, 0.55), inset 0 0 18px rgba(245, 158, 11, 0.14)'
+                              : `0 0 20px ${currentRank.color}40`,
                             flexDirection: 'column',
                             background: 'linear-gradient(to bottom, var(--bg-panel), var(--bg-dark))',
                             padding: '12px',
@@ -3649,28 +3679,42 @@ export default function Dashboard() {
                               {/* Character Stats Section */}
                               {(() => {
                                 const stats = calculateTotalStats(equippedItems, userData?.distributedStats);
-                                const rankIndex = Math.max(0, RANKS.findIndex(r => r.name === currentRank.name));
-                                const totalEarnedPoints = rankIndex * 4;
-                                const confirmedStats = userData?.distributedStats || {};
-                                const totalConfirmedPoints = Object.values(confirmedStats).reduce((sum: any, val: any) => sum + (val || 0), 0) as number;
-                                const unspentPoints = totalEarnedPoints - totalConfirmedPoints;
+                                const unspentPoints = unspentAttributePoints;
 
                                 return (
-                                  <div style={{ marginTop: '2px' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                                      <h4 style={{ color: 'var(--text-secondary)', fontSize: '0.7rem', margin: 0 }}>Estatísticas</h4>
+                                  <div style={{
+                                    marginTop: '2px',
+                                    ...(unspentPoints > 0 ? {
+                                      background: 'rgba(245, 158, 11, 0.08)',
+                                      border: '1px solid rgba(245, 158, 11, 0.45)',
+                                      borderRadius: '8px',
+                                      padding: '5px 6px'
+                                    } : {})
+                                  }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px', gap: '4px' }}>
+                                      <h4 style={{ color: unspentPoints > 0 ? 'var(--gold-primary)' : 'var(--text-secondary)', fontSize: '0.7rem', margin: 0, fontWeight: unspentPoints > 0 ? 'bold' : undefined }}>Estatísticas</h4>
                                       {unspentPoints > 0 && (
                                         <button
                                           onClick={() => setShowStatDistributionModal(true)}
                                           className="glow-effect hover-brightness"
+                                          title="Clique para distribuir seus pontos de atributos disponíveis"
                                           style={{
-                                            background: 'var(--gold-primary)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.3)',
-                                            borderRadius: '4px', padding: '0.1rem 0.3rem', fontSize: '0.65rem', fontWeight: 'bold',
-                                            display: 'flex', alignItems: 'center', gap: '2px', cursor: 'pointer',
-                                            boxShadow: '0 0 5px var(--gold-primary)'
+                                            background: 'linear-gradient(135deg, #f59e0b, #d97706)',
+                                            color: '#ffffff',
+                                            border: '1px solid rgba(255,255,255,0.45)',
+                                            borderRadius: '6px',
+                                            padding: '0.18rem 0.45rem',
+                                            fontSize: '0.7rem',
+                                            fontWeight: 'bold',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '3px',
+                                            cursor: 'pointer',
+                                            boxShadow: '0 0 12px rgba(245, 158, 11, 0.75)',
+                                            animation: 'pulse 1.8s infinite'
                                           }}
                                         >
-                                          <Plus size={10} /> <span style={{ textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>{unspentPoints} pts</span>
+                                          <Plus size={11} /> <span style={{ textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>+{unspentPoints} pts</span>
                                         </button>
                                       )}
                                     </div>
@@ -3700,8 +3744,13 @@ export default function Dashboard() {
 
                             </div>
 
-                            <div style={{ position: 'absolute', bottom: -15, left: '50%', transform: 'translateX(-50%)', background: currentRank.color, padding: '0.25rem 1rem', borderRadius: '20px', color: getContrastColor(currentRank.color), fontWeight: 'bold', fontSize: '0.9rem', whiteSpace: 'nowrap', boxShadow: `0 0 10px ${currentRank.color}80`, zIndex: 10 }}>
-                              Status
+                            <div style={{ position: 'absolute', bottom: -15, left: '50%', transform: 'translateX(-50%)', background: unspentAttributePoints > 0 ? 'var(--gold-primary)' : currentRank.color, padding: '0.25rem 1rem', borderRadius: '20px', color: getContrastColor(unspentAttributePoints > 0 ? '#f59e0b' : currentRank.color), fontWeight: 'bold', fontSize: '0.9rem', whiteSpace: 'nowrap', boxShadow: unspentAttributePoints > 0 ? '0 0 14px rgba(245, 158, 11, 0.85)' : `0 0 10px ${currentRank.color}80`, zIndex: 10, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                              <span>Status</span>
+                              {unspentAttributePoints > 0 && (
+                                <span style={{ background: 'rgba(0,0,0,0.25)', color: '#fff', borderRadius: '999px', padding: '0.05rem 0.45rem', fontSize: '0.72rem', fontWeight: 800 }}>
+                                  +{unspentAttributePoints}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
