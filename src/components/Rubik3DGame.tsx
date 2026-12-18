@@ -828,7 +828,7 @@ export default function Rubik3DGame({
           }
         });
 
-        if (!bestMoveBase || Math.abs(bestAlign) < 0.15) return null;
+        if (!bestMoveBase || Math.abs(bestAlign) < 0.48) return null;
         return bestAlign >= 0 ? `${bestMoveBase}'` : bestMoveBase;
       }
 
@@ -861,7 +861,7 @@ export default function Rubik3DGame({
           bestTan = tan;
         }
       }
-      if (Math.abs(bestDotVal) < 0.15) return null;
+      if (Math.abs(bestDotVal) < 0.48) return null;
 
       const swipeDirLocal = bestTan.clone().multiplyScalar(bestDotVal >= 0 ? 1 : -1);
       const rotAxisLocal = new THREE.Vector3().crossVectors(nVec, swipeDirLocal);
@@ -951,7 +951,7 @@ export default function Rubik3DGame({
       if (swipeState && !swipeState.consumed) {
         const sdx = e.clientX - swipeState.startX;
         const sdy = e.clientY - swipeState.startY;
-        if (Math.hypot(sdx, sdy) >= 24) {
+        if (Math.hypot(sdx, sdy) >= 28) {
           swipeState.consumed = true;
           const puzzle = mainPuzzleRef.current;
           if (puzzle) {
@@ -965,14 +965,14 @@ export default function Rubik3DGame({
       const dx = e.clientX - lastPt.x;
       const dy = e.clientY - lastPt.y;
       lastPt = { x: e.clientX, y: e.clientY };
-      const isRightSide = playStateRef.current.mode === 'play' && e.clientX > el.clientWidth / 2 && oppMainPuzzleRef.current;
-      const target = isRightSide ? oppMainPuzzleRef.current!.root : mainPuzzleRef.current?.root;
-      const mirrorMini = isRightSide ? oppMiniPuzzleRef.current?.root : miniPuzzleRef.current?.root;
+      const target = mainPuzzleRef.current?.root;
+      const mirrorMini = miniPuzzleRef.current?.root;
       if (target) {
-        target.rotation.y += dx * 0.011;
-        target.rotation.x += dy * 0.011;
+        const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dx * 0.014);
+        const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), dy * 0.014);
+        target.quaternion.premultiply(qYaw).premultiply(qPitch).normalize();
         if (mirrorMini) {
-          mirrorMini.rotation.copy(target.rotation);
+          mirrorMini.quaternion.copy(target.quaternion);
         }
       }
     };

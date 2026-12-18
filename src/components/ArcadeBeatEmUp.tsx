@@ -4939,7 +4939,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
 
         {isMobileArcade ? (
           /* MODO MOBILE: Analógico virtual esquerdo estilo Cenários + botões táteis virtuais sem atalhos de teclado */
-          <div style={{ position: 'absolute', bottom: 'max(0.9rem, env(safe-area-inset-bottom))', left: '0.85rem', right: '0.85rem', zIndex: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', pointerEvents: 'none' }}>
+          <div style={{ position: 'absolute', bottom: 'max(0.9rem, env(safe-area-inset-bottom))', left: 'max(1.5rem, env(safe-area-inset-left))', right: 'max(1rem, env(safe-area-inset-right))', zIndex: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', pointerEvents: 'none' }}>
             <div
               ref={joyBaseRef}
               onPointerDown={(e) => {
@@ -4960,7 +4960,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
                   joyKnobRef.current.style.transition = 'none';
                   joyKnobRef.current.style.transform = `translate(${kx}px, ${ky}px)`;
                 }
-                joyMoveRef.current = { x: kx / maxR, y: ky / maxR };
+                joyMoveRef.current = dist > 7 ? { x: Math.cos(ang), y: Math.sin(ang) } : { x: 0, y: 0 };
               }}
               onPointerMove={(e) => {
                 if (joyTouchIdRef.current !== e.pointerId || !joyBaseRef.current) return;
@@ -4977,7 +4977,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
                 if (joyKnobRef.current) {
                   joyKnobRef.current.style.transform = `translate(${kx}px, ${ky}px)`;
                 }
-                joyMoveRef.current = { x: kx / maxR, y: ky / maxR };
+                joyMoveRef.current = dist > 7 ? { x: Math.cos(ang), y: Math.sin(ang) } : { x: 0, y: 0 };
               }}
               onPointerUp={(e) => {
                 if (joyTouchIdRef.current !== e.pointerId) return;
@@ -5198,18 +5198,18 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
         />
 
         {gameState !== 'playing' && (
-          <div style={{ position: 'absolute', inset: 0, zIndex: 30, background: 'rgba(5, 8, 18, 0.88)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <div className="glass-panel" style={{ padding: '2rem', maxWidth: '430px', width: '92%', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '0.95rem', alignItems: 'center' }}>
-              {gameState === 'victory' ? <Trophy size={50} color="#fbbf24" /> : <Sparkles size={48} color="#ef4444" />}
-              <h2 style={{ margin: 0, color: gameState === 'victory' ? '#fbbf24' : '#ef4444' }}>
+          <div style={{ position: 'absolute', inset: 0, zIndex: 30, background: 'rgba(5, 8, 18, 0.88)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0.75rem' }}>
+            <div className="glass-panel" style={{ padding: isMobileArcade ? '1rem 1.15rem' : '2rem', maxWidth: '430px', width: '94%', maxHeight: '90dvh', overflowY: 'auto', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: isMobileArcade ? '0.6rem' : '0.95rem', alignItems: 'center' }}>
+              {gameState === 'victory' ? <Trophy size={isMobileArcade ? 34 : 50} color="#fbbf24" /> : <Sparkles size={isMobileArcade ? 32 : 48} color="#ef4444" />}
+              <h2 style={{ margin: 0, fontSize: isMobileArcade ? '1.15rem' : '1.5rem', color: gameState === 'victory' ? '#fbbf24' : '#ef4444' }}>
                 {gameState === 'victory' ? 'CAMPANHA FINALIZADA!' : 'GAME OVER — FIM DAS CHANCES!'}
               </h2>
-              <div style={{ background: 'rgba(0,0,0,0.45)', border: '1px solid rgba(250, 204, 21, 0.35)', borderRadius: '12px', padding: '0.75rem 1.1rem', width: '100%' }}>
-                <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 'bold', letterSpacing: '1px' }}>PONTUAÇÃO FINAL</div>
-                <div style={{ fontSize: '1.65rem', fontWeight: 900, color: '#fde047', fontFamily: 'monospace' }}>
+              <div style={{ background: 'rgba(0,0,0,0.45)', border: '1px solid rgba(250, 204, 21, 0.35)', borderRadius: '12px', padding: isMobileArcade ? '0.5rem 0.85rem' : '0.75rem 1.1rem', width: '100%' }}>
+                <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 'bold', letterSpacing: '1px' }}>PONTUAÇÃO FINAL</div>
+                <div style={{ fontSize: isMobileArcade ? '1.25rem' : '1.65rem', fontWeight: 900, color: '#fde047', fontFamily: 'monospace' }}>
                   {score.toLocaleString('pt-BR')} PTS
                 </div>
-                <div style={{ fontSize: '0.84rem', color: '#cbd5e1', marginTop: '0.25rem' }}>
+                <div style={{ fontSize: isMobileArcade ? '0.76rem' : '0.84rem', color: '#cbd5e1', marginTop: '0.2rem' }}>
                   Abates: <strong>{killsCount}</strong> · Moedas coletadas: <strong style={{ color: '#facc15' }}>{coinsCollected}</strong>
                 </div>
               </div>

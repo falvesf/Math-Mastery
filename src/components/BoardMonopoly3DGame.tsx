@@ -3952,8 +3952,16 @@ export default function BoardMonopoly3DGame({
             : 'idle';
 
           return (
-            <div key={p.id} style={{ padding: isCompactScreen ? '0.24rem 0.42rem' : '0.5rem 0.75rem', borderRadius: isCompactScreen ? '8px' : '10px', background: idx === turnIndex ? 'rgba(34,197,94,0.2)' : 'rgba(15,23,42,0.84)', border: idx === turnIndex ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.12)', opacity: p.bankrupt ? 0.52 : 1, display: 'flex', alignItems: 'center', gap: isCompactScreen ? '0.35rem' : '0.6rem' }}>
-              {!isCompactScreen && <PlayerFaceBadge player={p} photoURL={!p.isCpu ? userData.photoURL : undefined} mood={mood} />}
+            <div key={p.id} style={{ padding: isCompactScreen ? '0.24rem 0.4rem' : '0.5rem 0.75rem', borderRadius: isCompactScreen ? '8px' : '10px', background: idx === turnIndex ? 'rgba(34,197,94,0.2)' : 'rgba(15,23,42,0.84)', border: idx === turnIndex ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.12)', opacity: p.bankrupt ? 0.52 : 1, display: 'flex', alignItems: 'center', gap: isCompactScreen ? '0.32rem' : '0.6rem' }}>
+              {isCompactScreen ? (
+                <div style={{ width: '28px', height: '28px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'visible' }}>
+                  <div style={{ transform: 'scale(0.62)', transformOrigin: 'center' }}>
+                    <PlayerFaceBadge player={p} photoURL={!p.isCpu ? userData.photoURL : undefined} mood={mood} />
+                  </div>
+                </div>
+              ) : (
+                <PlayerFaceBadge player={p} photoURL={!p.isCpu ? userData.photoURL : undefined} mood={mood} />
+              )}
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 'bold', fontSize: isCompactScreen ? '0.68rem' : '0.84rem', display: 'flex', alignItems: 'center', gap: '0.28rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: p.shirtColor, display: 'inline-block', flexShrink: 0 }} />
@@ -3964,16 +3972,34 @@ export default function BoardMonopoly3DGame({
                     </span>
                   )}
                 </div>
-                <div style={{ fontSize: isCompactScreen ? '0.62rem' : '0.74rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.22rem', flexWrap: 'wrap', marginTop: '1px' }}>
-                  {ownedCompanies.length > 0 && (
-                    <span title={ownedCompanies.map(c => c.name).join(', ')} style={{ fontSize: isCompactScreen ? '0.68rem' : '0.8rem' }}>
-                      {ownedCompanies.map(c => c.icon).join('')} •
-                    </span>
-                  )}
-                  <Coins size={isCompactScreen ? 9 : 11} /> {p.money.toLocaleString('pt-BR')} • {isCompactScreen ? `${ownedProps.length}t` : (ownedProps.length === 1 ? '1 terreno' : `${ownedProps.length} terrenos`)}
-                  {builtCount > 0 ? <> • <Home size={isCompactScreen ? 9 : 11} /> {builtCount}</> : null}
-                  {(p.loanDebt || 0) > 0 ? <span style={{ color: '#f87171', fontSize: isCompactScreen ? '0.58rem' : '0.68rem' }}>• -${p.loanDebt}</span> : null}
-                </div>
+                {isCompactScreen ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', marginTop: '1px' }}>
+                    <div style={{ fontSize: '0.64rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.22rem', fontWeight: 700 }}>
+                      <Coins size={9} /> {p.money.toLocaleString('pt-BR')}
+                      {(p.loanDebt || 0) > 0 ? <span style={{ color: '#f87171', fontSize: '0.58rem' }}>(-${p.loanDebt})</span> : null}
+                    </div>
+                    <div style={{ fontSize: '0.6rem', color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: '0.22rem', flexWrap: 'wrap' }}>
+                      <span>{ownedProps.length}t</span>
+                      {builtCount > 0 ? <>• <Home size={9} />{builtCount}</> : null}
+                      {ownedCompanies.length > 0 && (
+                        <span title={ownedCompanies.map(c => c.name).join(', ')}>
+                          • {ownedCompanies.map(c => c.icon).join('')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '0.74rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.28rem', flexWrap: 'wrap', marginTop: '2px' }}>
+                    {ownedCompanies.length > 0 && (
+                      <span title={ownedCompanies.map(c => c.name).join(', ')} style={{ fontSize: '0.8rem' }}>
+                        {ownedCompanies.map(c => c.icon).join(' ')} •
+                      </span>
+                    )}
+                    <Coins size={11} /> {p.money.toLocaleString('pt-BR')} • {ownedProps.length === 1 ? '1 terreno' : `${ownedProps.length} terrenos`}
+                    {builtCount > 0 ? <> • <Home size={11} /> {builtCount}</> : null}
+                    {(p.loanDebt || 0) > 0 ? <span style={{ color: '#f87171', fontSize: '0.68rem' }}>• 🏦 -${p.loanDebt}</span> : null}
+                  </div>
+                )}
               </div>
             </div>
           );
