@@ -1838,12 +1838,13 @@ export default function BoardMonopoly3DGame({
 
     const scene = new THREE.Scene();
     sceneRef.current = scene;
-    scene.background = new THREE.Color('#09131c');
+    scene.background = null;
 
     const camera = new THREE.PerspectiveCamera(45, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 100);
     camera.position.set(0, 15.2, 16.5);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setClearColor(0x000000, 0);
     const onContextLost = (e: Event) => {
       e.preventDefault();
     };
@@ -3782,14 +3783,14 @@ export default function BoardMonopoly3DGame({
   }, [waitingForHumanDecision]);
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100vh', background: '#09131c', overflow: 'hidden' }}>
+    <div style={{ position: 'relative', width: '100%', height: '100vh', background: 'var(--bg-dark)', color: 'var(--text-primary)', overflow: 'hidden' }}>
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
       <LandscapeGuard />
 
       {/* Barra Superior */}
       <div style={{ position: 'fixed', top: isCompactScreen ? '6px' : '14px', left: isCompactScreen ? '8px' : '16px', right: isCompactScreen ? '8px' : '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: isCompactScreen ? '0.3rem' : '0.75rem', flexWrap: 'wrap', zIndex: 10, pointerEvents: 'none' }}>
         <div style={{ display: 'flex', gap: isCompactScreen ? '0.28rem' : '0.45rem', alignItems: 'center', pointerEvents: 'auto' }}>
-          <button onClick={onExit} className="login-btn" style={{ padding: isCompactScreen ? '0.3rem 0.55rem' : '0.5rem 0.9rem', fontSize: isCompactScreen ? '0.72rem' : '0.85rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
+          <button onClick={onExit} className="login-btn" style={{ padding: isCompactScreen ? '0.3rem 0.55rem' : '0.5rem 0.9rem', fontSize: isCompactScreen ? '0.72rem' : '0.85rem', background: 'var(--bg-panel)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}>
             ← Sair
           </button>
           {matchStarted && !winner && !spectatingCpuFinish && !pvpSpectatorMode && (
@@ -3797,7 +3798,7 @@ export default function BoardMonopoly3DGame({
               onClick={handleForfeitMatch}
               title="Desistir da partida atual"
               className="login-btn"
-              style={{ padding: isCompactScreen ? '0.3rem 0.5rem' : '0.5rem 0.85rem', fontSize: isCompactScreen ? '0.72rem' : '0.85rem', background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.45)', color: '#fca5a5', fontWeight: 700 }}
+              style={{ padding: isCompactScreen ? '0.3rem 0.5rem' : '0.5rem 0.85rem', fontSize: isCompactScreen ? '0.72rem' : '0.85rem', background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(239,68,68,0.45)', color: '#ef4444', fontWeight: 700 }}
             >
               🏳️{isCompactScreen ? '' : ' Desistir'}
             </button>
@@ -3807,13 +3808,13 @@ export default function BoardMonopoly3DGame({
               onClick={handleForceEndCpuMatch}
               title="Encerrar e ver o vencedor agora"
               className="login-btn"
-              style={{ padding: '0.5rem 0.85rem', background: 'rgba(251,191,36,0.2)', border: '1px solid rgba(251,191,36,0.55)', color: '#fde047', fontWeight: 800 }}
+              style={{ padding: '0.5rem 0.85rem', background: 'rgba(245,158,11,0.18)', border: '1px solid rgba(245,158,11,0.55)', color: 'var(--gold-primary)', fontWeight: 800 }}
             >
               🏁 Ver Vencedor
             </button>
           )}
           {matchStarted && !winner && pvpSpectatorMode && (
-            <span style={{ padding: '0.45rem 0.8rem', borderRadius: '999px', background: 'rgba(56,189,248,0.18)', border: '1px solid rgba(56,189,248,0.45)', color: '#7dd3fc', fontSize: '0.78rem', fontWeight: 800 }}>
+            <span style={{ padding: '0.45rem 0.8rem', borderRadius: '999px', background: 'var(--bg-panel)', border: '1px solid rgba(56,189,248,0.45)', color: '#0284c7', fontSize: '0.78rem', fontWeight: 800 }}>
               👀 Modo Espectador
             </span>
           )}
@@ -3821,11 +3822,11 @@ export default function BoardMonopoly3DGame({
 
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', pointerEvents: 'auto' }}>
           {topRecord && !isCompactScreen && (
-            <div style={{ padding: '0.24rem 0.9rem', borderRadius: '999px', background: 'rgba(15,23,42,0.92)', border: '1px solid rgba(251,191,36,0.55)', color: '#fbbf24', fontWeight: 900, fontSize: '0.74rem', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 2px 10px rgba(251,191,36,0.18)' }}>
+            <div style={{ padding: '0.24rem 0.9rem', borderRadius: '999px', background: 'var(--bg-panel)', border: '1px solid rgba(245,158,11,0.55)', color: 'var(--gold-primary)', fontWeight: 900, fontSize: '0.74rem', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 2px 10px rgba(245,158,11,0.18)' }}>
               <Trophy size={13} /> RECORDE: {topRecord.studentName} • ${topRecord.bestNetWorth.toLocaleString('pt-BR')}
             </div>
           )}
-          <div style={{ padding: isCompactScreen ? '0.25rem 0.65rem' : '0.5rem 1.2rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(34,197,94,0.45)', color: '#4ade80', fontWeight: 'bold', fontSize: isCompactScreen ? '0.72rem' : '0.9rem', display: 'flex', alignItems: 'center', gap: '0.35rem', whiteSpace: 'nowrap' }}>
+          <div style={{ padding: isCompactScreen ? '0.25rem 0.65rem' : '0.5rem 1.2rem', borderRadius: '999px', background: 'var(--bg-panel)', border: '1px solid rgba(34,197,94,0.5)', color: '#16a34a', fontWeight: 'bold', fontSize: isCompactScreen ? '0.72rem' : '0.9rem', display: 'flex', alignItems: 'center', gap: '0.35rem', whiteSpace: 'nowrap' }}>
             <Building2 size={isCompactScreen ? 13 : 17} /> {isCompactScreen ? `Vez: ${activePlayer?.name}` : `Banco Imobiliário 3D • Vez de ${activePlayer?.name}`}
           </div>
         </div>
@@ -3834,7 +3835,7 @@ export default function BoardMonopoly3DGame({
           {matchStarted && !winner && !isPvp && (
             <div
               title="Velocidade da partida (Pausar / 1x / 2x / 3x)"
-              style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '4px', borderRadius: '10px', background: 'rgba(15,23,42,0.9)', border: gameSpeed === 0 ? '1px solid rgba(239,68,68,0.65)' : '1px solid rgba(255,255,255,0.18)' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '4px', borderRadius: '10px', background: 'var(--bg-panel)', border: gameSpeed === 0 ? '1px solid rgba(239,68,68,0.65)' : '1px solid var(--border-glass)' }}
             >
               {([
                 { val: 0 as const, label: '⏸', title: 'Pausar jogo' },
@@ -3865,7 +3866,7 @@ export default function BoardMonopoly3DGame({
                               ? '#38bdf8'
                               : '#f59e0b'
                         : 'transparent',
-                      color: active ? (opt.val === 0 ? '#fff' : '#000') : '#94a3b8',
+                      color: active ? (opt.val === 0 ? '#fff' : '#000') : 'var(--text-secondary)',
                       transition: 'all 0.15s',
                     }}
                   >
@@ -3875,16 +3876,16 @@ export default function BoardMonopoly3DGame({
               })}
             </div>
           )}
-          <div style={{ padding: isCompactScreen ? '0.25rem 0.5rem' : '0.5rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.18)', color: '#fbbf24', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.3rem', fontFamily: 'monospace', fontSize: isCompactScreen ? '0.72rem' : '0.95rem' }}>
+          <div style={{ padding: isCompactScreen ? '0.25rem 0.5rem' : '0.5rem 0.9rem', borderRadius: '10px', background: 'var(--bg-panel)', border: '1px solid var(--border-glass)', color: 'var(--gold-primary)', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.3rem', fontFamily: 'monospace', fontSize: isCompactScreen ? '0.72rem' : '0.95rem' }}>
             <Timer size={isCompactScreen ? 12 : 16} /> {formatStopwatchMs(elapsedMs)}
           </div>
           {!isCompactScreen && (
-            <div style={{ padding: '0.5rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(251,191,36,0.4)', color: '#fbbf24', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <div style={{ padding: '0.5rem 0.9rem', borderRadius: '10px', background: 'var(--bg-panel)', border: '1px solid rgba(245,158,11,0.45)', color: 'var(--gold-primary)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <Dices size={17} /> {diceValues[0]} + {diceValues[1]} = {diceValues[0] + diceValues[1]}
             </div>
           )}
           {winner && (
-            <button onClick={openRankingModal} className="login-btn" style={{ padding: isCompactScreen ? '0.28rem 0.55rem' : '0.5rem 0.9rem', fontSize: isCompactScreen ? '0.72rem' : '0.85rem', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.5)', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.3rem', fontWeight: 'bold' }}>
+            <button onClick={openRankingModal} className="login-btn" style={{ padding: isCompactScreen ? '0.28rem 0.55rem' : '0.5rem 0.9rem', fontSize: isCompactScreen ? '0.72rem' : '0.85rem', background: 'var(--bg-panel)', border: '1px solid rgba(245,158,11,0.5)', color: 'var(--gold-primary)', display: 'flex', alignItems: 'center', gap: '0.3rem', fontWeight: 'bold' }}>
               <Trophy size={13} /> Ranking
             </button>
           )}
@@ -3896,9 +3897,9 @@ export default function BoardMonopoly3DGame({
               width: isCompactScreen ? '28px' : '36px',
               height: isCompactScreen ? '28px' : '36px',
               borderRadius: '10px',
-              background: 'rgba(15,23,42,0.88)',
-              border: '1px solid rgba(148,163,184,0.35)',
-              color: '#cbd5e1',
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border-glass)',
+              color: 'var(--text-primary)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -3952,7 +3953,7 @@ export default function BoardMonopoly3DGame({
             : 'idle';
 
           return (
-            <div key={p.id} style={{ padding: isCompactScreen ? '0.24rem 0.4rem' : '0.5rem 0.75rem', borderRadius: isCompactScreen ? '8px' : '10px', background: idx === turnIndex ? 'rgba(34,197,94,0.2)' : 'rgba(15,23,42,0.84)', border: idx === turnIndex ? '1px solid #22c55e' : '1px solid rgba(255,255,255,0.12)', opacity: p.bankrupt ? 0.52 : 1, display: 'flex', alignItems: 'center', gap: isCompactScreen ? '0.32rem' : '0.6rem' }}>
+            <div key={p.id} style={{ padding: isCompactScreen ? '0.24rem 0.4rem' : '0.5rem 0.75rem', borderRadius: isCompactScreen ? '8px' : '10px', background: idx === turnIndex ? 'rgba(34,197,94,0.16)' : 'var(--bg-panel)', border: idx === turnIndex ? '1px solid #22c55e' : '1px solid var(--border-glass)', color: 'var(--text-primary)', opacity: p.bankrupt ? 0.52 : 1, display: 'flex', alignItems: 'center', gap: isCompactScreen ? '0.32rem' : '0.6rem' }}>
               {isCompactScreen ? (
                 <div style={{ width: '28px', height: '28px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'visible' }}>
                   <div style={{ transform: 'scale(0.62)', transformOrigin: 'center' }}>
@@ -3963,22 +3964,22 @@ export default function BoardMonopoly3DGame({
                 <PlayerFaceBadge player={p} photoURL={!p.isCpu ? userData.photoURL : undefined} mood={mood} />
               )}
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontWeight: 'bold', fontSize: isCompactScreen ? '0.68rem' : '0.84rem', display: 'flex', alignItems: 'center', gap: '0.28rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <div style={{ fontWeight: 'bold', fontSize: isCompactScreen ? '0.68rem' : '0.84rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.28rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: p.shirtColor, display: 'inline-block', flexShrink: 0 }} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name} {p.bankrupt ? '(Faliu)' : ''}</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--text-primary)' }}>{p.name} {p.bankrupt ? '(Faliu)' : ''}</span>
                   {p.skipTurns > 0 && !p.bankrupt && (
-                    <span title="Na Prisão — não recebe aluguel" style={{ fontSize: '0.6rem', fontWeight: 800, color: '#fca5a5', background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: '999px', padding: '0 0.28rem', flexShrink: 0 }}>
+                    <span title="Na Prisão — não recebe aluguel" style={{ fontSize: '0.6rem', fontWeight: 800, color: '#ef4444', background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: '999px', padding: '0 0.28rem', flexShrink: 0 }}>
                       🔒{p.skipTurns}
                     </span>
                   )}
                 </div>
                 {isCompactScreen ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', marginTop: '1px' }}>
-                    <div style={{ fontSize: '0.64rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.22rem', fontWeight: 700 }}>
+                    <div style={{ fontSize: '0.64rem', color: 'var(--gold-primary)', display: 'flex', alignItems: 'center', gap: '0.22rem', fontWeight: 700 }}>
                       <Coins size={9} /> {p.money.toLocaleString('pt-BR')}
-                      {(p.loanDebt || 0) > 0 ? <span style={{ color: '#f87171', fontSize: '0.58rem' }}>(-${p.loanDebt})</span> : null}
+                      {(p.loanDebt || 0) > 0 ? <span style={{ color: '#ef4444', fontSize: '0.58rem' }}>(-${p.loanDebt})</span> : null}
                     </div>
-                    <div style={{ fontSize: '0.6rem', color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: '0.22rem', flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: '0.6rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.22rem', flexWrap: 'wrap' }}>
                       <span>{ownedProps.length}t</span>
                       {builtCount > 0 ? <>• <Home size={9} />{builtCount}</> : null}
                       {ownedCompanies.length > 0 && (
@@ -3989,7 +3990,7 @@ export default function BoardMonopoly3DGame({
                     </div>
                   </div>
                 ) : (
-                  <div style={{ fontSize: '0.74rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.28rem', flexWrap: 'wrap', marginTop: '2px' }}>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--gold-primary)', display: 'flex', alignItems: 'center', gap: '0.28rem', flexWrap: 'wrap', marginTop: '2px', fontWeight: 600 }}>
                     {ownedCompanies.length > 0 && (
                       <span title={ownedCompanies.map(c => c.name).join(', ')} style={{ fontSize: '0.8rem' }}>
                         {ownedCompanies.map(c => c.icon).join(' ')} •
@@ -3997,7 +3998,7 @@ export default function BoardMonopoly3DGame({
                     )}
                     <Coins size={11} /> {p.money.toLocaleString('pt-BR')} • {ownedProps.length === 1 ? '1 terreno' : `${ownedProps.length} terrenos`}
                     {builtCount > 0 ? <> • <Home size={11} /> {builtCount}</> : null}
-                    {(p.loanDebt || 0) > 0 ? <span style={{ color: '#f87171', fontSize: '0.68rem' }}>• 🏦 -${p.loanDebt}</span> : null}
+                    {(p.loanDebt || 0) > 0 ? <span style={{ color: '#ef4444', fontSize: '0.68rem' }}>• 🏦 -${p.loanDebt}</span> : null}
                   </div>
                 )}
               </div>
@@ -4010,11 +4011,11 @@ export default function BoardMonopoly3DGame({
       {/* Histórico das últimas ações (Direita — oculto no celular para não cobrir o tabuleiro) */}
       {actionHistory.length > 0 && !isCompactScreen && (
         <div style={{ position: 'fixed', right: '16px', top: '72px', width: '270px', maxWidth: '34vw', display: 'flex', flexDirection: 'column', gap: '0.35rem', zIndex: 10 }}>
-          <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#94a3b8', letterSpacing: '0.06em', textTransform: 'uppercase', paddingLeft: '4px' }}>
+          <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase', paddingLeft: '4px' }}>
             Últimas jogadas
           </div>
           {actionHistory.map((item, idx) => (
-            <div key={idx} style={{ padding: '0.45rem 0.65rem', borderRadius: '8px', background: idx === 0 ? 'rgba(15,23,42,0.92)' : 'rgba(15,23,42,0.7)', border: idx === 0 ? '1px solid rgba(251,191,36,0.4)' : '1px solid rgba(255,255,255,0.08)', color: idx === 0 ? '#f8fafc' : '#94a3b8', fontSize: '0.74rem', lineHeight: 1.3 }}>
+            <div key={idx} style={{ padding: '0.45rem 0.65rem', borderRadius: '8px', background: 'var(--bg-panel)', border: idx === 0 ? '1px solid var(--gold-primary)' : '1px solid var(--border-glass)', color: idx === 0 ? 'var(--text-primary)' : 'var(--text-secondary)', fontSize: '0.74rem', lineHeight: 1.3 }}>
               {item}
             </div>
           ))}
@@ -4031,20 +4032,20 @@ export default function BoardMonopoly3DGame({
             <button
               type="button"
               onClick={() => setBillsExpanded(true)}
-              style={{ position: 'fixed', right: '8px', bottom: '8px', padding: '0.35rem 0.65rem', borderRadius: '999px', background: 'rgba(15,23,42,0.92)', border: '1px solid rgba(34,197,94,0.45)', color: '#4ade80', fontWeight: 800, fontSize: '0.72rem', zIndex: 13, cursor: 'pointer' }}
+              style={{ position: 'fixed', right: '8px', bottom: '8px', padding: '0.35rem 0.65rem', borderRadius: '999px', background: 'var(--bg-panel)', border: '1px solid rgba(34,197,94,0.45)', color: '#16a34a', fontWeight: 800, fontSize: '0.72rem', zIndex: 13, cursor: 'pointer' }}
             >
               💵 ${me.money.toLocaleString('pt-BR')} ▴
             </button>
           );
         }
         return (
-          <div style={{ position: 'fixed', right: isCompactScreen ? '8px' : '16px', bottom: isCompactScreen ? '8px' : '16px', maxWidth: isCompactScreen ? '240px' : '295px', padding: isCompactScreen ? '0.45rem 0.6rem' : '0.65rem 0.8rem', borderRadius: '12px', background: 'rgba(15,23,42,0.95)', border: '1px solid rgba(34,197,94,0.35)', zIndex: 14 }}>
+          <div style={{ position: 'fixed', right: isCompactScreen ? '8px' : '16px', bottom: isCompactScreen ? '8px' : '16px', maxWidth: isCompactScreen ? '240px' : '295px', padding: isCompactScreen ? '0.45rem 0.6rem' : '0.65rem 0.8rem', borderRadius: '12px', background: 'var(--bg-panel)', border: '1px solid rgba(34,197,94,0.45)', color: 'var(--text-primary)', zIndex: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem', gap: '0.5rem' }}>
-              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#4ade80', letterSpacing: '0.04em' }}>💵 SUAS CÉDULAS</span>
+              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#16a34a', letterSpacing: '0.04em' }}>💵 SUAS CÉDULAS</span>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#fbbf24' }}>${me.money.toLocaleString('pt-BR')}</span>
+                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--gold-primary)' }}>${me.money.toLocaleString('pt-BR')}</span>
                 {isCompactScreen && (
-                  <button type="button" onClick={() => setBillsExpanded(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '0.8rem', padding: 0 }}>✕</button>
+                  <button type="button" onClick={() => setBillsExpanded(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.8rem', padding: 0 }}>✕</button>
                 )}
               </div>
             </div>
@@ -4620,7 +4621,7 @@ export default function BoardMonopoly3DGame({
 
       {/* Rodapé: Log do Turno + Botão Rolar 2 Dados */}
       <div style={{ position: 'fixed', bottom: isCompactScreen ? '8px' : '16px', left: '50%', transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: isCompactScreen ? '0.3rem' : '0.55rem', zIndex: 12, width: isCompactScreen ? 'calc(100vw - 120px)' : '92vw', maxWidth: '620px' }}>
-        <div style={{ padding: isCompactScreen ? '0.3rem 0.65rem' : '0.55rem 1rem', borderRadius: '10px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.14)', color: '#e2e8f0', fontSize: isCompactScreen ? '0.7rem' : '0.85rem', textAlign: 'center', width: '100%' }}>
+        <div style={{ padding: isCompactScreen ? '0.3rem 0.65rem' : '0.55rem 1rem', borderRadius: '10px', background: 'var(--bg-panel)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontSize: isCompactScreen ? '0.7rem' : '0.85rem', textAlign: 'center', width: '100%' }}>
           {eventLog}
         </div>
         {pendingChanceCard?.boardPickPending && (
@@ -4684,14 +4685,14 @@ export default function BoardMonopoly3DGame({
             <button
               onClick={() => setShowManageProps(true)}
               className="login-btn"
-              style={{ padding: isCompactScreen ? '0.42rem 0.7rem' : '0.65rem 1rem', fontSize: isCompactScreen ? '0.74rem' : '0.88rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(56,189,248,0.45)', color: '#7dd3fc', fontWeight: 'bold' }}
+              style={{ padding: isCompactScreen ? '0.42rem 0.7rem' : '0.65rem 1rem', fontSize: isCompactScreen ? '0.74rem' : '0.88rem', borderRadius: '999px', background: 'var(--bg-panel)', border: '1px solid rgba(56,189,248,0.55)', color: '#0284c7', fontWeight: 'bold' }}
             >
               🏠 {isCompactScreen ? 'Posses' : 'Cartas de Posse'}
             </button>
             <button
               onClick={() => setShowBankModal(true)}
               className="login-btn"
-              style={{ padding: isCompactScreen ? '0.42rem 0.7rem' : '0.65rem 1rem', fontSize: isCompactScreen ? '0.74rem' : '0.88rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.45)', color: '#fde047', fontWeight: 'bold' }}
+              style={{ padding: isCompactScreen ? '0.42rem 0.7rem' : '0.65rem 1rem', fontSize: isCompactScreen ? '0.74rem' : '0.88rem', borderRadius: '999px', background: 'var(--bg-panel)', border: '1px solid rgba(245,158,11,0.55)', color: 'var(--gold-primary)', fontWeight: 'bold' }}
             >
               🏦 Banco
             </button>
