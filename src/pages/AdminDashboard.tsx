@@ -2917,7 +2917,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         {/* Aba de Usuários */}
         {activeTab === 'general' && generalTab === 'users' && canView('users', 'view') && (
             <div style={{ animation: 'fadeIn 0.3s ease-out' }}>
-              <div className="dashboard-header-sticky" style={{ position: 'sticky', top: '-2rem', zIndex: 40, background: 'var(--bg-card)', padding: '0.5rem 2rem', margin: '-2rem -2rem 0.5rem -2rem', backdropFilter: 'blur(10px)', borderTopLeftRadius: '16px', borderTopRightRadius: '16px', borderBottom: '1px solid var(--border-glass)' }}>
+              <div className="dashboard-header-sticky" style={{ position: 'sticky', top: '0', zIndex: 30, background: 'var(--bg-card)', padding: '0.5rem 1.5rem', margin: '0 -1.5rem 0.5rem -1.5rem', backdropFilter: 'blur(10px)', borderTopLeftRadius: '16px', borderTopRightRadius: '16px', borderBottom: '1px solid var(--border-glass)' }}>
                 <div className="compact-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                 <h2 style={{ fontSize: '1.5rem', margin: 0 }}>Gerenciamento de Usuários</h2>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', background: 'rgba(0,0,0,0.2)', padding: '0.25rem 0.5rem', borderRadius: '8px' }}>
@@ -4045,7 +4045,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
           {/* Aba de Turmas */}
           {activeTab === 'general' && generalTab === 'classes' && canView('classes', 'view') && (
             <div style={{ animation: 'fadeIn 0.3s ease-out' }}>
-              <div className="dashboard-header-sticky" style={{ position: 'sticky', top: '-2rem', zIndex: 40, background: 'var(--bg-card)', padding: '1rem', margin: '-2rem -2rem 1rem -2rem', backdropFilter: 'blur(10px)', borderTopLeftRadius: '16px', borderTopRightRadius: '16px', borderBottom: '1px solid var(--border-glass)' }}>
+              <div className="dashboard-header-sticky" style={{ position: 'sticky', top: '0', zIndex: 30, background: 'var(--bg-card)', padding: '1rem 1.5rem', margin: '0 -1.5rem 1rem -1.5rem', backdropFilter: 'blur(10px)', borderTopLeftRadius: '16px', borderTopRightRadius: '16px', borderBottom: '1px solid var(--border-glass)' }}>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
                   <h2 style={{ fontSize: '1.25rem', margin: 0 }}>Gerenciamento de Turmas</h2>
                   <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Crie turmas para agrupar os alunos e gerar Rankings exclusivos.</span>
@@ -4099,7 +4099,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
           {/* Aba de Configurações */}
           {activeTab === 'general' && generalTab === 'config' && canView('config', 'view') && (
             <div style={{ animation: 'fadeIn 0.3s ease-out' }}>
-              <div className="dashboard-header-sticky" style={{ position: 'sticky', top: '-2rem', zIndex: 40, background: 'var(--bg-card)', padding: '1rem 2rem', margin: '-2rem -2rem 1rem -2rem', backdropFilter: 'blur(10px)', borderTopLeftRadius: '16px', borderTopRightRadius: '16px', borderBottom: '1px solid var(--border-glass)' }}>
+              <div className="dashboard-header-sticky" style={{ position: 'sticky', top: '0', zIndex: 30, background: 'var(--bg-card)', padding: '1rem 1.5rem', margin: '0 -1.5rem 1rem -1.5rem', backdropFilter: 'blur(10px)', borderTopLeftRadius: '16px', borderTopRightRadius: '16px', borderBottom: '1px solid var(--border-glass)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <h2 style={{ fontSize: '1.5rem', margin: 0 }}>Avaliação</h2>
