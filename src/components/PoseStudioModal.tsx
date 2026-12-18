@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, Save, Play, Square, Plus, Undo2, Trash2, RotateCw, Download, Upload, Settings2, RotateCcw, Check } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { X, Save, Play, Square, Plus, Undo2, Trash2, RotateCw, Download, Upload, Settings2, RotateCcw, Check, ChevronRight, ChevronLeft } from 'lucide-react';
 import AvatarCharacter, { type CharacterPose, type AvatarConfig, type EquippedItem, type ModelTransform, type SpriteAnimation, getModelTransformKey } from './AvatarCharacter';
 import { fetchSavedActions, saveSavedActions, fetchSavedPoses, saveSavedPoses, type SavedAction, type SavedPose } from '../lib/savedPoses';
 import { supabase } from '../lib/supabase';
@@ -112,9 +113,58 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
   const [actionName, setActionName] = useState('');
   const [savedActions, setSavedActions] = useState<SavedAction[]>([]);
   const [status, setStatus] = useState('');
-  const [invertV, setInvertV] = useState(false);
-  const [invertH, setInvertH] = useState(false);
-  const [swapLR, setSwapLR] = useState(false);
+  const [invertV, setInvertV] = useState<boolean>(() => {
+    try { return localStorage.getItem('poseStudioInvertV') === 'true'; } catch { return false; }
+  });
+  const [invertH, setInvertH] = useState<boolean>(() => {
+    try { return localStorage.getItem('poseStudioInvertH') === 'true'; } catch { return false; }
+  });
+  const [swapLR, setSwapLR] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('poseStudioSwapLR');
+      return saved === null ? true : saved === 'true';
+    } catch { return true; }
+  });
+  const [sliderOffsets, setSliderOffsets] = useState<Partial<Record<PartKey | 'eyes', { x: number; y: number }>>>(() => {
+    try {
+      const raw = localStorage.getItem('poseStudioSliderOffsets');
+      return raw ? JSON.parse(raw) : {};
+    } catch { return {}; }
+  });
+  const draggingSliderRef = useRef<{ part: PartKey | 'eyes'; startX: number; startY: number; origX: number; origY: number } | null>(null);
+
+  useEffect(() => {
+    try { localStorage.setItem('poseStudioInvertV', String(invertV)); } catch {}
+  }, [invertV]);
+  useEffect(() => {
+    try { localStorage.setItem('poseStudioInvertH', String(invertH)); } catch {}
+  }, [invertH]);
+  useEffect(() => {
+    try { localStorage.setItem('poseStudioSwapLR', String(swapLR)); } catch {}
+  }, [swapLR]);
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!draggingSliderRef.current) return;
+      const { part, startX, startY, origX, origY } = draggingSliderRef.current;
+      const nx = Math.round(origX + (e.clientX - startX));
+      const ny = Math.round(origY + (e.clientY - startY));
+      setSliderOffsets(prev => ({ ...prev, [part]: { x: nx, y: ny } }));
+    };
+    const onUp = () => {
+      if (!draggingSliderRef.current) return;
+      draggingSliderRef.current = null;
+      setSliderOffsets(curr => {
+        try { localStorage.setItem('poseStudioSliderOffsets', JSON.stringify(curr)); } catch {}
+        return curr;
+      });
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, []);
   const [dirtyParts, setDirtyParts] = useState<Set<PartKey>>(new Set());
   const [yawDirty, setYawDirty] = useState(false);
   // Olhos: fechar esquerdo/direito de forma independente ou conjunta
@@ -145,7 +195,43 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
   const fileRef = useRef<HTMLInputElement>(null);
   const draggedPalette = useRef<EquippedItem | null>(null);
 
-  const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+  const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth < 768);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('poseStudioSidebarWidth'));
+      return saved >= 280 && saved <= 620 ? saved : 360;
+    } catch {
+      return 360;
+    }
+  });
+  const resizingSidebarRef = useRef<{ startX: number; startW: number } | null>(null);
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!resizingSidebarRef.current) return;
+      const dx = resizingSidebarRef.current.startX - e.clientX;
+      const next = Math.max(280, Math.min(620, resizingSidebarRef.current.startW + dx));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      if (!resizingSidebarRef.current) return;
+      resizingSidebarRef.current = null;
+      try { localStorage.setItem('poseStudioSidebarWidth', String(sidebarWidth)); } catch {}
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [sidebarWidth]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -835,29 +921,46 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
     const hVal = (pose[eff]?.ry ?? 0) * hSign;
     const tVal = (pose[eff]?.rz ?? 0) * tSign;
     const pos = SLIDER_POS[part];
+    const offset = sliderOffsets[part] || { x: 0, y: 0 };
     return (
       <div
         key={part}
+        onPointerDown={(e) => {
+          const target = e.target as HTMLElement;
+          if (target.closest('input, button')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          draggingSliderRef.current = {
+            part,
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: offset.x,
+            origY: offset.y,
+          };
+        }}
+        title="Arraste este card para reposicionar o slider na tela"
         style={{
           position: 'absolute',
           top: pos.top,
           bottom: pos.bottom,
           left: pos.left,
-          transform: 'translate(-50%, -50%)',
+          transform: `translate(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y}px))`,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           gap: '0.18rem',
-          background: 'rgba(0,0,0,0.6)',
-          border: '1px solid rgba(245,158,11,0.4)',
+          background: 'rgba(15, 23, 42, 0.88)',
+          border: '1px solid rgba(245,158,11,0.45)',
           borderRadius: '8px',
           padding: '0.3rem 0.4rem',
           zIndex: 10,
           pointerEvents: 'auto',
+          cursor: 'grab',
+          boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '0.2rem' }}>
-          <span style={{ fontSize: '0.6rem', color: '#f59e0b', fontWeight: 'bold', textTransform: 'uppercase' }}>{PART_LABELS[eff]}</span>
+          <span style={{ fontSize: '0.6rem', color: '#f59e0b', fontWeight: 'bold', textTransform: 'uppercase', userSelect: 'none' }}>⋮⋮ {PART_LABELS[eff]}</span>
           <button
             type="button"
             onClick={() => resetBone(eff)}
@@ -910,18 +1013,43 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
     );
   };
 
-  return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.93)', zIndex: 999999, display: 'flex', flexDirection: 'column' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.6rem 1.25rem', background: 'var(--bg-panel)', borderBottom: '1px solid var(--border-glass)', flexShrink: 0 }}>
+  return createPortal(
+    <div style={{ position: 'fixed', inset: 0, background: 'var(--bg-dark)', color: 'var(--text-primary)', zIndex: 999999, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.6rem 1.25rem', background: 'var(--bg-panel)', borderBottom: '1px solid var(--border-glass)', flexShrink: 0, gap: '0.75rem' }}>
         <h2 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--gold-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           🎬 Central 3D — Estúdio de Poses
         </h2>
-        <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer' }}>
-          <X size={26} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(prev => !prev)}
+            style={{
+              background: 'var(--btn-bg)',
+              border: '1px solid var(--border-glass)',
+              color: 'var(--text-primary)',
+              borderRadius: '8px',
+              padding: '0.35rem 0.65rem',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.3rem'
+            }}
+            title={sidebarOpen ? 'Ocultar painel lateral' : 'Mostrar painel lateral'}
+          >
+            {sidebarOpen ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+            <span>{sidebarOpen ? 'Ocultar Painel' : 'Mostrar Painel'}</span>
+          </button>
+          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+            <X size={26} />
+          </button>
+        </div>
       </div>
 
-      <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+      <div style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: isMobile ? 'column' : 'row' }}>
+        {/* Palco do Personagem + Sliders */}
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', overflow: 'hidden', background: 'var(--bg-dark)' }}>
         {/* Personagem CENTRALIZADO na tela */}
         <div
           onPointerDown={onPointerDown}
@@ -949,17 +1077,61 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
             closedEyes={closedEyes}
             faceCamera
           />
-          <div style={{ position: 'absolute', top: '0.5rem', left: '0.5rem', background: 'rgba(0,0,0,0.7)', border: '1px solid var(--border-glass)', padding: '0.3rem 0.6rem', borderRadius: '8px', fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.5rem', zIndex: 15 }}>
+          <div style={{ position: 'absolute', top: '0.5rem', left: '0.5rem', background: 'var(--bg-panel)', border: '1px solid var(--border-glass)', padding: '0.3rem 0.6rem', borderRadius: '8px', fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.5rem', zIndex: 15, flexWrap: 'wrap', maxWidth: 'calc(100% - 1rem)' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}><RotateCw size={12} /> Arraste para girar</span>
-            <span style={{ color: 'rgba(255,255,255,0.2)' }}>|</span>
+            <span style={{ color: 'var(--border-glass)' }}>|</span>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setSwapLR(prev => !prev); }}
+              style={{
+                background: swapLR ? 'rgba(139, 92, 246, 0.18)' : 'transparent',
+                border: `1px solid ${swapLR ? 'rgba(139, 92, 246, 0.55)' : 'var(--border-glass)'}`,
+                borderRadius: '5px',
+                color: swapLR ? '#8b5cf6' : 'var(--text-secondary)',
+                padding: '0.15rem 0.45rem',
+                fontSize: '0.66rem',
+                fontWeight: 'bold',
+                cursor: 'pointer',
+              }}
+              title={swapLR ? 'Espelhado para visão frontal (clique para usar lados anatômicos)' : 'Lados anatômicos (clique para espelhar na visão frontal)'}
+            >
+              ↔ {swapLR ? 'Visão Frontal (Espelhado)' : 'Visão Costas (Anatômico)'}
+            </button>
+            {Object.keys(sliderOffsets).length > 0 && (
+              <>
+                <span style={{ color: 'var(--border-glass)' }}>|</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSliderOffsets({});
+                    try { localStorage.removeItem('poseStudioSliderOffsets'); } catch {}
+                  }}
+                  style={{
+                    background: 'rgba(245, 158, 11, 0.15)',
+                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                    borderRadius: '5px',
+                    color: 'var(--gold-primary)',
+                    padding: '0.15rem 0.45rem',
+                    fontSize: '0.66rem',
+                    fontWeight: 'bold',
+                    cursor: 'pointer',
+                  }}
+                  title="Restaurar a posição padrão de todos os cards de sliders"
+                >
+                  ↺ Reorganizar Sliders
+                </button>
+              </>
+            )}
+            <span style={{ color: 'var(--border-glass)' }}>|</span>
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); resetAllBones(); }}
               style={{
-                background: 'rgba(239, 68, 68, 0.2)',
+                background: 'rgba(239, 68, 68, 0.16)',
                 border: '1px solid rgba(239, 68, 68, 0.45)',
                 borderRadius: '5px',
-                color: '#fca5a5',
+                color: '#ef4444',
                 padding: '0.15rem 0.45rem',
                 fontSize: '0.66rem',
                 fontWeight: 'bold',
@@ -972,8 +1144,8 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
             >
               <RotateCcw size={11} /> Zerar Membros (0,0,0)
             </button>
-            <span style={{ color: 'rgba(255,255,255,0.2)' }}>|</span>
-            <span style={{ color: '#fbbf24', fontWeight: 'bold' }}>
+            <span style={{ color: 'var(--border-glass)' }}>|</span>
+            <span style={{ color: 'var(--gold-primary)', fontWeight: 'bold' }}>
               {previewAnim && frames.length > 0 ? `▶ ${frames.length} frame(s)` : currentFrame >= 0 ? `Editando Frame ${currentFrame + 1}/${frames.length}` : 'Pose atual'}
             </span>
           </div>
@@ -991,13 +1163,13 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
               style={{
                 position: 'absolute',
                 top: '46%',
-                left: hand === 0 ? '66%' : '34%',
+                left: (swapLR ? hand === 1 : hand === 0) ? '66%' : '34%',
                 transform: 'translate(-50%, -50%)',
                 width: '88px',
                 height: '46px',
                 borderRadius: '10px',
-                border: '2px dashed ' + (dropTarget === hand ? 'rgba(16,185,129,1)' : 'rgba(255,255,255,0.25)'),
-                background: dropTarget === hand ? 'rgba(16,185,129,0.25)' : 'rgba(0,0,0,0.35)',
+                border: '2px dashed ' + (dropTarget === hand ? 'rgba(16,185,129,1)' : 'var(--border-glass)'),
+                background: dropTarget === hand ? 'rgba(16,185,129,0.2)' : 'var(--bg-panel)',
                 color: 'var(--text-primary)',
                 display: 'flex',
                 flexDirection: 'column',
@@ -1012,28 +1184,105 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
                 boxSizing: 'border-box',
               }}
             >
-              <span style={{ color: dropTarget === hand ? '#34d399' : 'rgba(255,255,255,0.5)', fontWeight: 'bold' }}>
+              <span style={{ color: dropTarget === hand ? '#10b981' : 'var(--text-secondary)', fontWeight: 'bold' }}>
                 {hand === 0 ? '🖐 Mão D' : '🖐 Mão E'}
               </span>
               {handItems[hand] ? (
                 <span style={{ fontSize: '0.6rem', lineHeight: 1.1, wordBreak: 'break-word' }}>{handItems[hand].itemTitle} (remover ✕)</span>
               ) : (
-                <span style={{ fontSize: '0.58rem', color: 'rgba(255,255,255,0.4)' }}>solte aqui</span>
+                <span style={{ fontSize: '0.58rem', color: 'var(--text-secondary)', opacity: 0.75 }}>solte aqui</span>
               )}
             </div>
           ))}
         </div>
 
+        {/* Controles rápidos de olhos junto ao boneco (arrastável e seguindo espelhamento D/E) */}
+        {(() => {
+          const eyeOffset = sliderOffsets.eyes || { x: 0, y: 0 };
+          const eyeSlots = swapLR
+            ? [
+                { key: 'left', label: 'Olho D', isClosed: closeLeftEye, toggle: () => setCloseLeftEye(v => !v) },
+                { key: 'right', label: 'Olho E', isClosed: closeRightEye, toggle: () => setCloseRightEye(v => !v) },
+              ]
+            : [
+                { key: 'right', label: 'Olho E', isClosed: closeRightEye, toggle: () => setCloseRightEye(v => !v) },
+                { key: 'left', label: 'Olho D', isClosed: closeLeftEye, toggle: () => setCloseLeftEye(v => !v) },
+              ];
+          return (
+            <div
+              onPointerDown={(e) => {
+                const target = e.target as HTMLElement;
+                if (target.closest('button')) return;
+                e.preventDefault();
+                e.stopPropagation();
+                draggingSliderRef.current = {
+                  part: 'eyes',
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  origX: eyeOffset.x,
+                  origY: eyeOffset.y,
+                };
+              }}
+              title="Arraste para reposicionar os botões dos olhos"
+              style={{
+                position: 'absolute',
+                top: '19%',
+                left: '50%',
+                transform: `translate(calc(-50% + ${eyeOffset.x}px), calc(-50% + ${eyeOffset.y}px))`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                zIndex: 12,
+                background: 'var(--bg-panel)',
+                border: '1px solid rgba(236,72,153,0.4)',
+                borderRadius: '8px',
+                padding: '0.25rem 0.45rem',
+                boxShadow: '0 2px 8px rgba(0,0,0,0.18)',
+                cursor: 'grab',
+              }}
+            >
+              <span style={{ fontSize: '0.65rem', color: '#ec4899', userSelect: 'none' }}>⋮⋮</span>
+              {eyeSlots.map(slot => (
+                <button
+                  key={slot.key}
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); slot.toggle(); }}
+                  title={slot.isClosed ? `Abrir ${slot.label}` : `Fechar ${slot.label}`}
+                  style={{
+                    padding: '0.2rem 0.45rem',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
+                    fontSize: '0.68rem',
+                    fontWeight: 'bold',
+                    border: '1px solid',
+                    background: slot.isClosed ? '#be185d' : 'transparent',
+                    borderColor: slot.isClosed ? '#be185d' : 'rgba(236,72,153,0.5)',
+                    color: slot.isClosed ? '#fff' : '#ec4899',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.2rem',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {slot.isClosed ? '✕' : '◉'} {slot.label}
+                </button>
+              ))}
+            </div>
+          );
+        })()}
+
         {/* Sliders flutuantes perto de cada membro (corpo embaixo dos pés) */}
         {(Object.keys(SLIDER_POS) as PartKey[]).map(sliderGroup)}
+        </div>
 
-        {/* Painel de controles ao redor (direita no desktop, base no mobile) */}
+        {/* Painel de controles ao redor (direita ajustável no desktop, base no mobile) */}
+        {sidebarOpen && (
         <div
           style={{
-            position: 'absolute',
+            position: 'relative',
             ...(isMobile
-              ? { left: 0, right: 0, bottom: 0, maxHeight: '42%' }
-              : { top: 0, right: 0, bottom: 0, width: '300px' }),
+              ? { width: '100%', maxHeight: '42%', flexShrink: 0 }
+              : { width: `${sidebarWidth}px`, height: '100%', flexShrink: 0 }),
             overflow: 'hidden',
             background: 'var(--bg-panel)',
             color: 'var(--text-primary)',
@@ -1044,8 +1293,28 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
             display: 'flex',
             flexDirection: 'column',
             gap: '0.6rem',
+            boxSizing: 'border-box',
           }}
         >
+          {!isMobile && (
+            <div
+              onPointerDown={(e) => {
+                e.preventDefault();
+                resizingSidebarRef.current = { startX: e.clientX, startW: sidebarWidth };
+              }}
+              title="Arraste para ajustar a largura do painel"
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                bottom: 0,
+                width: '6px',
+                cursor: 'ew-resize',
+                zIndex: 30,
+                background: 'transparent',
+              }}
+            />
+          )}
           {/* Parte de CIMA (rolável): inversões, olhos, itens, ajuste e ações */}
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.9rem', paddingRight: '2px' }}>
           
@@ -1093,7 +1362,7 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
                 );
               })}
             </div>
-            <div style={{ marginTop: '0.35rem', fontSize: '0.62rem', color: 'rgba(255,255,255,0.45)', lineHeight: 1.25 }}>
+            <div style={{ marginTop: '0.35rem', fontSize: '0.62rem', color: 'var(--text-secondary)', lineHeight: 1.25 }}>
               Mostra se os movimentos do seu avatar estão no padrão original do jogo ou substituídos por animações/poses salvas.
             </div>
           </div>
@@ -1118,12 +1387,24 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
           <div style={{ border: '1px solid rgba(236,72,153,0.3)', borderRadius: '8px', padding: '0.7rem' }}>
             <div style={{ fontSize: '0.82rem', color: '#f472b6', fontWeight: 'bold', marginBottom: '0.35rem' }}>👁 Olhos</div>
             <div style={{ display: 'flex', gap: '0.4rem' }}>
-              <button onClick={() => setCloseLeftEye(v => !v)} style={{ flex: 1, padding: '0.4rem', borderRadius: '6px', cursor: 'pointer', fontSize: '0.78rem', border: '1px solid', background: closeLeftEye ? '#be185d' : 'transparent', borderColor: closeLeftEye ? '#be185d' : 'rgba(236,72,153,0.5)', color: closeLeftEye ? '#fff' : '#f472b6' }}>
-                {closeLeftEye ? '✕' : '◉'} Olho E
-              </button>
-              <button onClick={() => setCloseRightEye(v => !v)} style={{ flex: 1, padding: '0.4rem', borderRadius: '6px', cursor: 'pointer', fontSize: '0.78rem', border: '1px solid', background: closeRightEye ? '#be185d' : 'transparent', borderColor: closeRightEye ? '#be185d' : 'rgba(236,72,153,0.5)', color: closeRightEye ? '#fff' : '#f472b6' }}>
-                {closeRightEye ? '✕' : '◉'} Olho D
-              </button>
+              {(swapLR
+                ? [
+                    { key: 'left', label: 'Olho D', isClosed: closeLeftEye, toggle: () => setCloseLeftEye(v => !v) },
+                    { key: 'right', label: 'Olho E', isClosed: closeRightEye, toggle: () => setCloseRightEye(v => !v) },
+                  ]
+                : [
+                    { key: 'right', label: 'Olho E', isClosed: closeRightEye, toggle: () => setCloseRightEye(v => !v) },
+                    { key: 'left', label: 'Olho D', isClosed: closeLeftEye, toggle: () => setCloseLeftEye(v => !v) },
+                  ]
+              ).map(slot => (
+                <button
+                  key={slot.key}
+                  onClick={slot.toggle}
+                  style={{ flex: 1, padding: '0.4rem', borderRadius: '6px', cursor: 'pointer', fontSize: '0.78rem', border: '1px solid', background: slot.isClosed ? '#be185d' : 'transparent', borderColor: slot.isClosed ? '#be185d' : 'rgba(236,72,153,0.5)', color: slot.isClosed ? '#fff' : '#f472b6' }}
+                >
+                  {slot.isClosed ? '✕' : '◉'} {slot.label}
+                </button>
+              ))}
             </div>
             <div style={{ marginTop: '0.35rem', fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
               {closedEyes === 'both' ? 'Ambos fechados.' : closedEyes === 'left' ? 'Esquerdo fechado.' : closedEyes === 'right' ? 'Direito fechado.' : 'Olhos abertos (piscar automático).'}
@@ -1663,7 +1944,9 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
           </div>
           </div>
         </div>
+        )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
