@@ -338,8 +338,12 @@ export async function fetchBoardRanking(tenantId?: string | null): Promise<Board
 
 export function formatStopwatchMs(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
-  const mins = Math.floor(totalSec / 60);
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
   const centis = Math.floor((ms % 1000) / 10);
+  if (hours > 0) {
+    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
+  }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
 }

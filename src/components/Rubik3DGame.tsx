@@ -389,6 +389,10 @@ export default function Rubik3DGame({
   const [activeHighlightMove, setActiveHighlightMove] = useState<string | null>(null);
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<RubikRankingEntry[]>([]);
+  const [topRecord, setTopRecord] = useState<RubikRankingEntry | null>(null);
+  useEffect(() => {
+    fetchRubikRanking(category, tenantId).then(list => setTopRecord(list[0] || null)).catch(() => {});
+  }, [category, tenantId, solvedBanner]);
   const [dragMode, setDragMode] = useState<'layer' | 'rotate'>('layer');
   const dragModeRef = useRef<'layer' | 'rotate'>('layer');
   dragModeRef.current = dragMode;
@@ -1544,6 +1548,13 @@ export default function Rubik3DGame({
             );
           })}
         </div>
+
+        {/* Recorde no topo ao centro (estilo fliperama) */}
+        {topRecord && (
+          <div style={{ padding: '0.32rem 0.95rem', borderRadius: '999px', background: 'rgba(15,23,42,0.92)', border: '1px solid rgba(251,191,36,0.55)', color: '#fbbf24', fontWeight: 900, fontSize: '0.76rem', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 2px 10px rgba(251,191,36,0.18)' }}>
+            <Trophy size={14} /> RECORDE ({category === 'pyraminx' ? 'Pyraminx' : category}): {topRecord.studentName} • {formatStopwatchMs(topRecord.bestTimeMs)}
+          </div>
+        )}
 
         {/* Cronômetro + Modo Tutorial/Valendo */}
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>

@@ -127,7 +127,7 @@ const CHANCE_CARDS: ChanceCard[] = [
   { text: 'Multa de atraso na entrega! Pague 100 moedas.', kind: 'money', delta: -100 },
   { text: 'Material extra de geometria! Pague 60 moedas.', kind: 'money', delta: -60 },
   { text: 'Ordem de Detenção! Vá direto para a Prisão sem receber no Início.', kind: 'jail', delta: 0 },
-  { text: 'Manutenção dos imóveis! Pague $25 por casa e $80 por Hotel/Shopping.', kind: 'repairs', delta: 0 },
+  { text: 'Manutenção dos imóveis! Pague $25/casa, $90/Hotel e $160/Shopping.', kind: 'repairs', delta: 0 },
   { text: 'Reforma da quadra da escola! Pague 140 moedas.', kind: 'money', delta: -140 },
   { text: 'Perdeu a aposta no desafio! Pague 120 moedas.', kind: 'money', delta: -120 },
   { text: 'Reparo de emergência no laboratório! Pague 90 moedas.', kind: 'money', delta: -90 },
@@ -173,8 +173,21 @@ function createShuffledDeck(): ChanceCard[] {
   return copy;
 }
 
-function getBuildCost(tile: BoardTile): number {
-  return Math.round((tile.price || 120) * 0.5);
+function getBuildCost(tile: BoardTile, targetLevel?: number): number {
+  const lv = targetLevel ?? (tile.houses || 0) + 1;
+  const base = Math.round((tile.price || 120) * 0.45);
+  if (lv >= 5) return Math.round(base * 2.6); // Shopping: muito mais caro
+  if (lv === 4) return Math.round(base * 1.75); // Hotel: mais caro que casa
+  return base; // Casas 1..3
+}
+
+function getTileBuildingsInvested(tile: BoardTile): number {
+  const h = tile.houses || 0;
+  let sum = 0;
+  for (let lv = 1; lv <= h; lv++) {
+    sum += getBuildCost(tile, lv);
+  }
+  return sum;
 }
 
 function getPropertyRent(tile: BoardTile): number {
@@ -289,7 +302,7 @@ function getTaxAmountForPlayer(playerIdx: number, tilesList: BoardTile[], starti
   const baseTax = Math.round(startingMoney * 0.10);
   const ownedAssets = tilesList
     .filter(t => t.ownerIndex === playerIdx)
-    .reduce((acc, t) => acc + (t.price || 0) + (t.houses || 0) * getBuildCost(t), 0);
+    .reduce((acc, t) => acc + (t.price || 0) + getTileBuildingsInvested(t), 0);
   const assetTax = Math.round(ownedAssets * 0.05);
   return baseTax + assetTax;
 }
@@ -584,8 +597,12 @@ function TitleDeedCard({ tile, compact = false }: { tile: BoardTile; compact?: b
         ))}
         <hr style={{ borderColor: '#cbd5e1', margin: '3px 0' }} />
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compact ? '0.62rem' : '0.68rem', color: '#475569' }}>
-          <span>Cada Construção</span>
-          <strong>${getBuildCost(tile)}</strong>
+          <span>Cada Casa</span>
+          <strong>${getBuildCost(tile, 1)}</strong>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compact ? '0.62rem' : '0.68rem', color: '#475569' }}>
+          <span>Hotel / Shopping</span>
+          <strong>${getBuildCost(tile, 4)} / ${getBuildCost(tile, 5)}</strong>
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compact ? '0.62rem' : '0.68rem', color: '#475569' }}>
           <span>Venda Terreno</span>
@@ -1095,6 +1112,10 @@ export default function BoardMonopoly3DGame({
   const matchStartRef = useRef<number | null>(null);
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<BoardRankingEntry[]>([]);
+  const [topRecord, setTopRecord] = useState<BoardRankingEntry | null>(null);
+  useEffect(() => {
+    fetchBoardRanking(tenantId).then(list => setTopRecord(list[0] || null)).catch(() => {});
+  }, [tenantId, winner]);
   const [playerMoods, setPlayerMoods] = useState<Record<string, { mood: 'happy' | 'sad'; until: number }>>({});
   const prevSnapRef = useRef<{ money: number; skipTurns: number; props: number; buildings: number }[]>([]);
   const chanceDeckRef = useRef<ChanceCard[]>(createShuffledDeck());
@@ -1161,9 +1182,11 @@ export default function BoardMonopoly3DGame({
     setMyBills(prev => syncBillsToMoney(prev, me.money));
   }, [players, matchStarted, userData.uid]);
 
-  useEffect(() => {
-    if (!winner) return;
-    const wIdx = playersRef.current.findIndex(p => p.id === winner.id);
+  const pendingWinnerCelebrationRef = useRef<BoardPlayer | null>(null);
+  const victoryMusicTimerRef = useRef<number | null>(null);
+
+  const beginWinnerCelebration = (champ: BoardPlayer) => {
+    const wIdx = playersRef.current.findIndex(p => p.id === champ.id);
     if (wIdx >= 0) {
       hopQueuesRef.current[wIdx] = [];
       hopAnimRef.current[wIdx] = null;
@@ -1177,7 +1200,8 @@ export default function BoardMonopoly3DGame({
     }
     fadeOutAllSounds(1200);
     if (victoryMusicUrl) {
-      const tid = window.setTimeout(() => {
+      if (victoryMusicTimerRef.current) window.clearTimeout(victoryMusicTimerRef.current);
+      victoryMusicTimerRef.current = window.setTimeout(() => {
         try {
           if (victoryAudioRef.current) {
             victoryAudioRef.current.pause();
@@ -1190,15 +1214,30 @@ export default function BoardMonopoly3DGame({
           victoryAudioRef.current = audio;
         } catch { /* noop */ }
       }, 650);
-      return () => {
-        window.clearTimeout(tid);
-        if (victoryAudioRef.current) {
-          victoryAudioRef.current.pause();
-          victoryAudioRef.current = null;
-        }
-      };
     }
-  }, [winner, victoryMusicUrl, battleMusicVolume]);
+  };
+
+  useEffect(() => {
+    if (!winner) return;
+    const hasPendingAmbulance =
+      !!ambulanceAnimRef.current ||
+      playersRef.current.some((p, i) => p.bankrupt && !prevBankruptRef.current[i]);
+    if (hasPendingAmbulance) {
+      pendingWinnerCelebrationRef.current = winner;
+    } else {
+      beginWinnerCelebration(winner);
+    }
+    return () => {
+      if (victoryMusicTimerRef.current) {
+        window.clearTimeout(victoryMusicTimerRef.current);
+        victoryMusicTimerRef.current = null;
+      }
+      if (victoryAudioRef.current) {
+        victoryAudioRef.current.pause();
+        victoryAudioRef.current = null;
+      }
+    };
+  }, [winner, victoryMusicUrl, battleMusicVolume]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!matchStarted || winner) return;
@@ -1985,6 +2024,20 @@ export default function BoardMonopoly3DGame({
                 if (wRig.leftArm) wRig.leftArm.rotation.x = 0;
                 if (wRig.rightArm) wRig.rightArm.rotation.x = 0;
               }
+              // Os sobreviventes lamentam quando a ambulância chega para recolher o falido
+              const mournUpdates: Record<string, { mood: 'happy' | 'sad'; until: number }> = {};
+              const untilMs = Date.now() + 2800;
+              playersRef.current.forEach((sp, sIdx) => {
+                if (!sp.bankrupt && sIdx !== amb.playerIdx) {
+                  mournUpdates[sp.id] = { mood: 'sad', until: untilMs };
+                  if (rigsRef.current[sIdx]) {
+                    triggerAvatarState(rigsRef.current[sIdx], 'stunned', 2.4);
+                  }
+                }
+              });
+              if (Object.keys(mournUpdates).length > 0) {
+                setPlayerMoods(prev => ({ ...prev, ...mournUpdates }));
+              }
               amb.segIdx = 0;
               amb.segElapsed = 0;
               amb.phase = 'to_start';
@@ -1998,6 +2051,11 @@ export default function BoardMonopoly3DGame({
               }
               amb.stopSiren?.();
               ambulanceAnimRef.current = null;
+              if (pendingWinnerCelebrationRef.current) {
+                const champ = pendingWinnerCelebrationRef.current;
+                pendingWinnerCelebrationRef.current = null;
+                beginWinnerCelebration(champ);
+              }
             }
           } else if (amb.ambGroup) {
             const pA = pts[amb.segIdx];
@@ -2412,10 +2470,9 @@ export default function BoardMonopoly3DGame({
     for (let i = 0; i < nextTiles.length && pl.money < 0; i++) {
       const t = nextTiles[i];
       if (t.ownerIndex === playerIdx && (t.houses || 0) > 0) {
-        const refundPerLevel = Math.round(getBuildCost(t) * 0.5);
         let h = t.houses || 0;
         while (h > 0 && pl.money < 0) {
-          pl.money += refundPerLevel;
+          pl.money += Math.round(getBuildCost(t, h) * 0.5);
           h -= 1;
         }
         nextTiles[i] = { ...t, houses: h };
@@ -2490,7 +2547,7 @@ export default function BoardMonopoly3DGame({
       const myNetWorth =
         (myPlayer?.money || 0) -
         (myPlayer?.loanDebt || 0) +
-        myOwned.reduce((acc, t) => acc + (t.price || 0) + (t.houses || 0) * getBuildCost(t), 0);
+        myOwned.reduce((acc, t) => acc + (t.price || 0) + getTileBuildingsInvested(t), 0);
       recordBoardMatchResult({
         studentId: userData.uid,
         studentName: formatAvatarDisplayName(userData),
@@ -2506,6 +2563,8 @@ export default function BoardMonopoly3DGame({
         hotelsBuilt: myHotels,
         shoppingsBuilt: myShoppings,
         tenantId,
+      }).then(() => {
+        fetchBoardRanking(tenantId).then(list => setTopRecord(list[0] || null)).catch(() => {});
       });
       onQuestComplete?.(champ.id === userData.uid, Math.max(100, champ.money));
     } else {
@@ -2716,7 +2775,7 @@ export default function BoardMonopoly3DGame({
           // Revisitou sua própria propriedade: lucra com edificações e pode expandir Casa -> Hotel -> Shopping!
           const curLevel = landed.houses || 0;
           if (curLevel >= 1) {
-            const assetVal = (landed.price || 100) + curLevel * getBuildCost(landed);
+            const assetVal = (landed.price || 100) + getTileBuildingsInvested(landed);
             const profit = Math.max(10, Math.round(assetVal * 0.05));
             newMoney += profit;
             log += `Lucrou +$${profit} com ${getBuildingLabel(curLevel)} em ${landed.name}! `;
@@ -2856,7 +2915,8 @@ export default function BoardMonopoly3DGame({
       nextTiles.forEach(t => {
         if (t.ownerIndex === playerIndex) {
           const h = t.houses || 0;
-          if (h >= 4) totalCost += 80;
+          if (h >= 5) totalCost += 160;
+          else if (h === 4) totalCost += 90;
           else totalCost += h * 25;
         }
       });
@@ -2981,7 +3041,7 @@ export default function BoardMonopoly3DGame({
     const nextTiles = [...curTiles];
     const nextPlayers = curPlayers.map(p => ({ ...p }));
     if ((t.houses || 0) > 0) {
-      const refund = Math.round(getBuildCost(t) * 0.5);
+      const refund = Math.round(getBuildCost(t, t.houses || 1) * 0.5);
       nextPlayers[myIdx].money += refund;
       nextTiles[arrIdx] = { ...t, houses: (t.houses || 1) - 1 };
       pushLog(`Vendeu 1 nível de construção de ${t.name} ao banco (+$${refund}).`);
@@ -3034,6 +3094,7 @@ export default function BoardMonopoly3DGame({
     ambulanceAnimRef.current?.stopSiren?.();
     ambulanceAnimRef.current = null;
     prevBankruptRef.current = [];
+    pendingWinnerCelebrationRef.current = null;
     if (escortAnimRef.current?.carGroup && sceneRef.current) {
       sceneRef.current.remove(escortAnimRef.current.carGroup);
     }
@@ -3229,6 +3290,7 @@ export default function BoardMonopoly3DGame({
     ambulanceAnimRef.current?.stopSiren?.();
     ambulanceAnimRef.current = null;
     prevBankruptRef.current = [];
+    pendingWinnerCelebrationRef.current = null;
     if (escortAnimRef.current?.carGroup && sceneRef.current) {
       sceneRef.current.remove(escortAnimRef.current.carGroup);
     }
@@ -3340,8 +3402,15 @@ export default function BoardMonopoly3DGame({
           )}
         </div>
 
-        <div style={{ padding: '0.5rem 1.2rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(34,197,94,0.45)', color: '#4ade80', fontWeight: 'bold', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Building2 size={17} /> Banco Imobiliário 3D • Vez de {activePlayer?.name}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+          {topRecord && (
+            <div style={{ padding: '0.24rem 0.9rem', borderRadius: '999px', background: 'rgba(15,23,42,0.92)', border: '1px solid rgba(251,191,36,0.55)', color: '#fbbf24', fontWeight: 900, fontSize: '0.74rem', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 2px 10px rgba(251,191,36,0.18)' }}>
+              <Trophy size={13} /> RECORDE: {topRecord.studentName} • ${topRecord.bestNetWorth.toLocaleString('pt-BR')}
+            </div>
+          )}
+          <div style={{ padding: '0.5rem 1.2rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(34,197,94,0.45)', color: '#4ade80', fontWeight: 'bold', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Building2 size={17} /> Banco Imobiliário 3D • Vez de {activePlayer?.name}
+          </div>
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
@@ -3948,7 +4017,7 @@ export default function BoardMonopoly3DGame({
                           style={{ padding: '0.4rem 0.65rem', fontSize: '0.74rem', background: 'rgba(239,68,68,0.22)', border: '1px solid rgba(239,68,68,0.5)', color: '#fca5a5', width: '100%' }}
                         >
                           {(t.houses || 0) > 0
-                            ? `Vender Imóvel (+$${Math.round(getBuildCost(t) * 0.5)})`
+                            ? `Vender Imóvel (+$${Math.round(getBuildCost(t, t.houses || 1) * 0.5)})`
                             : `Vender Posse (+$${Math.round((t.price || 100) * 0.75)})`}
                         </button>
                       </div>
@@ -4004,7 +4073,7 @@ export default function BoardMonopoly3DGame({
                         style={{ padding: '0.38rem 0.6rem', fontSize: '0.72rem', background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(239,68,68,0.45)', color: '#fca5a5', width: '100%' }}
                       >
                         {(t.houses || 0) > 0
-                          ? `Vender Imóvel (+$${Math.round(getBuildCost(t) * 0.5)})`
+                          ? `Vender Imóvel (+$${Math.round(getBuildCost(t, t.houses || 1) * 0.5)})`
                           : `Vender Posse (+$${Math.round((t.price || 100) * 0.75)})`}
                       </button>
                     </div>

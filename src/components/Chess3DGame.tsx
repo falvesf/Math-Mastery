@@ -238,6 +238,10 @@ export default function Chess3DGame({
   const [legalMoves, setLegalMoves] = useState<ChessMove[]>([]);
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<ChessRankingEntry[]>([]);
+  const [topRecord, setTopRecord] = useState<ChessRankingEntry | null>(null);
+  useEffect(() => {
+    fetchChessRanking(tenantId).then(list => setTopRecord(list[0] || null)).catch(() => {});
+  }, [tenantId, gameState.status]);
   const [bannerText, setBannerText] = useState<string>('');
   const [pvpPeerJoined, setPvpPeerJoined] = useState(false);
   const [cpuMonsterName, setCpuMonsterName] = useState<string>(() => (savedMatch?.matchStarted && savedMatch?.cpuMonster?.name) || 'Monstro CPU');
@@ -1173,18 +1177,25 @@ export default function Chess3DGame({
           )}
         </div>
 
-        <div style={{ padding: '0.5rem 1.1rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', fontWeight: 'bold', fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Crown size={17} /> {isSpectator ? `Espectador • ${turnLabel}` : matchStarted ? turnLabel : 'Prepare-se para o Xadrez 3D'}
-          {isPvp && (
-            <span style={{ fontSize: '0.75rem', color: pvpPeerJoined ? '#4ade80' : '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-              <Users size={13} /> {pvpPeerJoined ? 'Conectado' : 'Aguardando'}
-            </span>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+          {topRecord && (
+            <div style={{ padding: '0.24rem 0.9rem', borderRadius: '999px', background: 'rgba(15,23,42,0.92)', border: '1px solid rgba(251,191,36,0.55)', color: '#fbbf24', fontWeight: 900, fontSize: '0.74rem', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 2px 10px rgba(251,191,36,0.18)' }}>
+              <Trophy size={13} /> RECORDE: {topRecord.studentName} • {topRecord.wins}V{topRecord.bestTimeMs ? ` • ${formatStopwatchMs(topRecord.bestTimeMs)}` : ''}
+            </div>
           )}
-          {spectatorCount > 0 && (
-            <span style={{ fontSize: '0.75rem', color: '#38bdf8', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-              <Eye size={13} /> {spectatorCount}
-            </span>
-          )}
+          <div style={{ padding: '0.5rem 1.1rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', fontWeight: 'bold', fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Crown size={17} /> {isSpectator ? `Espectador • ${turnLabel}` : matchStarted ? turnLabel : 'Prepare-se para o Xadrez 3D'}
+            {isPvp && (
+              <span style={{ fontSize: '0.75rem', color: pvpPeerJoined ? '#4ade80' : '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                <Users size={13} /> {pvpPeerJoined ? 'Conectado' : 'Aguardando'}
+              </span>
+            )}
+            {spectatorCount > 0 && (
+              <span style={{ fontSize: '0.75rem', color: '#38bdf8', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                <Eye size={13} /> {spectatorCount}
+              </span>
+            )}
+          </div>
         </div>
 
         <div style={{ pointerEvents: 'auto', display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
