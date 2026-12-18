@@ -123,9 +123,9 @@ export default function RichTextEditor({ value, onChange, placeholder = 'Digite 
   });
 
   return (
-    <div style={{ border: '1px solid var(--border-glass)', borderRadius: '8px', overflow: 'hidden', background: 'rgba(0,0,0,0.4)' }}>
+    <div style={{ border: '1px solid var(--border-glass)', borderRadius: '8px', overflow: 'hidden', background: 'var(--bg-input, var(--bg-card))' }}>
       {/* Toolbar */}
-      <div ref={toolbarRef} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem', padding: '0.5rem', background: 'rgba(0,0,0,0.3)', borderBottom: '1px solid var(--border-glass)', alignItems: 'center' }}>
+      <div ref={toolbarRef} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem', padding: '0.5rem', background: 'var(--bg-card)', borderBottom: '1px solid var(--border-glass)', alignItems: 'center' }}>
         {/* Formatação básica */}
         <button type="button" onClick={() => execCommand('bold')} style={toolbarBtnStyle(activeFormats.has('bold'))} title="Negrito (Ctrl+B)">
           <Bold size={14} />
@@ -258,7 +258,7 @@ export default function RichTextEditor({ value, onChange, placeholder = 'Digite 
         style={{
           minHeight: '120px',
           padding: '1rem',
-          color: 'white',
+          color: 'var(--text-primary)',
           fontFamily: 'inherit',
           fontSize: '1.1rem',
           lineHeight: '1.6',
@@ -281,7 +281,8 @@ export default function RichTextEditor({ value, onChange, placeholder = 'Digite 
       <style>{`
         [contenteditable]:empty:before {
           content: attr(data-placeholder);
-          color: rgba(255, 255, 255, 0.3);
+          color: var(--text-secondary);
+          opacity: 0.55;
           pointer-events: none;
         }
         [contenteditable] img {

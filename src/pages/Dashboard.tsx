@@ -2951,7 +2951,7 @@ export default function Dashboard() {
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.15rem', minWidth: 0 }}>
               <h1 className="title-glow">Painel do Aluno</h1>
-              <div className="tenant-switcher-desktop" style={{ position: 'relative', zIndex: 99999 }}>
+              <div className="tenant-switcher-desktop" style={{ position: 'relative', zIndex: 20 }}>
                 <TenantSwitcher />
               </div>
             </div>

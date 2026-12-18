@@ -2492,7 +2492,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
             <h1 className="title-glow">
               {panelLabel(panelRoleName)}
             </h1>
-            <div className="tenant-switcher-desktop" style={{ position: 'relative', zIndex: 99999 }}>
+            <div className="tenant-switcher-desktop" style={{ position: 'relative', zIndex: 20 }}>
               <TenantSwitcher />
             </div>
           </div>
@@ -3734,9 +3734,9 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                 textAlign: 'left',
                                 padding: '0.6rem 0.75rem',
                                 borderRadius: '10px',
-                                border: `1px solid ${active ? gm.color : 'rgba(255,255,255,0.12)'}`,
-                                background: active ? `${gm.color}22` : 'rgba(0,0,0,0.25)',
-                                color: active ? '#fff' : '#94a3b8',
+                                border: `1px solid ${active ? gm.color : 'var(--border-glass)'}`,
+                                background: active ? `${gm.color}22` : 'var(--bg-card)',
+                                color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                                 cursor: 'pointer',
                                 display: 'flex',
                                 alignItems: 'center',
@@ -3754,7 +3754,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
 
                       {selectedGameMode === 'rubik' && (
                         <div style={{ marginTop: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '0.82rem', color: '#e9d5ff', fontWeight: 'bold' }}>Tipo de Cubo:</span>
+                          <span style={{ fontSize: '0.82rem', color: 'var(--text-primary)', fontWeight: 'bold' }}>Tipo de Cubo:</span>
                           {(['3x3', '2x2', 'pyraminx'] as RubikCategory[]).map(cat => {
                             const active = ((questMapConfig as any)?.rubikCategory || '3x3') === cat;
                             return (
@@ -3765,9 +3765,9 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                 style={{
                                   padding: '0.32rem 0.75rem',
                                   borderRadius: '8px',
-                                  border: `1px solid ${active ? '#a855f7' : 'rgba(255,255,255,0.14)'}`,
-                                  background: active ? 'rgba(168,85,247,0.28)' : 'rgba(0,0,0,0.25)',
-                                  color: active ? '#f3e8ff' : '#cbd5e1',
+                                  border: `1px solid ${active ? '#a855f7' : 'var(--border-glass)'}`,
+                                  background: active ? 'rgba(168,85,247,0.22)' : 'var(--bg-card)',
+                                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                                   fontWeight: 'bold',
                                   fontSize: '0.8rem',
                                   cursor: 'pointer',

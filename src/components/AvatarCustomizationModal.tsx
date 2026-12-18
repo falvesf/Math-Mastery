@@ -136,12 +136,13 @@ const DraggableWidget = ({ id, defaultPos = {x: 20, y: 20}, children }: { id: st
         left: pos.x,
         top: pos.y,
         zIndex: 99999,
-        background: 'rgba(30, 35, 45, 0.85)',
+        background: 'var(--bg-panel)',
+        color: 'var(--text-primary)',
         backdropFilter: 'blur(10px)',
         padding: isMinimized ? '0.5rem 1rem' : '1rem',
         borderRadius: '24px',
-        boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-        border: '1px solid rgba(255,255,255,0.1)',
+        boxShadow: 'var(--shadow-glass, 0 8px 32px rgba(0,0,0,0.4))',
+        border: '1px solid var(--border-glass)',
         minWidth: isMinimized ? 'auto' : '220px',
         display: 'flex',
         flexDirection: 'column',
@@ -165,7 +166,7 @@ const DraggableWidget = ({ id, defaultPos = {x: 20, y: 20}, children }: { id: st
     >
       <div style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center', marginBottom: isMinimized ? '0' : '0.5rem' }}>
         <div style={{ flex: 1 }} />
-        <div style={{ cursor: isDragging ? 'grabbing' : 'grab', opacity: 0.6, fontSize: '10px', textTransform: 'uppercase', letterSpacing: '2px', color: '#fff', whiteSpace: 'nowrap', userSelect: 'none' }}>
+        <div style={{ cursor: isDragging ? 'grabbing' : 'grab', opacity: 0.7, fontSize: '10px', textTransform: 'uppercase', letterSpacing: '2px', color: 'var(--text-secondary)', whiteSpace: 'nowrap', userSelect: 'none' }}>
           ≡ Arrastar ≡
         </div>
         <div style={{ flex: 1, display: 'flex', justifyContent: 'flex-end' }}>

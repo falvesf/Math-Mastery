@@ -70,7 +70,7 @@ export default function TenantSwitcher({ variant = 'dropdown' }: TenantSwitcherP
   };
 
   return (
-    <div ref={ref} style={{ position: 'relative', zIndex: 99999 }}>
+    <div ref={ref} style={{ position: 'relative', zIndex: 20 }}>
       <button
         onClick={openDropdown}
         className="login-btn"

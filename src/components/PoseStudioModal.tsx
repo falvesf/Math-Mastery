@@ -1035,7 +1035,8 @@ export default function PoseStudioModal({ isOpen, onClose, userData }: PoseStudi
               ? { left: 0, right: 0, bottom: 0, maxHeight: '42%' }
               : { top: 0, right: 0, bottom: 0, width: '300px' }),
             overflow: 'hidden',
-            background: 'rgba(12,16,24,0.92)',
+            background: 'var(--bg-panel)',
+            color: 'var(--text-primary)',
             borderLeft: isMobile ? 'none' : '1px solid var(--border-glass)',
             borderTop: isMobile ? '1px solid var(--border-glass)' : 'none',
             padding: '0.9rem',

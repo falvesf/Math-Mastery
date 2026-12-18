@@ -689,7 +689,7 @@ export default function GradebookManager({
       <div 
         style={{ 
           flexShrink: 0,
-          background: 'rgba(20, 24, 33, 0.75)', 
+          background: 'var(--bg-panel)', 
           padding: '0.45rem 0.85rem', 
           borderRadius: '10px', 
           border: '1px solid var(--border-glass)',
@@ -945,7 +945,7 @@ export default function GradebookManager({
               cursor: 'pointer',
               padding: '0.25rem 0.5rem',
               borderRadius: '6px',
-              background: weightsPanelOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
+              background: weightsPanelOpen ? 'var(--border-glass)' : 'transparent',
               fontSize: '0.76rem',
               color: 'var(--text-secondary)'
             }}
@@ -1165,7 +1165,7 @@ export default function GradebookManager({
           overflow: 'auto',
           border: '1px solid var(--border-glass)', 
           borderRadius: '10px', 
-          background: 'rgba(17, 21, 31, 0.65)', 
+          background: 'var(--bg-card)', 
           boxShadow: '0 4px 20px rgba(0,0,0,0.3)',
           position: 'relative'
         }}
@@ -1193,7 +1193,7 @@ export default function GradebookManager({
             {/* Header com 2 Linhas: Bimestres em Cima, Avaliações em Baixo */}
             <thead>
               {/* Linha 1: Títulos de Bimestres e Colunas Fixas */}
-              <tr style={{ background: '#11151f', position: 'sticky', top: 0, zIndex: 11 }}>
+              <tr style={{ background: 'var(--bg-panel)', position: 'sticky', top: 0, zIndex: 11 }}>
                 {/* Colunas Fixas (RowSpan 2) */}
                 <th 
                   rowSpan={2} 
@@ -1202,13 +1202,13 @@ export default function GradebookManager({
                     top: 0, 
                     left: 0, 
                     zIndex: 14, 
-                    background: '#11151f', 
+                    background: 'var(--bg-panel)', 
                     width: '36px', 
                     minWidth: '36px', 
                     textAlign: 'center', 
                     padding: '0.35rem 0.25rem', 
                     borderBottom: '1px solid var(--border-glass)', 
-                    borderRight: '1px solid rgba(255,255,255,0.08)' 
+                    borderRight: '1px solid var(--border-glass)' 
                   }}
                 >
                   #
@@ -1220,12 +1220,12 @@ export default function GradebookManager({
                     top: 0, 
                     left: '36px', 
                     zIndex: 14, 
-                    background: '#11151f', 
+                    background: 'var(--bg-panel)', 
                     width: '190px', 
                     minWidth: '190px', 
                     padding: '0.35rem 0.65rem', 
                     borderBottom: '1px solid var(--border-glass)', 
-                    borderRight: '1px solid rgba(255,255,255,0.08)' 
+                    borderRight: '1px solid var(--border-glass)' 
                   }}
                 >
                   Nome do Aluno
@@ -1327,7 +1327,7 @@ export default function GradebookManager({
                       position: 'sticky', 
                       top: 0, 
                       zIndex: 11, 
-                      background: '#11151f', 
+                      background: 'var(--bg-panel)', 
                       textAlign: 'center', 
                       width: '75px', 
                       minWidth: '75px', 
@@ -1360,7 +1360,7 @@ export default function GradebookManager({
                       position: 'sticky', 
                       top: 0, 
                       zIndex: 11, 
-                      background: '#11151f', 
+                      background: 'var(--bg-panel)', 
                       textAlign: 'center', 
                       width: '75px', 
                       minWidth: '75px', 
@@ -1393,7 +1393,7 @@ export default function GradebookManager({
                       position: 'sticky', 
                       top: 0, 
                       zIndex: 11, 
-                      background: '#181b24', 
+                      background: 'var(--bg-panel)', 
                       textAlign: 'center', 
                       width: '85px', 
                       minWidth: '85px', 
@@ -1427,7 +1427,7 @@ export default function GradebookManager({
                       position: 'sticky', 
                       top: 0, 
                       zIndex: 11, 
-                      background: '#11151f', 
+                      background: 'var(--bg-panel)', 
                       textAlign: 'center', 
                       width: '105px', 
                       minWidth: '105px', 
@@ -1459,7 +1459,7 @@ export default function GradebookManager({
                       position: 'sticky', 
                       top: 0, 
                       zIndex: 11, 
-                      background: '#11151f', 
+                      background: 'var(--bg-panel)', 
                       textAlign: 'center', 
                       width: '75px', 
                       minWidth: '75px', 
@@ -1487,7 +1487,7 @@ export default function GradebookManager({
               </tr>
 
               {/* Linha 2: Colunas Específicas de Notas (P1, P2, TB1, TB2, Ext, Total) */}
-              <tr style={{ background: '#11151f', position: 'sticky', top: '27px', zIndex: 10 }}>
+              <tr style={{ background: 'var(--bg-panel)', position: 'sticky', top: '27px', zIndex: 10 }}>
                 {/* 1º Bimestre Sub-headers */}
                 {(activeBimestre === 'all' || activeBimestre === 'b1') && visibleB1.map((col, idx) => (
                   <th 
@@ -1651,7 +1651,7 @@ export default function GradebookManager({
                 ) => {
                   const val = rec[bKey]?.[field] ?? '';
                   return (
-                    <td style={{ padding: '0.2rem 0.15rem', textAlign: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                    <td style={{ padding: '0.2rem 0.15rem', textAlign: 'center', borderBottom: '1px solid var(--border-glass)' }}>
                       <input
                         type="text"
                         data-row={rIdx}
@@ -1690,16 +1690,16 @@ export default function GradebookManager({
                       background: rIdx % 2 === 0 ? 'rgba(255,255,255,0.015)' : 'transparent',
                       transition: 'background 0.15s'
                     }}
-                    onMouseEnter={e => { (e.currentTarget as HTMLTableRowElement).style.background = 'rgba(255,255,255,0.05)'; }}
+                    onMouseEnter={e => { (e.currentTarget as HTMLTableRowElement).style.background = 'var(--border-glass)'; }}
                     onMouseLeave={e => { (e.currentTarget as HTMLTableRowElement).style.background = rIdx % 2 === 0 ? 'rgba(255,255,255,0.015)' : 'transparent'; }}
                   >
                     {/* Fixed Index */}
-                    <td style={{ padding: '0.3rem 0.25rem', textAlign: 'center', color: 'var(--text-secondary)', borderBottom: '1px solid rgba(255,255,255,0.05)', borderRight: '1px solid rgba(255,255,255,0.08)', position: 'sticky', left: 0, background: '#11151f', zIndex: 5, fontSize: '0.78rem' }}>
+                    <td style={{ padding: '0.3rem 0.25rem', textAlign: 'center', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-glass)', borderRight: '1px solid var(--border-glass)', position: 'sticky', left: 0, background: 'var(--bg-panel)', zIndex: 5, fontSize: '0.78rem' }}>
                       {rIdx + 1}
                     </td>
 
                     {/* Fixed Student Name & Rank Badge */}
-                    <td style={{ padding: '0.3rem 0.6rem', borderBottom: '1px solid rgba(255,255,255,0.05)', borderRight: '1px solid rgba(255,255,255,0.08)', position: 'sticky', left: '36px', background: '#11151f', zIndex: 5 }}>
+                    <td style={{ padding: '0.3rem 0.6rem', borderBottom: '1px solid var(--border-glass)', borderRight: '1px solid var(--border-glass)', position: 'sticky', left: '36px', background: 'var(--bg-panel)', zIndex: 5 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                         <StudentRankBadge rankDef={rankDef} />
                         <span
@@ -1762,7 +1762,7 @@ export default function GradebookManager({
                               fontWeight: 'bold', 
                               color: '#60a5fa', 
                               background: 'rgba(59, 130, 246, 0.05)', 
-                              borderBottom: '1px solid rgba(255,255,255,0.05)', 
+                              borderBottom: '1px solid var(--border-glass)', 
                               borderRight: idx === visibleB1.length - 1 ? '1px solid rgba(59, 130, 246, 0.25)' : undefined, 
                               fontSize: '0.78rem' 
                             }}
@@ -1786,7 +1786,7 @@ export default function GradebookManager({
                               fontWeight: 'bold', 
                               color: '#34d399', 
                               background: 'rgba(16, 185, 129, 0.05)', 
-                              borderBottom: '1px solid rgba(255,255,255,0.05)', 
+                              borderBottom: '1px solid var(--border-glass)', 
                               borderRight: idx === visibleB2.length - 1 ? '1px solid rgba(16, 185, 129, 0.25)' : undefined, 
                               fontSize: '0.78rem' 
                             }}
@@ -1810,7 +1810,7 @@ export default function GradebookManager({
                               fontWeight: 'bold', 
                               color: '#f59e0b', 
                               background: 'rgba(245, 158, 11, 0.05)', 
-                              borderBottom: '1px solid rgba(255,255,255,0.05)', 
+                              borderBottom: '1px solid var(--border-glass)', 
                               borderRight: idx === visibleB3.length - 1 ? '1px solid rgba(245, 158, 11, 0.25)' : undefined, 
                               fontSize: '0.78rem' 
                             }}
@@ -1834,7 +1834,7 @@ export default function GradebookManager({
                               fontWeight: 'bold', 
                               color: '#a855f7', 
                               background: 'rgba(168, 85, 247, 0.05)', 
-                              borderBottom: '1px solid rgba(255,255,255,0.05)', 
+                              borderBottom: '1px solid var(--border-glass)', 
                               borderRight: idx === visibleB4.length - 1 ? '1px solid rgba(168, 85, 247, 0.25)' : undefined, 
                               fontSize: '0.78rem' 
                             }}
@@ -1848,14 +1848,14 @@ export default function GradebookManager({
 
                     {/* Subtotal Bimestres */}
                     {isColVisible('bimestres_sum') && (
-                      <td style={{ padding: '0.3rem 0.35rem', textAlign: 'center', color: 'var(--text-secondary)', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '0.78rem' }}>
+                      <td style={{ padding: '0.3rem 0.35rem', textAlign: 'center', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-glass)', fontSize: '0.78rem' }}>
                         {bimSum.toLocaleString('pt-BR')}
                       </td>
                     )}
 
                     {/* XP Base / Anterior */}
                     {isColVisible('base_xp') && (
-                      <td style={{ padding: '0.2rem 0.25rem', textAlign: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                      <td style={{ padding: '0.2rem 0.25rem', textAlign: 'center', borderBottom: '1px solid var(--border-glass)' }}>
                         <input
                           type="text"
                           data-row={rIdx}
@@ -1888,14 +1888,14 @@ export default function GradebookManager({
 
                     {/* XP Total Calculado */}
                     {isColVisible('total_xp') && (
-                      <td style={{ padding: '0.3rem 0.35rem', textAlign: 'center', fontWeight: 'bold', color: 'var(--gold-primary)', background: 'rgba(251, 191, 36, 0.06)', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '0.8rem' }}>
+                      <td style={{ padding: '0.3rem 0.35rem', textAlign: 'center', fontWeight: 'bold', color: 'var(--gold-primary)', background: 'rgba(251, 191, 36, 0.06)', borderBottom: '1px solid var(--border-glass)', fontSize: '0.8rem' }}>
                         {totalXp.toLocaleString('pt-BR')}
                       </td>
                     )}
 
                     {/* Patente Resultante */}
                     {isColVisible('rank') && (
-                      <td style={{ padding: '0.3rem 0.35rem', textAlign: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                      <td style={{ padding: '0.3rem 0.35rem', textAlign: 'center', borderBottom: '1px solid var(--border-glass)' }}>
                         <span 
                           style={{ 
                             padding: '0.15rem 0.45rem', 
@@ -1919,7 +1919,7 @@ export default function GradebookManager({
 
                     {/* XP Atual no Sistema (Referência) */}
                     {isColVisible('system_xp') && (
-                      <td style={{ padding: '0.3rem 0.35rem', textAlign: 'center', color: 'var(--text-secondary)', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '0.78rem' }}>
+                      <td style={{ padding: '0.3rem 0.35rem', textAlign: 'center', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-glass)', fontSize: '0.78rem' }}>
                         {systemXp.toLocaleString('pt-BR')}
                       </td>
                     )}
@@ -1936,7 +1936,7 @@ export default function GradebookManager({
         style={{ 
           flexShrink: 0, 
           padding: '0.45rem 0.85rem', 
-          background: 'rgba(17, 21, 31, 0.95)', 
+          background: 'var(--bg-panel)', 
           borderRadius: '8px', 
           border: '1px solid var(--border-glass)',
           display: 'flex', 
@@ -2068,7 +2068,7 @@ export default function GradebookManager({
                           type="button"
                           onClick={() => handleConsolidatePair(defaultDiscard, defaultKeep)}
                           className="login-btn"
-                          style={{ padding: '0.4rem 0.8rem', fontSize: '0.78rem', background: 'rgba(255,255,255,0.08)', color: 'white', border: '1px solid var(--border-glass)' }}
+                          style={{ padding: '0.4rem 0.8rem', fontSize: '0.78rem', background: 'var(--border-glass)', color: 'white', border: '1px solid var(--border-glass)' }}
                         >
                           Manter "{defaultDiscard.name.split(' ').slice(0, 2).join(' ')}"
                         </button>
@@ -2152,7 +2152,7 @@ export default function GradebookManager({
             alignItems: 'center', 
             justifyContent: 'center', 
             gap: '1rem',
-            background: 'rgba(17, 21, 31, 0.75)', 
+            background: 'var(--bg-panel)', 
             borderRadius: '12px', 
             border: '2px dashed rgba(245, 158, 11, 0.35)',
             padding: '2.5rem',
