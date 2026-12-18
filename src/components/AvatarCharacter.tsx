@@ -295,8 +295,12 @@ export function resolveModelTransform(
     if (isLeft && !isBattle && mt.common_left_female) return mt.common_left_female;
     if (!isLeft && isBattle && mt.battle_female) return mt.battle_female;
     if (!isLeft && !isBattle && mt.common_female) return mt.common_female;
-    if (isLeft && isBattle && mt.battle_left) return mt.battle_left;
-    if (isLeft && !isBattle && mt.common_left) return mt.common_left;
+    if (isLeft && isBattle) {
+      return mt.battle_left || mt.battle_female || mt.battle || mt.common_left_female || mt.common_left || mt.common_female || mt.common;
+    }
+    if (isLeft) {
+      return mt.common_left || mt.common_female || mt.common || mt.battle_left_female || mt.battle_left || mt.battle_female || mt.battle;
+    }
     if (isBattle && mt.battle) return mt.battle;
     // Fallback priorizando chaves femininas e depois qualquer uma (evita aplicar
     // transform masculino "voando" quando só existe uma configuração parcial)
@@ -305,6 +309,12 @@ export function resolveModelTransform(
 
   if (isLeft && isBattle && mt.battle_left) return mt.battle_left;
   if (isLeft && !isBattle && mt.common_left) return mt.common_left;
+  if (isLeft && isBattle) {
+    return mt.battle || mt.common_left || mt.common || mt.battle_left_female || mt.common_left_female || mt.battle_female || mt.common_female;
+  }
+  if (isLeft) {
+    return mt.common || mt.battle_left || mt.battle || mt.common_left_female || mt.common_female || mt.battle_left_female || mt.battle_female;
+  }
   if (isBattle && mt.battle) return mt.battle;
   // Fallback priorizando chaves masculinas/neutras (common) e depois qualquer uma
   return mt.common || mt.common_left || mt.battle || mt.battle_left || mt.common_female || mt.common_left_female || mt.battle_female || mt.battle_left_female;
@@ -2309,7 +2319,7 @@ if (visibleLeftCount > 0) processLoadedModel(cloneLeft, 'left', true);
         }
       }
     });
-  }, [debugTransformJson, debugItemId, animation, config?.handedness, modelsLoadedCount, equippedItemsJson, config?.hiddenSlots?.join(','), ignoreHiddenSlots]);
+  }, [debugTransformJson, debugItemId, animation, config?.handedness, config?.gender, modelsLoadedCount, equippedItemsJson, config?.hiddenSlots?.join(','), ignoreHiddenSlots]);
 
   // Efeito de dano persistente DIRETO nos materiais do modelo (veneno/fogo/sangramento).
   // Usa a mesma lógica do flash de dano normal (pinta os materiais) mas sem temporizador.
