@@ -10,6 +10,19 @@ export interface MissionRewardResult {
   questTitle?: string;
 }
 
+export const GAME_MODE_LABELS: Record<string, string> = {
+  rpg: 'RPG Perguntas & Respostas',
+  chess: 'Xadrez 3D',
+  rubik: 'Cubo Mágico 3D',
+  monopoly: 'Banco Imobiliário 3D',
+  arcade: 'Arcade 3D',
+};
+
+export function getGameModeLabel(mode?: string | null): string {
+  if (!mode) return '';
+  return GAME_MODE_LABELS[mode] || mode;
+}
+
 /**
  * Concede XP, moedas e baú configurados na missão SOMENTE na 1ª conclusão com sucesso.
  * Revisitas subsequentes não premiam novamente.
@@ -122,6 +135,23 @@ export async function claimFirstTimeMissionRewards(params: {
       },
     });
 
+    // Registra nos históricos financeiros/XP (xp_logs) identificando o modo de jogo e a missão
+    const modeLabel = getGameModeLabel(gameMode) || 'Missão';
+    if (xpAwarded > 0) {
+      await supabase.from('xp_logs').insert({
+        student_id: userData.uid,
+        amount: xpAwarded,
+        reason: `Missão (${modeLabel}) | | ${quest.title || questId}`,
+      });
+    }
+    if (coinsAwarded > 0) {
+      await supabase.from('xp_logs').insert({
+        student_id: userData.uid,
+        amount: coinsAwarded,
+        reason: `Moedas da Missão (${modeLabel}) | | ${quest.title || questId}`,
+      });
+    }
+
     try {
       sessionCache.invalidate(CACHE_KEYS.questAttempts(userData.uid));
       sessionCache.invalidate(CACHE_KEYS.xpHistory(userData.uid));
@@ -138,4 +168,34 @@ export async function claimFirstTimeMissionRewards(params: {
     console.error('Erro ao conceder recompensa da missão:', err);
     return { firstTime: false, xpAwarded: 0, coinsAwarded: 0, itemsAwarded: [] };
   }
+}
+
+/**
+ * Registra tentativas repetidas ou derrotas em modos de jogo no Log de Atividades (quest_attempts)
+ * sem conceder XP/moedas extras da 1ª conclusão.
+ */
+export async function recordGameModeAttempt(params: {
+  questId: string;
+  userId: string;
+  gameMode: string;
+  won: boolean;
+  questTitle?: string;
+}) {
+  const { questId, userId, gameMode, won, questTitle } = params;
+  if (!questId || !userId) return;
+  try {
+    await supabase.from('quest_attempts').insert({
+      quest_id: questId,
+      student_id: userId,
+      status: won ? 'completed' : 'failed',
+      chest_claimed: false,
+      data: {
+        earned_xp: 0,
+        coinsAwarded: 0,
+        questTitle: questTitle || questId,
+        gameMode,
+      },
+    });
+    sessionCache.invalidate(CACHE_KEYS.questAttempts(userId));
+  } catch { /* noop */ }
 }

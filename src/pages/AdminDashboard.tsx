@@ -4471,7 +4471,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
             <div style={{ flex: '1 1 55%', minWidth: '280px', borderLeft: '1px solid var(--border-glass)', paddingLeft: '1.5rem', display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, height: '100%' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexShrink: 0 }}>
                 <h3 style={{ fontSize: '1.2rem', margin: 0, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <History size={18} /> Histórico de XP
+                  <History size={18} /> {manageTab === 'coins' ? 'Histórico de Moedas' : 'Histórico de XP'}
                 </h3>
               </div>
 
@@ -4480,7 +4480,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                   <p style={{ color: 'var(--text-secondary)' }}>Carregando histórico...</p>
                 ) : xpHistory.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '2rem 0', color: 'var(--text-secondary)', opacity: 0.6 }}>
-                    Nenhum XP registrado ainda.
+                    {manageTab === 'coins' ? 'Nenhuma movimentação de moedas registrada ainda.' : 'Nenhum XP registrado ainda.'}
                   </div>
                 ) : (
                   xpHistory.map((log) => (

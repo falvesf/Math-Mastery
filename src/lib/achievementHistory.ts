@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { getGameModeLabel } from './missionRewards';
 import { sanitizeHistoryText } from './formatAdminName';
 // @ts-ignore
 import { fetchBlacksmithMilestones, recordForgeMilestone, recordTransmuteMilestone } from './blacksmithAchievements';
@@ -104,11 +105,16 @@ export async function fetchStudentAchievementHistory(studentUid: string, _tenant
       // REGRA: Só registra se terminou com sucesso, ganhou XP (> 0) e é a primeira vez desta missão!
       if (isCompleted && earnedXp > 0 && att.quest_id && !completedQuestsSet.has(att.quest_id)) {
         completedQuestsSet.add(att.quest_id);
+        const modeLabel = getGameModeLabel(att.data?.gameMode);
+        const coinsPart = Number(att.data?.coinsAwarded || 0) > 0 ? ` • +${att.data.coinsAwarded} Moedas` : '';
+        const itemsPart = Array.isArray(att.data?.itemsAwarded) && att.data.itemsAwarded.length > 0
+          ? ` • Baú: ${att.data.itemsAwarded.join(', ')}`
+          : '';
         achievements.push({
           id: `quest-${att.id || timeMs}`,
           type: 'quest',
           title: `Completou a Missão: ${questTitle}`,
-          subtitle: isLive ? 'Modo Arena Ao Vivo' : 'Missão Individual',
+          subtitle: `${isLive ? 'Modo Arena Ao Vivo' : modeLabel ? `Modo ${modeLabel}` : 'Missão Individual'}${coinsPart}${itemsPart}`,
           imageUrl: q?.coverImageUrl || '',
           badgeText: `+${earnedXp} XP`,
           badgeType: 'xp_positive',
@@ -815,13 +821,19 @@ export async function fetchStudentActivityLog(studentUid: string): Promise<Achie
       const dateStr = att.created_at || att.completed_at || new Date().toISOString();
       const timeMs = new Date(dateStr).getTime();
 
+      const modeLabel = getGameModeLabel(att.data?.gameMode);
+      const coinsPart = Number(att.data?.coinsAwarded || 0) > 0 ? ` • +${att.data.coinsAwarded} Moedas` : '';
+      const itemsPart = Array.isArray(att.data?.itemsAwarded) && att.data.itemsAwarded.length > 0
+        ? ` • Baú: ${att.data.itemsAwarded.join(', ')}`
+        : '';
+
       logItems.push({
         id: `activity-quest-${att.id}`,
         type: 'quest',
         title: isCompleted ? `Completou a Missão: ${questTitle}` : `Tentativa na Missão: ${questTitle}`,
-        subtitle: isCompleted ? (earnedXp > 0 ? `Ganhou +${earnedXp} XP` : 'Missão repetida (sem novo XP)') : 'Missão não completada',
+        subtitle: `${modeLabel ? `${modeLabel} • ` : ''}${isCompleted ? (earnedXp > 0 ? `Ganhou +${earnedXp} XP${coinsPart}${itemsPart}` : 'Missão repetida (sem novo XP)') : 'Missão não completada'}`,
         imageUrl: q?.coverImageUrl || '',
-        badgeText: isCompleted ? `+${earnedXp} XP` : 'Derrota',
+        badgeText: isCompleted ? (earnedXp > 0 ? `+${earnedXp} XP` : 'Concluída') : 'Derrota',
         badgeType: isCompleted ? (earnedXp > 0 ? 'xp_positive' : 'rank') : 'xp_negative',
         timestamp: timeMs,
         rawDate: dateStr
@@ -868,13 +880,16 @@ export async function fetchStudentActivityLog(studentUid: string): Promise<Achie
       const cleanEvalName = sanitizeHistoryText(evalName);
       const cleanJustification = sanitizeHistoryText(justification);
 
+      const isCoinsLog = cleanEvalName.toLowerCase().startsWith('moedas');
       logItems.push({
         id: `activity-teacher-${log.id}`,
         type: 'teacher_xp',
-        title: `Lançamento do Professor: ${cleanEvalName}`,
-        subtitle: cleanJustification ? `Justificativa: ${cleanJustification}` : undefined,
+        title: isCoinsLog ? cleanEvalName : `Lançamento do Professor: ${cleanEvalName}`,
+        subtitle: cleanJustification ? (isCoinsLog ? `Origem: ${cleanJustification}` : `Justificativa: ${cleanJustification}`) : undefined,
         imageUrl: img,
-        badgeText: xpGained >= 0 ? `+${xpGained} XP` : `${xpGained} XP`,
+        badgeText: isCoinsLog
+          ? `${xpGained >= 0 ? `+${xpGained}` : xpGained} 🪙`
+          : xpGained >= 0 ? `+${xpGained} XP` : `${xpGained} XP`,
         badgeType: xpGained >= 0 ? 'xp_positive' : 'xp_negative',
         timestamp: timeMs,
         rawDate: dateStr

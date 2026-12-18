@@ -4,7 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import ArcadeBeatEmUp from '../components/ArcadeBeatEmUp';
 import BattleTransition from '../components/BattleTransition';
 import { fadeOutAllSounds } from '../lib/audioBank';
-import { claimFirstTimeMissionRewards, type MissionRewardResult } from '../lib/missionRewards';
+import { claimFirstTimeMissionRewards, recordGameModeAttempt, type MissionRewardResult } from '../lib/missionRewards';
 
 export default function ArcadePage() {
   const { userData, updateUserDataLocally } = useAuth();
@@ -30,6 +30,14 @@ export default function ArcadePage() {
       gameMode: 'arcade',
       updateUserDataLocally,
     });
+    if (!res.firstTime) {
+      await recordGameModeAttempt({
+        questId,
+        userId: userData.uid,
+        gameMode: 'arcade',
+        won: true,
+      });
+    }
     setRewardBanner(res);
   };
 
@@ -68,6 +76,7 @@ export default function ArcadePage() {
         userData={userData}
         onExit={handleExit}
         onCampaignComplete={handleCampaignComplete}
+        onCoinsUpdated={(coins) => updateUserDataLocally({ coins })}
       />
     </>
   );

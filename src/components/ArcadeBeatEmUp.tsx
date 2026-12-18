@@ -76,6 +76,7 @@ export interface ArcadeBeatEmUpProps {
   initialStage?: ArcadeStageId;
   onExit: () => void;
   onCampaignComplete?: () => void;
+  onCoinsUpdated?: (newTotalCoins: number) => void;
 }
 
 interface BossTemplate {
@@ -457,7 +458,21 @@ function makeSportsCarMesh(): {
   return { group, bodyMesh, hoodMesh, applyDamageVisual };
 }
 
-export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_streets', onExit, onCampaignComplete }: ArcadeBeatEmUpProps) {
+export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_streets', onExit, onCampaignComplete, onCoinsUpdated }: ArcadeBeatEmUpProps) {
+  const onCoinsUpdatedRef = useRef(onCoinsUpdated);
+  onCoinsUpdatedRef.current = onCoinsUpdated;
+  const creditArcadeCoins = (amount: number) => {
+    if (!amount || amount <= 0) return;
+    setCoinsCollected(c => c + amount);
+    if (userData?.uid) {
+      supabase.rpc('collect_combat_coin', { p_student_id: userData.uid, p_value: amount }).then(({ data }: any) => {
+        if (data?.ok && typeof data?.coins === 'number') {
+          userData.coins = data.coins;
+          onCoinsUpdatedRef.current?.(data.coins);
+        }
+      }, () => {});
+    }
+  };
   const containerRef = useRef<HTMLDivElement>(null);
   const [stageId, setStageId] = useState<ArcadeStageId>(initialStage);
 
@@ -2620,7 +2635,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
             if (disposed) return;
             window.clearInterval(countTimer);
             awardArcadePoints(bonusPts, new THREE.Vector3(cr.x, 2.2, cr.z), camera);
-            setCoinsCollected(c => c + 300);
+            creditArcadeCoins(300);
 
             // Fase 2: Jogador caminha para a frente e sai de cena
             setBonusSummary({ basePts, remSec: remBonusSec, timePts, countedTotal: bonusPts, targetTotal: bonusPts, phase: 'exiting' });
@@ -2675,12 +2690,12 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
           scene.remove(cr.mesh);
           awardArcadePoints(800, new THREE.Vector3(cr.x, 1.5, cr.z), camera);
           spawnFloat('🪟 +25 🪙 (+800 PTS)', '#38bdf8', new THREE.Vector3(cr.x, 1.5, cr.z), camera);
-          setCoinsCollected(c => c + 25);
+          creditArcadeCoins(25);
           if (crates.every(c => c.broken)) {
             finished = true;
             awardArcadePoints(20000, new THREE.Vector3(cr.x, 2.0, cr.z), camera);
             setWaveBanner('PERFECT! VIDRAÇAS DESTRUÍDAS! +20.000 PTS!');
-            setCoinsCollected(c => c + 200);
+            creditArcadeCoins(200);
             advanceToNextStageWithMap(stageId, getNextCampaignStage(stageId));
           }
         } else {
@@ -4415,7 +4430,10 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
               spawnFloat(dr.label, '#facc15', new THREE.Vector3(dr.x, dr.y + 0.6, dr.z), camera);
               if (userData?.uid) {
                 supabase.rpc('collect_combat_coin', { p_student_id: userData.uid, p_value: dr.value }).then(({ data }: any) => {
-                  if (data && data.ok) userData.coins = data.coins;
+                  if (data && data.ok) {
+                    userData.coins = data.coins;
+                    onCoinsUpdatedRef.current?.(data.coins);
+                  }
                 }, () => {});
               }
             } else if (dr.kind === 'heal') {

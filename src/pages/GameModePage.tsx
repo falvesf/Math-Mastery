@@ -6,7 +6,7 @@ import { supabase } from '../lib/supabase';
 import { GAME_MODES, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
 import { setPlayingActivity } from '../lib/onlinePresence';
 import { formatAvatarDisplayName } from '../lib/threeAvatarBuilder';
-import { claimFirstTimeMissionRewards, type MissionRewardResult } from '../lib/missionRewards';
+import { claimFirstTimeMissionRewards, recordGameModeAttempt, type MissionRewardResult } from '../lib/missionRewards';
 import BattleTransition from '../components/BattleTransition';
 import { fadeOutAllSounds } from '../lib/audioBank';
 import Chess3DGame from '../components/Chess3DGame';
@@ -260,13 +260,32 @@ export default function GameModePage() {
   };
 
   const handleQuestComplete = async (won: boolean, _score: number) => {
-    if (!questId || !userData?.uid || !won) return;
+    if (!questId || !userData?.uid) return;
+    if (!won) {
+      await recordGameModeAttempt({
+        questId,
+        userId: userData.uid,
+        gameMode,
+        won: false,
+        questTitle: questTitle || undefined,
+      });
+      return;
+    }
     const res = await claimFirstTimeMissionRewards({
       questId,
       userData,
       gameMode,
       updateUserDataLocally,
     });
+    if (!res.firstTime) {
+      await recordGameModeAttempt({
+        questId,
+        userId: userData.uid,
+        gameMode,
+        won: true,
+        questTitle: questTitle || undefined,
+      });
+    }
     setRewardBanner(res);
   };
 
