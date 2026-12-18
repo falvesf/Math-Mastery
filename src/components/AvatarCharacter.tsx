@@ -800,19 +800,23 @@ export interface AvatarCharacterProps {
   slowFactor?: number;
   /** Quando true, aplica o slider de tamanho em batalha (customZoom). Padrão: false para jogadores (mantém enquadramento limpo em UI/rankings/perfis), true para monstros e no editor de avatar. */
   applyBattleZoom?: boolean;
+  /** Pausa o loop de renderização WebGL (útil quando outro modal está sobreposto a este avatar). */
+  paused?: boolean;
 }
 
 import CustomModelViewer from './CustomModelViewer';
 import ItemTooltip from './ItemTooltip';
 
 
-const AvatarCharacter = React.memo(function AvatarCharacter({ config, equippedItems = [], size = 300, interactive = true, animation = 'idle', expression = 'normal', role = 'player', showSlots = false, readOnlySlots = false, hurt = false, onAvatarClick, onSlotClick, onToggleSlotVisibility, debugItemTransform, debugItemId, debugPose, debugAnimationFrames, debugPreviewAnim, actionPoses, actionAnimations, faceCamera, debugAnimationDuration, closedEyes = 'none', ignoreHiddenSlots = false, hideConfigAddons, effectTint = null, fallenBodyParts = [], fallenLayerPortal = null, slowFactor = 1, applyBattleZoom }: AvatarCharacterProps) {
+const AvatarCharacter = React.memo(function AvatarCharacter({ config, equippedItems = [], size = 300, interactive = true, animation = 'idle', expression = 'normal', role = 'player', showSlots = false, readOnlySlots = false, hurt = false, onAvatarClick, onSlotClick, onToggleSlotVisibility, debugItemTransform, debugItemId, debugPose, debugAnimationFrames, debugPreviewAnim, actionPoses, actionAnimations, faceCamera, debugAnimationDuration, closedEyes = 'none', ignoreHiddenSlots = false, hideConfigAddons, effectTint = null, fallenBodyParts = [], fallenLayerPortal = null, slowFactor = 1, applyBattleZoom, paused = false }: AvatarCharacterProps) {
   // Tolerância a config nulo (ex.: usuário sem avatar configurado) para não quebrar o render.
   // useMemo garante uma referência ESTÁVEL (senão efeitos com [config] entrariam em loop).
   const configMemo = useMemo(() => config || ({} as any), [config]);
   config = configMemo as AvatarCharacterProps['config'];
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<SkinViewer | null>(null);
+  const pausedRef = useRef(Boolean(paused));
+  pausedRef.current = Boolean(paused);
   const [hoveredSlot, setHoveredSlot] = useState<string | null>(null);
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
   const [activeMenuSlot, setActiveMenuSlot] = useState<string | null>(null);
@@ -941,7 +945,8 @@ const AvatarCharacter = React.memo(function AvatarCharacter({ config, equippedIt
       viewer.controls.enableZoom = false; // Desabilitado para evitar scroll indesejado, usando apenas o slider
       viewer.controls.enableRotate = interactive;
       viewer.controls.enablePan = interactive;
-      
+      viewer.renderPaused = Boolean(paused);
+
       viewerRef.current = viewer;
       
       if (viewer.renderer) {
@@ -981,6 +986,16 @@ const AvatarCharacter = React.memo(function AvatarCharacter({ config, equippedIt
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Pausa/retoma o loop de renderização WebGL quando outro modal está sobreposto
+  useEffect(() => {
+    if (viewerRef.current) {
+      if (paused) {
+        try { viewerRef.current.render(); } catch {}
+      }
+      viewerRef.current.renderPaused = Boolean(paused);
+    }
+  }, [paused]);
 
   // Lentidão progressiva (gelo): multiplica a velocidade da animação. 0 = parado (congelado).
   // Roda a cada render para reaplicar sempre que a animação for trocada.
@@ -2753,19 +2768,25 @@ if (visibleLeftCount > 0) processLoadedModel(cloneLeft, 'left', true);
               try {
                 await viewerRef.current!.loadSkin(skinUrls.sad.blink, { model: modelType });
                 forceNearestFilter();
+                if (pausedRef.current && viewerRef.current) {
+                  try { viewerRef.current.render(); } catch {}
+                }
               } catch (e) { /* skin indisponível */ }
           } else {
               const activeUrls = skinUrls[expression] || skinUrls.normal;
               try {
                 await viewerRef.current!.loadSkin(activeUrls.base, { model: modelType });
                 forceNearestFilter();
+                if (pausedRef.current && viewerRef.current) {
+                  try { viewerRef.current.render(); } catch {}
+                }
               } catch (e) { /* skin indisponível */ }
               
               if (!isMounted) return;
               
               if (!closedOverride) {
                 blinkInterval = setInterval(() => {
-                    if (!viewerRef.current || !isMounted) return;
+                    if (!viewerRef.current || !isMounted || pausedRef.current) return;
                     if (activeUrls.blink === activeUrls.base) return; 
                     viewerRef.current.loadSkin(activeUrls.blink, { model: modelType }).then(forceNearestFilter).catch(() => {});
                     

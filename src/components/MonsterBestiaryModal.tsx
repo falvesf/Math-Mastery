@@ -316,7 +316,7 @@ export const MonsterBestiaryModal: React.FC<MonsterBestiaryModalProps> = ({
   }) : '';
 
   return (
-    <div className="modal-overlay" style={{ zIndex: 100000 }}>
+    <div className="modal-overlay" style={{ zIndex: 100000, backdropFilter: 'none' }}>
       <div 
         className="glass-panel modal-content" 
         style={{
@@ -531,6 +531,7 @@ export const MonsterBestiaryModal: React.FC<MonsterBestiaryModalProps> = ({
                                 size={entry.avatarConfig.customModelUrl ? 32 : 18}
                                 animation="idle"
                                 interactive={false}
+                                paused={true}
                                 role="monster"
                               />
                             </div>

@@ -3523,6 +3523,7 @@ export default function Dashboard() {
                                   size={90}
                                   equippedItems={equippedItems}
                                   interactive={false}
+                                  paused={isCustomizingAvatar || isBestiaryModalOpen || activeTab !== 'profile'}
                                   animation={getProfileAvatarState(userData, liveAvatarConfig || userData.avatarConfig).animation as any}
                                   expression={getProfileAvatarState(userData, liveAvatarConfig || userData.avatarConfig).expression as any}
                                   showSlots={true}

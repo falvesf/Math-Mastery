@@ -138,7 +138,6 @@ const DraggableWidget = ({ id, defaultPos = {x: 20, y: 20}, children }: { id: st
         zIndex: 99999,
         background: 'var(--bg-panel)',
         color: 'var(--text-primary)',
-        backdropFilter: 'blur(10px)',
         padding: isMinimized ? '0.5rem 1rem' : '1rem',
         borderRadius: '24px',
         boxShadow: 'var(--shadow-glass, 0 8px 32px rgba(0,0,0,0.4))',
@@ -1235,7 +1234,7 @@ export default function AvatarCustomizationModal({
   })();
 
   return (
-    <div className={inline ? '' : 'modal-overlay'} style={inline ? { width: '100%' } : {}}>
+    <div className={inline ? '' : 'modal-overlay'} style={inline ? { width: '100%' } : { backdropFilter: 'none' }}>
       <div className={inline ? '' : 'glass-panel modal-content modal-content-lg'} style={{
         width: '100%', maxWidth: inline ? '100%' : '1000px',
         padding: 0,
@@ -1917,6 +1916,7 @@ onClick={() => setConfig(prev => {
                     <AvatarCharacter
                       config={{ ...config, customZoom: effectiveZoom }}
                       applyBattleZoom={true}
+                      paused={showPoseStudio || showAdmin3dManager}
                       equippedItems={showEquippedItems ? equippedItems : []}
                       size={skinSize}
                       animation={config.animationState || 'idle'}
@@ -1959,7 +1959,7 @@ onClick={() => setConfig(prev => {
                   ))}
                 </div>
 
-                {Boolean((config as any)?.actionAnimations && Object.keys((config as any).actionAnimations).length > 0 || (config?.actionPoses && Object.keys(config.actionPoses).length > 0)) && (
+                {canDebug && Boolean((config as any)?.actionAnimations && Object.keys((config as any).actionAnimations).length > 0 || (config?.actionPoses && Object.keys(config.actionPoses).length > 0)) && (
                   <button
                     type="button"
                     onClick={handleRestoreDefaultAnimations}
