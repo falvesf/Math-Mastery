@@ -112,6 +112,7 @@ interface Chess3DGameProps {
   combatCoinDrop?: any;
   onCoinsUpdated?: (coins: number) => void;
   onPeerJoined?: () => void;
+  spectators?: Array<{ uid: string; name: string; avatarConfig?: any }>;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
 }
@@ -210,6 +211,7 @@ export default function Chess3DGame({
   combatCoinDrop,
   onCoinsUpdated,
   onPeerJoined,
+  spectators = [],
   onExit,
   onQuestComplete,
 }: Chess3DGameProps) {
@@ -394,7 +396,7 @@ export default function Chess3DGame({
         const idx = spectatorRigsRef.current.size;
         const sideZ = idx % 2 === 0 ? -5.8 : 5.8;
         const slotX = ((Math.floor(idx / 2) % 3) - 1) * 2.4;
-        const rig = await loadRealPlayerAvatarRig({ uid: payload.uid, name: payload.name || 'Espectador', avatarConfig: payload.avatarConfig } as any, 2.0);
+        const rig = await loadRealPlayerAvatarRig({ uid: payload.uid, name: payload.name || 'Espectador', avatarConfig: payload.avatarConfig } as any, 2.0, true);
         rig.basePosition.set(slotX, 0, sideZ);
         rig.group.position.copy(rig.basePosition);
         rig.group.rotation.y = sideZ < 0 ? 0 : Math.PI;
@@ -433,6 +435,32 @@ export default function Chess3DGame({
       roomChannelRef.current = null;
     };
   }, [roomId, isSpectator]);
+
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    let cancelled = false;
+    spectators.forEach(async (sp, i) => {
+      if (!sp?.uid || spectatorRigsRef.current.has(sp.uid)) return;
+      const idx = spectatorRigsRef.current.size + i;
+      const slotX = ((idx % 5) - 2) * 2.2;
+      const rig = await loadRealPlayerAvatarRig(
+        { uid: sp.uid, name: sp.name || 'Espectador', avatarConfig: sp.avatarConfig } as any,
+        2.0,
+        true
+      );
+      if (cancelled || !sceneRef.current || spectatorRigsRef.current.has(sp.uid)) return;
+      rig.basePosition.set(slotX, 0, -5.8);
+      rig.group.position.copy(rig.basePosition);
+      rig.group.rotation.y = 0;
+      sceneRef.current.add(rig.group);
+      spectatorRigsRef.current.set(sp.uid, rig);
+      setSpectatorCount(spectatorRigsRef.current.size);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [spectators]);
 
   // Persiste partida em sessionStorage para nunca perder o estado por recarregamento de foco/auth
   useEffect(() => {
@@ -684,7 +712,7 @@ export default function Chess3DGame({
     p1ShadowRef.current = createFloorShadow(-5.6, 0);
     p2ShadowRef.current = createFloorShadow(5.6, 0);
 
-    loadRealPlayerAvatarRig(userDataRef.current, 2.35).then(p1Rig => {
+    loadRealPlayerAvatarRig(userDataRef.current, 2.35, false).then(p1Rig => {
       if (disposed) return;
       enableRigShadow(p1Rig);
       p1Rig.basePosition.set(-5.6, 0, 0);

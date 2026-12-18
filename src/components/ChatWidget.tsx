@@ -865,6 +865,10 @@ const handleOpenWidget = () => {
                   <button
                     onClick={e => {
                       e.stopPropagation();
+                      if (act.mode === 'arcade') {
+                        navigate(`/arcade?sala=${act.sessionId}`);
+                        return;
+                      }
                       const catParam = act.rubikCategory ? `&cat=${act.rubikCategory}` : '';
                       const specParam = isFull ? '&spectate=1' : '';
                       navigate(`/game/${act.mode}?join=${act.sessionId}${specParam}&oppName=${encodeURIComponent(contact.characterName || contact.name)}${catParam}`);

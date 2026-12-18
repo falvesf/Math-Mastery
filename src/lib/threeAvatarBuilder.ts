@@ -164,11 +164,15 @@ export function buildSingleSceneAvatar(appearance?: SimpleAvatarAppearance, scal
  * Constrói o Avatar REAL do jogador (skinview3d + todos os itens equipados: armas, armadura, barba, etc.)
  * dentro de uma única instância Three.js!
  */
-export async function loadRealPlayerAvatarRig(userData: UserData, targetHeight = 2.6): Promise<ThreeAvatarRig> {
+export async function loadRealPlayerAvatarRig(
+  userData: UserData,
+  targetHeight = 2.6,
+  includeEquipped = true
+): Promise<ThreeAvatarRig> {
   try {
     const [{ SkinViewer }, equippedItems] = await Promise.all([
       import('skinview3d'),
-      fetchEquippedItems(userData.uid).catch(() => []),
+      includeEquipped ? fetchEquippedItems(userData.uid).catch(() => []) : Promise.resolve([]),
     ]);
 
     const cfg: any = userData.avatarConfig || {};
@@ -179,11 +183,13 @@ export async function loadRealPlayerAvatarRig(userData: UserData, targetHeight =
     await viewer.loadSkin(skinUrl, { model: cfg.gender === 'female' ? 'slim' : 'default' });
     const player = (viewer as any).playerObject;
 
-    const loader = new GLTFLoader();
-    try {
-      attachEquippedItemsToPlayer(player, cfg, equippedItems || [], loader);
-    } catch (e) {
-      console.warn('Erro ao anexar itens equipados:', e);
+    if (includeEquipped && (equippedItems?.length || 0) > 0) {
+      const loader = new GLTFLoader();
+      try {
+        attachEquippedItemsToPlayer(player, cfg, equippedItems || [], loader);
+      } catch (e) {
+        console.warn('Erro ao anexar itens equipados:', e);
+      }
     }
 
     const group = new THREE.Group();

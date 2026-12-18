@@ -36,6 +36,7 @@ interface Rubik3DGameProps {
   onCoinsUpdated?: (coins: number) => void;
   onMatchStart?: () => void;
   onCategoryChange?: (cat: RubikCategory) => void;
+  spectators?: Array<{ uid: string; name: string; avatarConfig?: any }>;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
 }
@@ -355,6 +356,7 @@ export default function Rubik3DGame({
   onCoinsUpdated,
   onMatchStart,
   onCategoryChange,
+  spectators = [],
   onExit,
   onQuestComplete,
 }: Rubik3DGameProps) {
@@ -412,6 +414,8 @@ export default function Rubik3DGame({
   const arrowRef = useRef<THREE.ArrowHelper | null>(null);
   const p1RigRef = useRef<ThreeAvatarRig | null>(null);
   const p2RigRef = useRef<ThreeAvatarRig | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const spectatorRigsRef = useRef<Map<string, ThreeAvatarRig>>(new Map());
   const p1LabelRef = useRef<THREE.Sprite | null>(null);
   const p2LabelRef = useRef<THREE.Sprite | null>(null);
   const p2ShadowRef = useRef<THREE.Mesh | null>(null);
@@ -735,6 +739,7 @@ export default function Rubik3DGame({
     if (!el) return;
 
     const scene = new THREE.Scene();
+    sceneRef.current = scene;
     const themeGroup = new THREE.Group();
     scene.add(themeGroup);
     populateThemedEnvironment(scene, themeGroup, resolveSceneTheme(battleBiome), -1.2);
@@ -1042,7 +1047,7 @@ export default function Rubik3DGame({
     scene.add(p2Shadow);
     p2ShadowRef.current = p2Shadow;
 
-    loadRealPlayerAvatarRig(userDataRef.current, 2.25).then(p1Rig => {
+    loadRealPlayerAvatarRig(userDataRef.current, 2.25, false).then(p1Rig => {
       if (disposed) return;
       p1Rig.basePosition.set(-4.8, -1.2, 0.4);
       p1Rig.group.position.copy(p1Rig.basePosition);
@@ -1310,6 +1315,9 @@ export default function Rubik3DGame({
           }
         }
       }
+      spectatorRigsRef.current.forEach(sRig => {
+        updateAvatarRigAnimation(sRig, dt, elapsed);
+      });
       renderer.render(scene, camera);
       animId = requestAnimationFrame(animate);
     };
@@ -1328,9 +1336,36 @@ export default function Rubik3DGame({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       renderer.dispose();
+      spectatorRigsRef.current.clear();
+      sceneRef.current = null;
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
   }, [category, isPvp, questId, userData.uid, battleBiome, getMoveSpec]);
+
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    let cancelled = false;
+    spectators.forEach(async (sp, i) => {
+      if (!sp?.uid || spectatorRigsRef.current.has(sp.uid)) return;
+      const idx = spectatorRigsRef.current.size + i;
+      const slotX = ((idx % 5) - 2) * 1.9;
+      const rig = await loadRealPlayerAvatarRig(
+        { uid: sp.uid, name: sp.name || 'Espectador', avatarConfig: sp.avatarConfig } as any,
+        2.0,
+        true
+      );
+      if (cancelled || !sceneRef.current || spectatorRigsRef.current.has(sp.uid)) return;
+      rig.basePosition.set(slotX, -1.2, -4.2);
+      rig.group.position.copy(rig.basePosition);
+      rig.group.rotation.y = 0;
+      sceneRef.current.add(rig.group);
+      spectatorRigsRef.current.set(sp.uid, rig);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [spectators]);
 
   // Ajusta layout Tutorial (1 cubo no centro, só o jogador) vs Jogar Valendo (2 cubos + 2 minis + oponente)
   useEffect(() => {

@@ -5,6 +5,7 @@ import { useTenant } from '../contexts/TenantContext';
 import { supabase } from '../lib/supabase';
 import { GAME_MODES, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
 import { setPlayingActivity } from '../lib/onlinePresence';
+import { formatAvatarDisplayName } from '../lib/threeAvatarBuilder';
 import { claimFirstTimeMissionRewards, type MissionRewardResult } from '../lib/missionRewards';
 import BattleTransition from '../components/BattleTransition';
 import { fadeOutAllSounds } from '../lib/audioBank';
@@ -27,6 +28,12 @@ export default function GameModePage() {
   const opponentNameParam = searchParams.get('oppName') || undefined;
   const victoryMusicParam = searchParams.get('victoryMusic') || undefined;
   const [pvpPeerJoined, setPvpPeerJoined] = useState(false);
+  const [forcedPvpSession, setForcedPvpSession] = useState(false);
+  const [sessionKey, setSessionKey] = useState(0);
+  const [pendingNextChallenger, setPendingNextChallenger] = useState<{ uid: string; name: string } | null>(null);
+  const [challengerWaiting, setChallengerWaiting] = useState(false);
+  const [spectators, setSpectators] = useState<Array<{ uid: string; name: string; avatarConfig?: any }>>([]);
+  const lobbyChannelRef = useState<any>(null);
 
   const [questLoaded, setQuestLoaded] = useState<boolean>(!questId);
   const [questInfo, setQuestInfo] = useState<{
@@ -52,7 +59,7 @@ export default function GameModePage() {
   const [roomId] = useState<string>(() => joinRoomId || `room_${gameMode}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
   const isSpectator = searchParams.get('spectate') === '1';
   const isChallenger = !!joinRoomId && !isSpectator;
-  const isPvpMode = (!!joinRoomId || searchParams.get('pvp') === '1') && !isSpectator;
+  const isPvpMode = (!!joinRoomId || searchParams.get('pvp') === '1' || forcedPvpSession) && !isSpectator;
 
   useEffect(() => {
     if (!questId) {
@@ -106,7 +113,7 @@ export default function GameModePage() {
       return;
     }
     const maxP = GAME_MODES[gameMode]?.maxPlayers ?? 2;
-    const curP = !isPvpMode ? (gameMode === 'rubik' ? 1 : maxP) : pvpPeerJoined ? maxP : 1;
+    const curP = pvpPeerJoined ? maxP : 1;
     setPlayingActivity({
       mode: gameMode,
       label: activityLabel,
@@ -120,6 +127,130 @@ export default function GameModePage() {
       setPlayingActivity(null);
     };
   }, [gameMode, activityLabel, roomId, lockedCatParam, questInfo?.rubikCategory, activeRubikCat, isPvpMode, pvpPeerJoined, isSpectator]);
+
+  // Canal de lobby para fila de entrada na próxima sessão e presença de espectadores
+  useEffect(() => {
+    const targetRoom = joinRoomId || roomId;
+    if (!targetRoom || !userData?.uid) return;
+    const ch = supabase.channel(`game_lobby_${targetRoom}`, {
+      config: { presence: { key: userData.uid } },
+    });
+    lobbyChannelRef[1](ch);
+
+    ch.on('broadcast', { event: 'request_next_session' }, ({ payload }: any) => {
+      if (isChallenger || isSpectator || !payload?.uid || payload.uid === userData.uid) return;
+      if (isPvpMode) {
+        ch.send({ type: 'broadcast', event: 'start_pvp_session', payload: { hostName: formatAvatarDisplayName(userData) } });
+        setPvpPeerJoined(true);
+      } else {
+        setPendingNextChallenger(prev => prev || { uid: payload.uid, name: payload.name || 'Jogador' });
+      }
+    });
+
+    ch.on('broadcast', { event: 'start_pvp_session' }, () => {
+      if (!isChallenger) return;
+      setChallengerWaiting(false);
+      setForcedPvpSession(true);
+      setPvpPeerJoined(true);
+      setSessionKey(k => k + 1);
+    });
+
+    ch.on('presence', { event: 'sync' }, () => {
+      const state = ch.presenceState() as Record<string, any[]>;
+      const specList: Array<{ uid: string; name: string; avatarConfig?: any }> = [];
+      let hostIsSolo = false;
+      Object.values(state).forEach(entries => {
+        const latest = entries?.[entries.length - 1];
+        if (!latest) return;
+        if (latest.role === 'host_solo') hostIsSolo = true;
+        if (latest.role === 'spectator' && latest.uid) {
+          specList.push({ uid: latest.uid, name: latest.name || 'Espectador', avatarConfig: latest.avatarConfig });
+        }
+      });
+      setSpectators(specList);
+      if (isChallenger && hostIsSolo && !forcedPvpSession) {
+        setChallengerWaiting(true);
+      }
+    });
+
+    ch.subscribe(async status => {
+      if (status !== 'SUBSCRIBED') return;
+      const role = isSpectator ? 'spectator' : isChallenger ? 'challenger' : isPvpMode ? 'host_pvp' : 'host_solo';
+      await ch.track({
+        role,
+        uid: userData.uid,
+        name: formatAvatarDisplayName(userData),
+        avatarConfig: isSpectator ? userData.avatarConfig : undefined,
+      });
+      if (isChallenger) {
+        ch.send({
+          type: 'broadcast',
+          event: 'request_next_session',
+          payload: { uid: userData.uid, name: formatAvatarDisplayName(userData) },
+        });
+      }
+    });
+
+    return () => {
+      supabase.removeChannel(ch);
+      lobbyChannelRef[1](null);
+    };
+  }, [joinRoomId, roomId, userData?.uid, isChallenger, isSpectator, isPvpMode, forcedPvpSession]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const startNextSessionWithChallenger = () => {
+    if (!pendingNextChallenger) return;
+    lobbyChannelRef[0]?.send({
+      type: 'broadcast',
+      event: 'start_pvp_session',
+      payload: { hostName: formatAvatarDisplayName(userData) },
+    });
+    setPendingNextChallenger(null);
+    setForcedPvpSession(true);
+    setPvpPeerJoined(true);
+    setSessionKey(k => k + 1);
+  };
+
+  const lobbyOverlays = (
+    <>
+      {pendingNextChallenger && !isChallenger && !isSpectator && (
+        <div style={{ position: 'fixed', top: '66px', left: '50%', transform: 'translateX(-50%)', zIndex: 90, padding: '0.65rem 1rem', borderRadius: '12px', background: 'rgba(15,23,42,0.96)', border: '2px solid #38bdf8', color: '#e0f2fe', display: 'flex', alignItems: 'center', gap: '0.75rem', boxShadow: '0 8px 28px rgba(0,0,0,0.6)', flexWrap: 'wrap', maxWidth: '92vw' }}>
+          <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>
+            🔔 <strong style={{ color: '#fbbf24' }}>{pendingNextChallenger.name}</strong> entrará na próxima sessão!
+          </span>
+          <button
+            type="button"
+            onClick={startNextSessionWithChallenger}
+            className="login-btn"
+            style={{ padding: '0.35rem 0.8rem', borderRadius: '8px', background: '#22c55e', color: '#000', fontWeight: 800, fontSize: '0.78rem', border: 'none', cursor: 'pointer' }}
+          >
+            ⚡ Encerrar e Jogar Juntos
+          </button>
+          <button
+            type="button"
+            onClick={() => setPendingNextChallenger(null)}
+            style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontWeight: 800 }}
+            title="Aguardar o fim desta partida"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+      {challengerWaiting && isChallenger && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 95, background: 'rgba(2,6,23,0.88)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div className="glass-panel" style={{ maxWidth: '430px', width: '100%', padding: '1.6rem', textAlign: 'center', border: '2px solid #38bdf8' }}>
+            <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>⏳</div>
+            <h3 style={{ margin: '0 0 0.5rem 0', color: '#38bdf8' }}>Aguardando Próxima Sessão</h3>
+            <p style={{ margin: '0 0 1.2rem 0', fontSize: '0.88rem', color: '#cbd5e1' }}>
+              <strong>{opponentNameParam || 'O anfitrião'}</strong> está concluindo a partida solo atual. Assim que encerrar ou iniciar a próxima sessão, vocês entrarão juntos automaticamente!
+            </p>
+            <button onClick={handleExit} className="login-btn" style={{ padding: '0.55rem 1.2rem', background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(239,68,68,0.5)', color: '#fca5a5', fontWeight: 700 }}>
+              ← Voltar
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
 
   const handleExit = () => {
     if (transition === 'exit') return;
@@ -184,7 +315,9 @@ export default function GameModePage() {
       <>
         {transitionOverlay}
         {rewardOverlay}
+        {lobbyOverlays}
         <Chess3DGame
+          key={`chess_${sessionKey}`}
           userData={userData}
           tenantId={tenantId}
           questId={questId}
@@ -192,7 +325,8 @@ export default function GameModePage() {
           isSpectator={isSpectator}
           roomId={joinRoomId || roomId}
           isChallenger={isChallenger}
-          opponentName={opponentNameParam}
+          opponentName={pendingNextChallenger?.name || opponentNameParam}
+          spectators={spectators}
           battleMusicUrl={questInfo?.battleMusicUrl}
           battleMusicVolume={questInfo?.battleMusicVolume}
           battleBiome={questInfo?.battleBiome || themeParam}
@@ -211,12 +345,15 @@ export default function GameModePage() {
       <>
         {transitionOverlay}
         {rewardOverlay}
+        {lobbyOverlays}
         <Rubik3DGame
+          key={`rubik_${sessionKey}`}
           userData={userData}
           tenantId={tenantId}
           questId={questId}
           isPvp={isPvpMode}
           roomId={isPvpMode ? (joinRoomId || roomId) : null}
+          spectators={spectators}
           lockedCategory={lockedCatParam || (questId ? (questInfo?.rubikCategory || '3x3') : null)}
           onCategoryChange={cat => setActiveRubikCat(cat)}
           opponentName={opponentNameParam}
@@ -237,12 +374,15 @@ export default function GameModePage() {
     <>
       {transitionOverlay}
       {rewardOverlay}
+      {lobbyOverlays}
       <BoardMonopoly3DGame
+        key={`board_${sessionKey}`}
         userData={userData}
         tenantId={tenantId}
         questId={questId}
         isPvp={isPvpMode}
         roomId={isPvpMode ? (joinRoomId || roomId) : null}
+        spectators={spectators}
         playerCount={isPvpMode ? 5 : (questInfo?.boardPlayerCount ?? 4)}
         battleMusicUrl={questInfo?.battleMusicUrl}
         battleMusicVolume={questInfo?.battleMusicVolume}

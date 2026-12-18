@@ -30,6 +30,7 @@ interface BoardMonopoly3DGameProps {
   battleMusicUrl?: string;
   battleMusicVolume?: number;
   victoryMusicUrl?: string;
+  spectators?: Array<{ uid: string; name: string; avatarConfig?: any }>;
   onExit: () => void;
   onQuestComplete?: (won: boolean, score: number) => void;
 }
@@ -1013,6 +1014,7 @@ export default function BoardMonopoly3DGame({
   battleMusicUrl,
   battleMusicVolume = 0.5,
   victoryMusicUrl,
+  spectators = [],
   onExit,
   onQuestComplete,
 }: BoardMonopoly3DGameProps) {
@@ -1061,8 +1063,8 @@ export default function BoardMonopoly3DGame({
   const [escortBusy, setEscortBusy] = useState(false);
   const [eventLog, setEventLog] = useState<string>('Role os 2 dados 3D para iniciar!');
   const [actionHistory, setActionHistory] = useState<string[]>([]);
-  const [pendingBuyTile, setPendingBuyTile] = useState<BoardTile | null>(null);
-  const [pendingUpgradeTile, setPendingUpgradeTile] = useState<BoardTile | null>(null);
+  const [pendingBuyTile, setPendingBuyTile] = useState<(BoardTile & { buyerIndex?: number }) | null>(null);
+  const [pendingUpgradeTile, setPendingUpgradeTile] = useState<(BoardTile & { buyerIndex?: number }) | null>(null);
   const [showManageProps, setShowManageProps] = useState(false);
   const [showBankModal, setShowBankModal] = useState(false);
   const [pendingDebt, setPendingDebt] = useState<{ log: string; dice: [number, number]; keepTurn: boolean } | null>(null);
@@ -1098,6 +1100,7 @@ export default function BoardMonopoly3DGame({
   const [rollingOrder, setRollingOrder] = useState(false);
   const [randomizingOpponents, setRandomizingOpponents] = useState(false);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const spectatorRigsRef = useRef<Map<string, ThreeAvatarRig>>(new Map());
   const [elapsedMs, setElapsedMs] = useState(0);
   const elapsedMsRef = useRef(0);
   elapsedMsRef.current = elapsedMs;
@@ -1776,7 +1779,7 @@ export default function BoardMonopoly3DGame({
     const pawnOffsets = PAWN_OFFSETS;
     const startPos = getTileWorldPos(0);
 
-    loadRealPlayerAvatarRig(userData, 1.1).then(rig => {
+    loadRealPlayerAvatarRig(userData, 1.1, false).then(rig => {
       if (disposed) return;
       rig.basePosition.set(startPos.x + pawnOffsets[0][0], 0.1, startPos.z + pawnOffsets[0][1]);
       rig.group.position.copy(rig.basePosition);
@@ -2311,6 +2314,10 @@ export default function BoardMonopoly3DGame({
           mat.emissive.set(waitingDeck ? '#b45309' : '#000000');
         }
 
+        spectatorRigsRef.current.forEach(sRig => {
+          updateAvatarRigAnimation(sRig, rawDt, clock.elapsedTime);
+        });
+
         controls.update();
         renderer.render(scene, camera);
       } catch {
@@ -2331,9 +2338,35 @@ export default function BoardMonopoly3DGame({
       controls.dispose();
       try { renderer.forceContextLoss(); } catch {}
       renderer.dispose();
+      spectatorRigsRef.current.clear();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
   }, [clampedCount, isPvp, questId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    let cancelled = false;
+    spectators.forEach(async (sp, i) => {
+      if (!sp?.uid || spectatorRigsRef.current.has(sp.uid)) return;
+      const idx = spectatorRigsRef.current.size + i;
+      const slotX = ((idx % 5) - 2) * 2.2;
+      const rig = await loadRealPlayerAvatarRig(
+        { uid: sp.uid, name: sp.name || 'Espectador', avatarConfig: sp.avatarConfig } as any,
+        1.45,
+        true
+      );
+      if (cancelled || !sceneRef.current || spectatorRigsRef.current.has(sp.uid)) return;
+      rig.basePosition.set(slotX, 0, -10.8);
+      rig.group.position.copy(rig.basePosition);
+      rig.group.rotation.y = 0;
+      sceneRef.current.add(rig.group);
+      spectatorRigsRef.current.set(sp.uid, rig);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [spectators]);
 
   // Atualiza posição 3D dos pinos e casas construídas
   useEffect(() => {
@@ -2601,11 +2634,15 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleRollDice = () => {
-    if (escortAnimRef.current || gameSpeedRef.current === 0 || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
-    const activePlayer = players[turnIndex];
+    if (escortAnimRef.current || gameSpeedRef.current === 0 || rollingRef.current || rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard || pendingDebt) return;
+    const rollerIdx = turnIndex;
+    const activePlayer = playersRef.current[rollerIdx] || players[rollerIdx];
     if (!activePlayer || activePlayer.bankrupt) return;
 
+    rollingRef.current = true;
     setRolling(true);
+    hopQueuesRef.current[rollerIdx] = [];
+    hopAnimRef.current[rollerIdx] = null;
     setEventLog(`🎲 ${activePlayer.name} lançou os dados...`);
     diceAnimRef.current = 1.55;
     dicePhysRef.current = [
@@ -2637,19 +2674,19 @@ export default function BoardMonopoly3DGame({
       if (startCreditedInStep) return;
       startCreditedInStep = true;
       const curList = playersRef.current;
-      const curMover = curList[turnIndex];
+      const curMover = curList[rollerIdx];
       if (!curMover) return;
       const curDebt = curMover.loanDebt || 0;
       startLoanPaid = curDebt > 0 ? Math.min(curDebt, 100) : 0;
       const nextList = curList.map((p, idx) =>
-        idx === turnIndex
+        idx === rollerIdx
           ? { ...p, money: p.money + 200 - startLoanPaid, loanDebt: curDebt - startLoanPaid }
           : p
       );
       playersRef.current = nextList;
       setPlayers(nextList);
       setPlayerMoods(prev => ({ ...prev, [curMover.id]: { mood: 'happy', until: Date.now() + 2200 } }));
-      if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.0);
+      if (rigsRef.current[rollerIdx]) triggerAvatarState(rigsRef.current[rollerIdx], 'celebrate', 1.0);
       setEventLog(`🎉 ${curMover.name} passou pelo Início e recebeu +$200${startLoanPaid > 0 ? ` (-$${startLoanPaid} empréstimo)` : ''}!`);
     };
 
@@ -2660,9 +2697,10 @@ export default function BoardMonopoly3DGame({
       nextDoublesCount: number,
       allowExtraTurn: boolean
     ) => {
+      rollingRef.current = false;
       setRolling(false);
       const latestTiles = tilesRef.current;
-      const mover = basePlayers[turnIndex];
+      const mover = basePlayers[rollerIdx];
       const newPos = (oldPos + total) % latestTiles.length;
       const passedStart = oldPos + total >= latestTiles.length;
       let paidLoanOnStart = startLoanPaid;
@@ -2680,31 +2718,32 @@ export default function BoardMonopoly3DGame({
       const landed = latestTiles[newPos];
       let nextTiles = [...latestTiles];
       let nextPlayers = basePlayers.map((p, idx) =>
-        idx === turnIndex ? { ...p, position: newPos, money: newMoney, loanDebt: nextLoanDebt, consecutiveDoubles: nextDoublesCount } : p
+        idx === rollerIdx ? { ...p, position: newPos, money: newMoney, loanDebt: nextLoanDebt, consecutiveDoubles: nextDoublesCount } : p
       );
 
       if (landed.type === 'tax') {
-        const taxAmt = getTaxAmountForPlayer(turnIndex, nextTiles, startingMoney);
+        const taxAmt = getTaxAmountForPlayer(rollerIdx, nextTiles, startingMoney);
         newMoney -= taxAmt;
         log += `Pagou $${taxAmt} de ${landed.name}.`;
         setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'sad', until: Date.now() + 2600 } }));
-        if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'stunned', 1.2);
+        if (rigsRef.current[rollerIdx]) triggerAvatarState(rigsRef.current[rollerIdx], 'stunned', 1.2);
       } else if (landed.index === GOTO_JAIL_TILE_INDEX) {
-        const nextJail = (nextPlayers[turnIndex].jailCount || 0) + 1;
-        nextPlayers[turnIndex] = { ...nextPlayers[turnIndex], position: JAIL_TILE_INDEX, skipTurns: nextJail, jailCount: nextJail, consecutiveDoubles: 0 };
+        const nextJail = (nextPlayers[rollerIdx].jailCount || 0) + 1;
+        nextPlayers[rollerIdx] = { ...nextPlayers[rollerIdx], position: JAIL_TILE_INDEX, skipTurns: nextJail, jailCount: nextJail, consecutiveDoubles: 0 };
         log += `🚓 Viatura levou para a Prisão (${nextJail} ${nextJail === 1 ? 'rodada' : 'rodadas'})!`;
         setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'sad', until: Date.now() + 2600 } }));
         setEventLog(`🚓 ${mover.name} foi pego pela viatura e está indo para a Prisão!`);
-        startPoliceEscort(turnIndex, newPos, () => {
+        startPoliceEscort(rollerIdx, newPos, () => {
           finalizeTurn(nextTiles, nextPlayers, log, [d1, d2], false);
         });
         return;
       } else if (landed.type === 'chance') {
         const card = drawChanceCard();
+        playersRef.current = nextPlayers;
         setPlayers(nextPlayers);
         setTiles(nextTiles);
         setPendingChanceCard({
-          playerIndex: turnIndex,
+          playerIndex: rollerIdx,
           card,
           revealed: mover.isCpu,
           boardPickPending: !mover.isCpu,
@@ -2722,9 +2761,10 @@ export default function BoardMonopoly3DGame({
       } else if (landed.type === 'property' || landed.type === 'company') {
         if (landed.ownerIndex === null || landed.ownerIndex === undefined) {
           if (!mover.isCpu && newMoney >= (landed.price || 0)) {
-            nextPlayers[turnIndex].money = newMoney;
+            nextPlayers[rollerIdx].money = newMoney;
+            playersRef.current = nextPlayers;
             setPlayers(nextPlayers);
-            setPendingBuyTile(landed);
+            setPendingBuyTile({ ...landed, buyerIndex: rollerIdx });
             setEventLog(`${log} Caiu em ${landed.name} ($${landed.price}). Deseja adquirir o Título de Posse?`);
             return;
           } else if (mover.isCpu && newMoney >= (landed.price || 0)) {
@@ -2732,16 +2772,16 @@ export default function BoardMonopoly3DGame({
             const cpuWantsToBuy = remainingAfterBuy >= 120 ? Math.random() < 0.78 : Math.random() < 0.45;
             if (cpuWantsToBuy) {
               newMoney -= landed.price || 0;
-              nextTiles[newPos] = { ...landed, ownerIndex: turnIndex, houses: 0 };
+              nextTiles[newPos] = { ...landed, ownerIndex: rollerIdx, houses: 0 };
               log += `Adquiriu ${landed.name} por $${landed.price}!`;
-              if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
+              if (rigsRef.current[rollerIdx]) triggerAvatarState(rigsRef.current[rollerIdx], 'celebrate', 1.1);
             } else {
               log += `Decidiu poupar saldo e não comprou ${landed.name}.`;
             }
           } else {
             log += `Caiu em ${landed.name} (sem saldo para comprar).`;
           }
-        } else if (landed.ownerIndex !== turnIndex) {
+        } else if (landed.ownerIndex !== rollerIdx) {
           const ownerPlayer = nextPlayers[landed.ownerIndex];
           if (ownerPlayer.skipTurns > 0) {
             log += `Caiu em ${landed.name}, mas ${ownerPlayer.name} está na Prisão e não recebe aluguel!`;
@@ -2787,16 +2827,17 @@ export default function BoardMonopoly3DGame({
           const bCost = getBuildCost(landed);
           if (curLevel < 5 && newMoney >= bCost) {
             if (!mover.isCpu) {
-              nextPlayers[turnIndex].money = newMoney;
+              nextPlayers[rollerIdx].money = newMoney;
+              playersRef.current = nextPlayers;
               setPlayers(nextPlayers);
-              setPendingUpgradeTile(landed);
+              setPendingUpgradeTile({ ...landed, buyerIndex: rollerIdx });
               setEventLog(`${log} Revisitou ${landed.name} (${getBuildingLabel(curLevel)}). Deseja construir ${getBuildingLabel(curLevel + 1)}?`);
               return;
             } else if (newMoney >= bCost + 240 && Math.random() < 0.55) {
               newMoney -= bCost;
               nextTiles[newPos] = { ...landed, houses: curLevel + 1 };
               log += `Expandiu ${landed.name} para ${getBuildingLabel(curLevel + 1)} (-${bCost})!`;
-              if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.1);
+              if (rigsRef.current[rollerIdx]) triggerAvatarState(rigsRef.current[rollerIdx], 'celebrate', 1.1);
             }
           } else if (curLevel === 0) {
             log += `Visitou sua própria propriedade (${landed.name} - ${getBuildingLabel(curLevel)}).`;
@@ -2804,8 +2845,8 @@ export default function BoardMonopoly3DGame({
         }
       }
 
-      nextPlayers[turnIndex] = {
-        ...nextPlayers[turnIndex],
+      nextPlayers[rollerIdx] = {
+        ...nextPlayers[rollerIdx],
         money: newMoney,
       };
 
@@ -2816,16 +2857,17 @@ export default function BoardMonopoly3DGame({
     if (activePlayer.skipTurns > 0) {
       scheduleGameTimer(() => {
         if (!isDoubles && activePlayer.skipTurns > 1) {
+          rollingRef.current = false;
           setRolling(false);
           const updated = playersRef.current.map((p, idx) =>
-            idx === turnIndex ? { ...p, skipTurns: p.skipTurns - 1, consecutiveDoubles: 0 } : p
+            idx === rollerIdx ? { ...p, skipTurns: p.skipTurns - 1, consecutiveDoubles: 0 } : p
           );
           finalizeTurn(tilesRef.current, updated, `${activePlayer.name} tirou ${d1}+${d2} (não deu dupla) e continua na Prisão.`, [d1, d2]);
           return;
         }
         // Saiu por dupla OU cumpriu a pena na prisão (sem pagar fiança!)
         const freedPlayers = playersRef.current.map((p, idx) =>
-          idx === turnIndex ? { ...p, skipTurns: 0, consecutiveDoubles: 0 } : p
+          idx === rollerIdx ? { ...p, skipTurns: 0, consecutiveDoubles: 0 } : p
         );
         const prefix = isDoubles
           ? `🎉 ${activePlayer.name} tirou dupla (${d1}+${d2}) e saiu da Prisão`
@@ -2837,13 +2879,13 @@ export default function BoardMonopoly3DGame({
           const tileIdx = (activePlayer.position + s) % tilesRef.current.length;
           const tp = getTileWorldPos(tileIdx);
           steps.push({
-            target: new THREE.Vector3(tp.x + pawnOffsets[turnIndex][0], 0.1, tp.z + pawnOffsets[turnIndex][1]),
+            target: new THREE.Vector3(tp.x + pawnOffsets[rollerIdx][0], 0.1, tp.z + pawnOffsets[rollerIdx][1]),
             onReach: tileIdx === 0 ? creditPassStartNow : undefined,
           });
         }
         playersRef.current = freedPlayers;
         setPlayers(freedPlayers);
-        hopQueuesRef.current[turnIndex].push(...steps);
+        hopQueuesRef.current[rollerIdx].push(...steps);
         scheduleGameTimer(() => {
           resolveLandingOnTile(activePlayer.position, playersRef.current, prefix, 0, false);
         }, total * 335 + 280);
@@ -2855,14 +2897,15 @@ export default function BoardMonopoly3DGame({
     const nextDoublesCount = isDoubles ? (activePlayer.consecutiveDoubles || 0) + 1 : 0;
     if (nextDoublesCount >= 3) {
       scheduleGameTimer(() => {
+        rollingRef.current = false;
         setRolling(false);
         const updated = playersRef.current.map((p, idx) => {
-          if (idx !== turnIndex) return p;
+          if (idx !== rollerIdx) return p;
           const nextJail = (p.jailCount || 0) + 1;
           return { ...p, position: JAIL_TILE_INDEX, skipTurns: nextJail, jailCount: nextJail, consecutiveDoubles: 0 };
         });
         setEventLog(`🚓 ${activePlayer.name} tirou 3 duplas seguidas e foi escoltado pela viatura até a Prisão!`);
-        startPoliceEscort(turnIndex, activePlayer.position, () => {
+        startPoliceEscort(rollerIdx, activePlayer.position, () => {
           finalizeTurn(tilesRef.current, updated, `🚨 ${activePlayer.name} tirou 3 duplas seguidas (${d1}+${d2}) e foi para a Prisão!`, [d1, d2]);
         });
       }, 1550);
@@ -2879,11 +2922,11 @@ export default function BoardMonopoly3DGame({
         const tileIdx = (oldPos + s) % tilesRef.current.length;
         const tp = getTileWorldPos(tileIdx);
         steps.push({
-          target: new THREE.Vector3(tp.x + pawnOffsets[turnIndex][0], 0.1, tp.z + pawnOffsets[turnIndex][1]),
+          target: new THREE.Vector3(tp.x + pawnOffsets[rollerIdx][0], 0.1, tp.z + pawnOffsets[rollerIdx][1]),
           onReach: tileIdx === 0 ? creditPassStartNow : undefined,
         });
       }
-      hopQueuesRef.current[turnIndex].push(...steps);
+      hopQueuesRef.current[rollerIdx].push(...steps);
     }, 1550);
 
     scheduleGameTimer(() => {
@@ -2988,16 +3031,20 @@ export default function BoardMonopoly3DGame({
 
   const handleBuyProperty = (buy: boolean) => {
     if (!pendingBuyTile) return;
-    const active = players[turnIndex];
-    let nextTiles = [...tiles];
-    let nextPlayers = [...players];
+    const buyerIdx = pendingBuyTile.buyerIndex ?? turnIndex;
+    const curPlayers = playersRef.current;
+    const curTiles = tilesRef.current;
+    const active = curPlayers[buyerIdx];
+    if (!active) return;
+    let nextTiles = [...curTiles];
+    let nextPlayers = [...curPlayers];
     let log = '';
 
     if (buy && active.money >= (pendingBuyTile.price || 0)) {
-      nextPlayers[turnIndex] = { ...active, money: active.money - (pendingBuyTile.price || 0) };
-      nextTiles[pendingBuyTile.index] = { ...pendingBuyTile, ownerIndex: turnIndex, houses: 0 };
+      nextPlayers[buyerIdx] = { ...active, money: active.money - (pendingBuyTile.price || 0) };
+      nextTiles[pendingBuyTile.index] = { ...curTiles[pendingBuyTile.index], ownerIndex: buyerIdx, houses: 0 };
       log = `${active.name} comprou o terreno ${pendingBuyTile.name} por ${pendingBuyTile.price} moedas!`;
-      if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.2);
+      if (rigsRef.current[buyerIdx]) triggerAvatarState(rigsRef.current[buyerIdx], 'celebrate', 1.2);
     } else {
       log = `${active.name} decidiu não comprar ${pendingBuyTile.name}.`;
     }
@@ -3009,16 +3056,20 @@ export default function BoardMonopoly3DGame({
 
   const handleUpgradeProperty = (build: boolean) => {
     if (!pendingUpgradeTile) return;
-    const active = players[turnIndex];
+    const ownerIdx = pendingUpgradeTile.buyerIndex ?? turnIndex;
+    const curPlayers = playersRef.current;
+    const curTiles = tilesRef.current;
+    const active = curPlayers[ownerIdx];
+    if (!active) return;
     const cost = getBuildCost(pendingUpgradeTile);
     const curLevel = pendingUpgradeTile.houses || 0;
-    let nextTiles = [...tiles];
-    let nextPlayers = [...players];
+    let nextTiles = [...curTiles];
+    let nextPlayers = [...curPlayers];
     let log = '';
 
     if (build && curLevel < 5 && active.money >= cost) {
-      nextPlayers[turnIndex] = { ...active, money: active.money - cost };
-      nextTiles[pendingUpgradeTile.index] = { ...pendingUpgradeTile, houses: curLevel + 1 };
+      nextPlayers[ownerIdx] = { ...active, money: active.money - cost };
+      nextTiles[pendingUpgradeTile.index] = { ...curTiles[pendingUpgradeTile.index], houses: curLevel + 1 };
       log = `${active.name} construiu ${getBuildingLabel(curLevel + 1)} em ${pendingUpgradeTile.name} (-${cost} moedas)!`;
       if (rigsRef.current[turnIndex]) triggerAvatarState(rigsRef.current[turnIndex], 'celebrate', 1.2);
     } else {
@@ -3445,7 +3496,7 @@ export default function BoardMonopoly3DGame({
       }
       return;
     }
-    if (isMyTurn) {
+    if (isMyTurn && !rollingRef.current && !escortAnimRef.current) {
       handleRollDice();
     }
   };
@@ -3468,7 +3519,7 @@ export default function BoardMonopoly3DGame({
     window.addEventListener('pointerdown', resetAfk);
     window.addEventListener('keydown', resetAfk);
     const iv = window.setInterval(() => {
-      if (gameSpeedRef.current === 0) return;
+      if (gameSpeedRef.current === 0 || rollingRef.current || escortAnimRef.current) return;
       setAfkSeconds(prev => {
         const next = prev + 1;
         if (next >= 20 && next < 30) {

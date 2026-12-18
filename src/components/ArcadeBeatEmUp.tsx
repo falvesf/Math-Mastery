@@ -9,6 +9,7 @@ import { DRACOLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/
 import { WalkingAnimation, PlayerObject } from 'skinview3d';
 import { ChevronLeft, Heart, Shield, Swords, Coins, Sparkles, RotateCcw, Trophy, Zap, Users, Copy, Check } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { setPlayingActivity } from '../lib/onlinePresence';
 import { getSafeUrl } from '../lib/utils';
 import { fetchModelsByCategory, fetchActiveCoin, isImageUrl } from '../lib/model3d';
 import { loadGlobalItemTransforms } from '../lib/itemTransforms';
@@ -479,7 +480,8 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
   const [coopRoomCode, setCoopRoomCode] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
     const sp = new URLSearchParams(window.location.search);
-    return (sp.get('sala') || sp.get('room') || '').trim().toUpperCase().slice(0, 8);
+    const fromUrl = (sp.get('sala') || sp.get('room') || '').trim().toUpperCase().slice(0, 8);
+    return fromUrl || Math.random().toString(36).slice(2, 8).toUpperCase();
   });
   const [showCoopModal, setShowCoopModal] = useState(false);
   const [coopJoinInput, setCoopJoinInput] = useState('');
@@ -537,6 +539,23 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
   const kickQueuedRef = useRef(false);
   const specialQueuedRef = useRef(false);
   const jumpQueuedRef = useRef(false);
+
+  useEffect(() => {
+    if (!coopRoomCode) return;
+    const stageObj = CAMPAIGN_ORDER.find(s => s.id === stageId);
+    const stageTitle = stageObj?.label || stageId;
+    setPlayingActivity({
+      mode: 'arcade',
+      label: `Arcade Fight - ${stageTitle}`,
+      sessionId: coopRoomCode,
+      joinable: true,
+      maxPlayers: 4,
+      currentPlayers: Math.min(4, 1 + coopPeers.length),
+    });
+    return () => {
+      setPlayingActivity(null);
+    };
+  }, [coopRoomCode, stageId, coopPeers.length]);
 
   useEffect(() => {
     if (!goArrow) {
