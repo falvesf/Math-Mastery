@@ -1184,6 +1184,31 @@ export default function BoardMonopoly3DGame({
   } | null>(null);
   const pendingChanceCardRef = useRef(pendingChanceCard);
   pendingChanceCardRef.current = pendingChanceCard;
+  const [chanceAutoCloseSec, setChanceAutoCloseSec] = useState(6);
+  const applyPendingChanceCardRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const activeHumanReveal =
+      Boolean(pendingChanceCard) &&
+      !pendingChanceCard!.boardPickPending &&
+      pendingChanceCard!.revealed &&
+      !players[pendingChanceCard!.playerIndex]?.isCpu;
+    if (!activeHumanReveal) {
+      setChanceAutoCloseSec(6);
+      return;
+    }
+    setChanceAutoCloseSec(6);
+    const iv = window.setInterval(() => {
+      if (gameSpeedRef.current === 0) return;
+      setChanceAutoCloseSec(prev => {
+        if (prev <= 1) {
+          window.setTimeout(() => applyPendingChanceCardRef.current(), 0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(iv);
+  }, [pendingChanceCard, players]);
   const tilesRef = useRef(tiles);
   tilesRef.current = tiles;
   const playersRef = useRef(players);
@@ -1637,7 +1662,7 @@ export default function BoardMonopoly3DGame({
 
   const ambulanceAnimRef = useRef<{
     playerIdx: number;
-    phase: 'kneel_cry' | 'collapse' | 'to_player' | 'to_start';
+    phase: 'kneel_cry' | 'collapse' | 'to_player' | 'to_start' | 'mourn_pause' | 'mourn_headshake' | 'turn_clockwise';
     timer: number;
     waypoints: THREE.Vector3[];
     toStartWaypoints: THREE.Vector3[];
@@ -2172,6 +2197,24 @@ export default function BoardMonopoly3DGame({
       const amb = ambulanceAnimRef.current;
       if (amb) {
         const wRig = rigsRef.current[amb.playerIdx];
+        const lerpYaw = (cur: number, target: number, alpha: number) => {
+          const diff = ((target - cur + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+          return cur + diff * Math.min(1, alpha);
+        };
+        const lookAtTarget = (targetPos: THREE.Vector3, alpha: number) => {
+          playersRef.current.forEach((sp, sIdx) => {
+            if (sp.bankrupt || sIdx === amb.playerIdx) return;
+            const sRig = rigsRef.current[sIdx];
+            if (!sRig) return;
+            const dx = targetPos.x - sRig.group.position.x;
+            const dz = targetPos.z - sRig.group.position.z;
+            if (Math.hypot(dx, dz) > 0.05) {
+              const targetYaw = Math.atan2(dx, dz);
+              sRig.group.rotation.y = lerpYaw(sRig.group.rotation.y, targetYaw, alpha);
+            }
+          });
+        };
+
         amb.timer += rawDt;
         if (amb.phase === 'kneel_cry') {
           if (wRig) {
@@ -2184,6 +2227,7 @@ export default function BoardMonopoly3DGame({
             }
             if (wRig.leftArm) wRig.leftArm.rotation.x = -p * 1.1;
             if (wRig.rightArm) wRig.rightArm.rotation.x = -p * 1.1;
+            lookAtTarget(wRig.group.position, rawDt * 4.5);
           }
           if (amb.timer >= 2.4) {
             amb.phase = 'collapse';
@@ -2195,6 +2239,7 @@ export default function BoardMonopoly3DGame({
             wRig.group.rotation.x = -p * (Math.PI / 2);
             wRig.group.position.y = 0.22;
             if (wRig.head) wRig.head.rotation.set(0, 0, 0);
+            lookAtTarget(wRig.group.position, rawDt * 4.5);
           }
           if (amb.timer >= 1.25) {
             const { amb: ambObj, lightA, lightB } = buildAmbulance3D();
@@ -2219,6 +2264,8 @@ export default function BoardMonopoly3DGame({
             const blink = Math.sin(clock.elapsedTime * 20) > 0;
             if (amb.lightA) (amb.lightA.material as THREE.MeshStandardMaterial).emissiveIntensity = blink ? 2.5 : 0.2;
             if (amb.lightB) (amb.lightB.material as THREE.MeshStandardMaterial).emissiveIntensity = blink ? 0.2 : 2.5;
+            // Todos os sobreviventes acompanham a ambulância com os olhos em silêncio
+            lookAtTarget(amb.ambGroup.position, rawDt * 7);
           }
           if (amb.segIdx >= pts.length - 1) {
             if (amb.phase === 'to_player') {
@@ -2228,20 +2275,6 @@ export default function BoardMonopoly3DGame({
                 if (wRig.head) wRig.head.rotation.set(0, 0, 0);
                 if (wRig.leftArm) wRig.leftArm.rotation.x = 0;
                 if (wRig.rightArm) wRig.rightArm.rotation.x = 0;
-              }
-              // Os sobreviventes lamentam quando a ambulância chega para recolher o falido
-              const mournUpdates: Record<string, { mood: 'happy' | 'sad'; until: number }> = {};
-              const untilMs = Date.now() + 2800;
-              playersRef.current.forEach((sp, sIdx) => {
-                if (!sp.bankrupt && sIdx !== amb.playerIdx) {
-                  mournUpdates[sp.id] = { mood: 'sad', until: untilMs };
-                  if (rigsRef.current[sIdx]) {
-                    triggerAvatarState(rigsRef.current[sIdx], 'stunned', 2.4);
-                  }
-                }
-              });
-              if (Object.keys(mournUpdates).length > 0) {
-                setPlayerMoods(prev => ({ ...prev, ...mournUpdates }));
               }
               amb.segIdx = 0;
               amb.segElapsed = 0;
@@ -2253,14 +2286,13 @@ export default function BoardMonopoly3DGame({
                   if (obj.geometry) obj.geometry.dispose?.();
                   if (obj.material) obj.material.dispose?.();
                 });
+                amb.ambGroup = undefined;
               }
               amb.stopSiren?.();
-              ambulanceAnimRef.current = null;
-              if (pendingWinnerCelebrationRef.current) {
-                const champ = pendingWinnerCelebrationRef.current;
-                pendingWinnerCelebrationRef.current = null;
-                beginWinnerCelebration(champ);
-              }
+              amb.stopSiren = undefined;
+              // Pausa em silêncio olhando o ponto onde a ambulância saiu do mapa
+              amb.phase = 'mourn_pause';
+              amb.timer = 0;
             }
           } else if (amb.ambGroup) {
             const pA = pts[amb.segIdx];
@@ -2271,6 +2303,49 @@ export default function BoardMonopoly3DGame({
             const dz = pB.z - pA.z;
             if (Math.hypot(dx, dz) > 0.01) {
               amb.ambGroup.rotation.y = Math.atan2(dx, dz);
+            }
+          }
+        } else if (amb.phase === 'mourn_pause') {
+          if (amb.timer >= 1.4) {
+            // Após o silêncio, lamentam cabisbaixos balançando a cabeça de um lado para o outro
+            const mournUpdates: Record<string, { mood: 'happy' | 'sad'; until: number }> = {};
+            const untilMs = Date.now() + 2800;
+            playersRef.current.forEach((sp, sIdx) => {
+              if (!sp.bankrupt && sIdx !== amb.playerIdx) {
+                mournUpdates[sp.id] = { mood: 'sad', until: untilMs };
+                if (rigsRef.current[sIdx]) {
+                  triggerAvatarState(rigsRef.current[sIdx], 'mourn', 2.5);
+                }
+              }
+            });
+            if (Object.keys(mournUpdates).length > 0) {
+              setPlayerMoods(prev => ({ ...prev, ...mournUpdates }));
+            }
+            amb.phase = 'mourn_headshake';
+            amb.timer = 0;
+          }
+        } else if (amb.phase === 'mourn_headshake') {
+          if (amb.timer >= 2.6) {
+            amb.phase = 'turn_clockwise';
+            amb.timer = 0;
+          }
+        } else if (amb.phase === 'turn_clockwise') {
+          const totalTiles = tilesRef.current.length || 32;
+          playersRef.current.forEach((sp, sIdx) => {
+            if (sp.bankrupt || sIdx === amb.playerIdx) return;
+            const sRig = rigsRef.current[sIdx];
+            if (!sRig) return;
+            const curPos = getTileWorldPos(sp.position);
+            const nextPos = getTileWorldPos((sp.position + 1) % totalTiles);
+            const cwYaw = Math.atan2(nextPos.x - curPos.x, nextPos.z - curPos.z);
+            sRig.group.rotation.y = lerpYaw(sRig.group.rotation.y, cwYaw, rawDt * 8);
+          });
+          if (amb.timer >= 0.65) {
+            ambulanceAnimRef.current = null;
+            if (pendingWinnerCelebrationRef.current) {
+              const champ = pendingWinnerCelebrationRef.current;
+              pendingWinnerCelebrationRef.current = null;
+              beginWinnerCelebration(champ);
             }
           }
         }
@@ -3789,6 +3864,8 @@ export default function BoardMonopoly3DGame({
     };
   }, [waitingForHumanDecision]);
 
+  applyPendingChanceCardRef.current = applyPendingChanceCard;
+
   return (
     <div style={{ position: 'relative', width: '100%', height: '100vh', background: 'var(--bg-dark)', color: 'var(--text-primary)', overflow: 'hidden' }}>
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
@@ -4482,7 +4559,7 @@ export default function BoardMonopoly3DGame({
                     className="login-btn"
                     style={{ width: '100%', padding: '0.75rem', background: lucky ? '#22c55e' : '#ef4444', color: lucky ? '#000' : '#fff', fontWeight: 800, border: 'none' }}
                   >
-                    Aplicar Efeito
+                    Ok ({chanceAutoCloseSec}s)
                   </button>
                 )}
               </>

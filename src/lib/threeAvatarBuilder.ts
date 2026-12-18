@@ -30,7 +30,7 @@ export interface ThreeAvatarRig {
   rightLeg?: THREE.Object3D;
   handAnchor: THREE.Group;
   stunStars: THREE.Group;
-  state: 'idle' | 'celebrate' | 'stunned' | 'walk' | 'dead' | 'sleep' | 'impatient' | 'play' | 'watch';
+  state: 'idle' | 'celebrate' | 'stunned' | 'mourn' | 'walk' | 'dead' | 'sleep' | 'impatient' | 'play' | 'watch';
   stateTimer: number;
   basePosition: THREE.Vector3;
 }
@@ -446,7 +446,7 @@ export async function loadMonsterRig(monster: MonsterPresetInfo, targetHeight = 
 
 export function triggerAvatarState(
   rig: ThreeAvatarRig,
-  state: 'celebrate' | 'stunned' | 'dead' | 'sleep' | 'impatient' | 'play' | 'watch',
+  state: 'celebrate' | 'stunned' | 'mourn' | 'dead' | 'sleep' | 'impatient' | 'play' | 'watch',
   durationSec = 1.4
 ) {
   rig.state = state;
@@ -589,6 +589,19 @@ export function updateAvatarRigAnimation(rig: ThreeAvatarRig, dt: number, elapse
       rig.head.rotation.x = 0.25;
     }
     rig.stunStars.rotation.y = elapsed * 5.5;
+  } else if (rig.state === 'mourn') {
+    // Lamento solene de falência: cabisbaixo, balançando a cabeça devagar de um lado para o outro em silêncio
+    rig.group.position.x = rig.basePosition.x;
+    rig.group.position.y = rig.basePosition.y;
+    if (rig.leftLeg) rig.leftLeg.rotation.x = 0;
+    if (rig.rightLeg) rig.rightLeg.rotation.x = 0;
+    if (rig.leftArm) { rig.leftArm.rotation.x = 0.16; rig.leftArm.rotation.z = -0.06; }
+    if (rig.rightArm) { rig.rightArm.rotation.x = 0.16; rig.rightArm.rotation.z = 0.06; }
+    if (rig.head) {
+      rig.head.rotation.x = 0.48;
+      rig.head.rotation.y = Math.sin(elapsed * 3.6) * 0.34;
+      rig.head.rotation.z = Math.sin(elapsed * 3.6) * 0.06;
+    }
   } else if (rig.state === 'walk') {
     const swing = Math.sin(elapsed * 12) * 0.65;
     if (rig.leftLeg) rig.leftLeg.rotation.x = swing;
