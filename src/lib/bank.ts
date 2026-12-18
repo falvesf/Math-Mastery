@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 import { DEFAULT_RANKS, getRankForXp, RANKS } from './ranks';
 
-export type BankTxType = 'deposit' | 'withdraw' | 'invest' | 'redeem' | 'fee' | 'year_rollover';
+export type BankTxType = 'deposit' | 'withdraw' | 'invest' | 'redeem' | 'fee' | 'year_rollover' | 'cashback' | 'crypto_buy' | 'crypto_sell' | 'crypto_mine';
 
 export interface BankTransaction {
   id: string;
@@ -21,6 +21,14 @@ export interface BankInvestment {
   investedAt: string;
 }
 
+export interface CryptoBlockRecord {
+  blockNumber: number;
+  hash: string;
+  nonce: number;
+  rewardMtc: number;
+  minedAt: string;
+}
+
 export interface BankAccount {
   studentId: string;
   tenantId: string;
@@ -31,6 +39,9 @@ export interface BankAccount {
   lastMaintenanceAt: string | null;
   investments: BankInvestment[];
   transactions: BankTransaction[];
+  cryptoBalance?: number;
+  cryptoMinedToday?: { date: string; count: number };
+  cryptoBlocks?: CryptoBlockRecord[];
   updatedAt: string;
 }
 
@@ -46,10 +57,144 @@ export interface MarketFundSnapshot {
   color: string;
 }
 
-export const BANK_DEPOSIT_FEE_RATE = 0.02; // 2%
-export const BANK_WITHDRAW_FEE_RATE = 0.03; // 3%
-export const BANK_MAINTENANCE_FEE_RATE = 0.015; // 1.5% por semana após ativação
+export const BANK_DEPOSIT_FEE_RATE = 0.02; // 2% (padrão Essencial)
+export const BANK_WITHDRAW_FEE_RATE = 0.03; // 3% (padrão Essencial)
+export const BANK_MAINTENANCE_FEE_RATE = 0.015; // 1.5% por semana (padrão Essencial)
 const MAINTENANCE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface BankAccountTier {
+  id: 'essencial' | 'vantagem' | 'prime' | 'prestige' | 'black';
+  accountName: string;
+  cardTitle: string;
+  minTotal: number;
+  depositFeeRate: number;
+  withdrawFeeRate: number;
+  maintenanceFeeRate: number;
+  investProfitBonusRate: number;
+  storeDiscountRate: number;
+  cashbackRate: number;
+  extraInventorySlots: number;
+  gradient: string;
+  borderColor: string;
+  accentColor: string;
+  labelColor: string;
+  badgeBg: string;
+}
+
+export const BANK_ACCOUNT_TIERS: BankAccountTier[] = [
+  {
+    id: 'essencial',
+    accountName: 'Conta Essencial',
+    cardTitle: 'CARTÃO CLÁSSICO • MATH MASTERY',
+    minTotal: 0,
+    depositFeeRate: 0.02,
+    withdrawFeeRate: 0.03,
+    maintenanceFeeRate: 0.015,
+    investProfitBonusRate: 0,
+    storeDiscountRate: 0,
+    cashbackRate: 0,
+    extraInventorySlots: 0,
+    gradient: 'linear-gradient(135deg, #1e293b 0%, #0f172a 70%, #020617 100%)',
+    borderColor: 'rgba(148, 163, 184, 0.45)',
+    accentColor: '#e2e8f0',
+    labelColor: '#94a3b8',
+    badgeBg: 'rgba(148, 163, 184, 0.16)',
+  },
+  {
+    id: 'vantagem',
+    accountName: 'Conta Vantagem',
+    cardTitle: 'CARTÃO PRATA • MATH MASTERY',
+    minTotal: 5000,
+    depositFeeRate: 0.015,
+    withdrawFeeRate: 0.025,
+    maintenanceFeeRate: 0.01,
+    investProfitBonusRate: 0.05,
+    storeDiscountRate: 0.02,
+    cashbackRate: 0.01,
+    extraInventorySlots: 1,
+    gradient: 'linear-gradient(135deg, #475569 0%, #1e293b 65%, #0f172a 100%)',
+    borderColor: 'rgba(226, 232, 240, 0.65)',
+    accentColor: '#f8fafc',
+    labelColor: '#cbd5e1',
+    badgeBg: 'rgba(226, 232, 240, 0.18)',
+  },
+  {
+    id: 'prime',
+    accountName: 'Conta Prime',
+    cardTitle: 'CARTÃO OURO • MATH MASTERY',
+    minTotal: 15000,
+    depositFeeRate: 0.01,
+    withdrawFeeRate: 0.02,
+    maintenanceFeeRate: 0.0075,
+    investProfitBonusRate: 0.1,
+    storeDiscountRate: 0.04,
+    cashbackRate: 0.02,
+    extraInventorySlots: 2,
+    gradient: 'linear-gradient(135deg, #064e3b 0%, #022c22 65%, #1e293b 100%)',
+    borderColor: 'rgba(251, 191, 36, 0.65)',
+    accentColor: '#fbbf24',
+    labelColor: '#a7f3d0',
+    badgeBg: 'rgba(251, 191, 36, 0.18)',
+  },
+  {
+    id: 'prestige',
+    accountName: 'Conta Prestige',
+    cardTitle: 'CARTÃO PLATINA • MATH MASTERY',
+    minTotal: 35000,
+    depositFeeRate: 0.005,
+    withdrawFeeRate: 0.01,
+    maintenanceFeeRate: 0.004,
+    investProfitBonusRate: 0.15,
+    storeDiscountRate: 0.06,
+    cashbackRate: 0.035,
+    extraInventorySlots: 3,
+    gradient: 'linear-gradient(135deg, #1e3a8a 0%, #0f172a 65%, #082f49 100%)',
+    borderColor: 'rgba(125, 211, 252, 0.72)',
+    accentColor: '#7dd3fc',
+    labelColor: '#bae6fd',
+    badgeBg: 'rgba(56, 189, 248, 0.18)',
+  },
+  {
+    id: 'black',
+    accountName: 'Conta Private',
+    cardTitle: 'CARTÃO BLACK • MATH MASTERY',
+    minTotal: 75000,
+    depositFeeRate: 0,
+    withdrawFeeRate: 0.005,
+    maintenanceFeeRate: 0,
+    investProfitBonusRate: 0.25,
+    storeDiscountRate: 0.1,
+    cashbackRate: 0.05,
+    extraInventorySlots: 5,
+    gradient: 'linear-gradient(135deg, #18181b 0%, #09090b 65%, #27272a 100%)',
+    borderColor: 'rgba(245, 158, 11, 0.8)',
+    accentColor: '#fef08a',
+    labelColor: '#fcd34d',
+    badgeBg: 'rgba(245, 158, 11, 0.2)',
+  },
+];
+
+export function getBankAccountTotalValue(acc: Pick<BankAccount, 'balance' | 'investments'>, liveInvestedValue?: number): number {
+  const invested =
+    typeof liveInvestedValue === 'number'
+      ? liveInvestedValue
+      : (acc.investments || []).reduce((sum, inv) => sum + (inv.principal || 0), 0);
+  return Math.max(0, (acc.balance || 0) + invested);
+}
+
+export function getBankTierByTotal(totalInBank: number): BankAccountTier {
+  let chosen = BANK_ACCOUNT_TIERS[0];
+  for (const tier of BANK_ACCOUNT_TIERS) {
+    if (totalInBank >= tier.minTotal) chosen = tier;
+  }
+  return chosen;
+}
+
+export function getNextBankTier(currentTierId: BankAccountTier['id']): BankAccountTier | null {
+  const idx = BANK_ACCOUNT_TIERS.findIndex(t => t.id === currentTierId);
+  if (idx < 0 || idx >= BANK_ACCOUNT_TIERS.length - 1) return null;
+  return BANK_ACCOUNT_TIERS[idx + 1];
+}
 
 export function isBankUnlockedForStudent(xp: number, classId?: string): boolean {
   const rankList = RANKS.length > 0 ? RANKS : DEFAULT_RANKS;
@@ -120,8 +265,9 @@ export async function loadBankAccount(studentId: string, tenantId: string): Prom
       // Aplica taxa de manutenção semanal SOMENTE se já estiver ativa (aluno já movimentou/acessou o banco)
       if (acc.maintenanceActive && acc.balance > 0) {
         const lastMs = acc.lastMaintenanceAt ? new Date(acc.lastMaintenanceAt).getTime() : 0;
-        if (lastMs > 0 && Date.now() - lastMs >= MAINTENANCE_INTERVAL_MS) {
-          const fee = Math.max(1, Math.round(acc.balance * BANK_MAINTENANCE_FEE_RATE));
+        const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+        if (lastMs > 0 && Date.now() - lastMs >= MAINTENANCE_INTERVAL_MS && tier.maintenanceFeeRate > 0) {
+          const fee = Math.max(1, Math.round(acc.balance * tier.maintenanceFeeRate));
           const appliedFee = Math.min(acc.balance, fee);
           acc = {
             ...acc,
@@ -132,10 +278,13 @@ export async function loadBankAccount(studentId: string, tenantId: string): Prom
               type: 'fee',
               amount: -appliedFee,
               fee: appliedFee,
-              description: 'Taxa de manutenção semanal da conta',
+              description: `Taxa de manutenção semanal (${tier.accountName})`,
               createdAt: new Date().toISOString(),
             }),
           };
+          await saveBankAccount(acc);
+        } else if (lastMs > 0 && Date.now() - lastMs >= MAINTENANCE_INTERVAL_MS && tier.maintenanceFeeRate === 0) {
+          acc = { ...acc, lastMaintenanceAt: new Date().toISOString() };
           await saveBankAccount(acc);
         }
       }
@@ -306,14 +455,15 @@ export async function depositToBank(
   const walletCoins = Number(userRow.coins || 0);
   if (amount > walletCoins) return { ok: false, message: 'Saldo insuficiente na carteira.' };
 
-  const fee = amount >= 10 ? Math.max(1, Math.round(amount * BANK_DEPOSIT_FEE_RATE)) : 0;
+  const acc = await loadBankAccount(studentId, tenantId);
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  const fee = amount >= 10 && tier.depositFeeRate > 0 ? Math.max(1, Math.round(amount * tier.depositFeeRate)) : 0;
   const netCredit = amount - fee;
 
   const newWalletCoins = walletCoins - amount;
   const { error: updErr } = await supabase.from('users').update({ coins: newWalletCoins }).eq('id', studentId);
   if (updErr) return { ok: false, message: 'Erro ao debitar moedas da carteira.' };
 
-  const acc = await loadBankAccount(studentId, tenantId);
   const next: BankAccount = {
     ...acc,
     balance: acc.balance + netCredit,
@@ -349,7 +499,8 @@ export async function withdrawFromBank(
   const acc = await loadBankAccount(studentId, tenantId);
   if (amount > acc.balance) return { ok: false, message: 'Saldo insuficiente na conta bancária.' };
 
-  const fee = amount >= 10 ? Math.max(1, Math.round(amount * BANK_WITHDRAW_FEE_RATE)) : 0;
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  const fee = amount >= 10 && tier.withdrawFeeRate > 0 ? Math.max(1, Math.round(amount * tier.withdrawFeeRate)) : 0;
   const netToWallet = Math.max(1, amount - fee);
 
   const { data: userRow, error } = await supabase.from('users').select('coins').eq('id', studentId).single();
@@ -434,7 +585,11 @@ export async function redeemFromFund(
   const inv = acc.investments.find(i => i.id === investmentId);
   if (!inv) return { ok: false, message: 'Aplicação não encontrada.' };
 
-  const currentVal = calculateInvestmentCurrentValue(inv, market);
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  const baseVal = calculateInvestmentCurrentValue(inv, market);
+  const rawProfit = baseVal - inv.principal;
+  const bonusProfit = rawProfit > 0 && tier.investProfitBonusRate > 0 ? Math.round(rawProfit * tier.investProfitBonusRate) : 0;
+  const currentVal = baseVal + bonusProfit;
   const profit = currentVal - inv.principal;
 
   const next: BankAccount = {
@@ -446,7 +601,7 @@ export async function redeemFromFund(
       type: 'redeem',
       amount: currentVal,
       fee: 0,
-      description: `Resgate de ${inv.fundName} (${profit >= 0 ? `+${profit}` : profit} de resultado)`,
+      description: `Resgate de ${inv.fundName} (${profit >= 0 ? `+${profit}` : profit} de resultado${bonusProfit > 0 ? `, bônus ${tier.accountName} +${bonusProfit}` : ''})`,
       createdAt: new Date().toISOString(),
     }),
   };
@@ -454,7 +609,239 @@ export async function redeemFromFund(
   await saveBankAccount(next);
   return {
     ok: true,
-    message: `Resgatado ${currentVal} moedas de ${inv.fundName}! (${profit >= 0 ? `Lucro de +${profit}` : `Variação de ${profit}`})`,
+    message: `Resgatado ${currentVal} moedas de ${inv.fundName}! (${profit >= 0 ? `Lucro de +${profit}` : `Variação de ${profit}`}${bonusProfit > 0 ? ` • Bônus ${tier.accountName}: +${bonusProfit}` : ''})`,
     account: next,
   };
+}
+
+export const CRYPTO_MIN_TIER_ID: BankAccountTier['id'] = 'prime';
+export const CRYPTO_DAILY_BLOCK_LIMIT = 12;
+
+export function isCryptoUnlockedForTier(tier: BankAccountTier): boolean {
+  return ['prime', 'prestige', 'black'].includes(tier.id);
+}
+
+export interface CryptoCandle {
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+export interface CryptoMarketSnapshot {
+  symbol: string;
+  name: string;
+  currentPrice: number;
+  changePct: number;
+  high24: number;
+  low24: number;
+  history: number[];
+  candles: CryptoCandle[];
+  difficultyLabel: string;
+}
+
+export function getCryptoMarketSnapshot(nowMs = Date.now()): CryptoMarketSnapshot {
+  const bucket = Math.floor(nowMs / (2 * 60 * 1000)); // Atualiza a cada 2 minutos
+  const history: number[] = [];
+  const candles: CryptoCandle[] = [];
+  let price = 210;
+
+  for (let i = 23; i >= 0; i--) {
+    const b = bucket - i;
+    const wave1 = pseudoWave(7.7, b) * 2 - 1;
+    const wave2 = Math.sin(b * 0.45) * 0.035;
+    const deltaPct = wave1 * 0.065 + wave2;
+    const open = price;
+    price = Math.max(85, Math.min(480, Number((price * (1 + deltaPct)).toFixed(2))));
+    history.push(price);
+    if (i < 12) {
+      const wickUp = 1 + pseudoWave(9.1, b) * 0.03;
+      const wickDown = 1 - pseudoWave(3.4, b) * 0.03;
+      candles.push({
+        open,
+        close: price,
+        high: Number((Math.max(open, price) * wickUp).toFixed(2)),
+        low: Number((Math.min(open, price) * wickDown).toFixed(2)),
+      });
+    }
+  }
+
+  const currentPrice = history[history.length - 1];
+  const prevPrice = history[history.length - 2] || currentPrice;
+  const changePct = Number((((currentPrice - prevPrice) / prevPrice) * 100).toFixed(2));
+  const high24 = Math.max(...history);
+  const low24 = Math.min(...history);
+
+  return {
+    symbol: 'MTC',
+    name: 'MathCoin',
+    currentPrice,
+    changePct,
+    high24,
+    low24,
+    history,
+    candles,
+    difficultyLabel: currentPrice > 280 ? 'Alta (Dificuldade 4)' : currentPrice > 180 ? 'Média (Dificuldade 3)' : 'Baixa (Dificuldade 2)',
+  };
+}
+
+export async function buyCryptoMtc(
+  studentId: string,
+  tenantId: string,
+  coinsToSpendRaw: number,
+  currentPrice: number
+): Promise<{ ok: boolean; message: string; account?: BankAccount }> {
+  const coinsToSpend = Math.floor(coinsToSpendRaw);
+  if (coinsToSpend < 20) return { ok: false, message: 'Informe pelo menos 20 moedas para comprar MathCoin (MTC).' };
+  if (currentPrice <= 0) return { ok: false, message: 'Cotação indisponível.' };
+
+  const acc = await loadBankAccount(studentId, tenantId);
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  if (!isCryptoUnlockedForTier(tier)) {
+    return { ok: false, message: 'Cripto MathCoin disponível a partir da Conta Prime (Cartão Ouro).' };
+  }
+  if (coinsToSpend > acc.balance) return { ok: false, message: 'Saldo insuficiente no banco.' };
+
+  const gasRate = tier.id === 'black' ? 0.003 : tier.id === 'prestige' ? 0.006 : 0.01;
+  const gasFee = Math.max(1, Math.round(coinsToSpend * gasRate));
+  const netCoins = coinsToSpend - gasFee;
+  const mtcBought = Number((netCoins / currentPrice).toFixed(4));
+
+  const next: BankAccount = {
+    ...acc,
+    balance: acc.balance - coinsToSpend,
+    cryptoBalance: Number(((acc.cryptoBalance || 0) + mtcBought).toFixed(4)),
+    transactions: appendBankTx(acc, {
+      id: `tx_cbuy_${Date.now()}`,
+      type: 'crypto_buy',
+      amount: -coinsToSpend,
+      fee: gasFee,
+      description: `Compra de ${mtcBought.toFixed(4)} MTC @ ${currentPrice.toFixed(2)} (Gas: ${gasFee})`,
+      createdAt: new Date().toISOString(),
+    }),
+  };
+
+  await saveBankAccount(next);
+  return { ok: true, message: `Comprado ${mtcBought.toFixed(4)} MTC! (Taxa de rede: ${gasFee} moedas)`, account: next };
+}
+
+export async function sellCryptoMtc(
+  studentId: string,
+  tenantId: string,
+  mtcAmountRaw: number,
+  currentPrice: number
+): Promise<{ ok: boolean; message: string; account?: BankAccount }> {
+  const mtcAmount = Number(mtcAmountRaw.toFixed(4));
+  if (mtcAmount <= 0) return { ok: false, message: 'Informe uma quantidade válida de MTC para vender.' };
+
+  const acc = await loadBankAccount(studentId, tenantId);
+  const currentMtc = Number((acc.cryptoBalance || 0).toFixed(4));
+  if (mtcAmount > currentMtc) return { ok: false, message: 'Saldo insuficiente de MathCoin (MTC).' };
+
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  const grossCoins = Math.round(mtcAmount * currentPrice);
+  const gasRate = tier.id === 'black' ? 0.003 : tier.id === 'prestige' ? 0.006 : 0.01;
+  const gasFee = grossCoins >= 20 ? Math.max(1, Math.round(grossCoins * gasRate)) : 0;
+  const netCoins = Math.max(1, grossCoins - gasFee);
+
+  const next: BankAccount = {
+    ...acc,
+    balance: acc.balance + netCoins,
+    cryptoBalance: Number(Math.max(0, currentMtc - mtcAmount).toFixed(4)),
+    transactions: appendBankTx(acc, {
+      id: `tx_csell_${Date.now()}`,
+      type: 'crypto_sell',
+      amount: netCoins,
+      fee: gasFee,
+      description: `Venda de ${mtcAmount.toFixed(4)} MTC @ ${currentPrice.toFixed(2)} (Gas: ${gasFee})`,
+      createdAt: new Date().toISOString(),
+    }),
+  };
+
+  await saveBankAccount(next);
+  return { ok: true, message: `Vendido ${mtcAmount.toFixed(4)} MTC por +${netCoins} moedas no banco!`, account: next };
+}
+
+export async function claimMinedCryptoBlock(
+  studentId: string,
+  tenantId: string,
+  nonce: number,
+  hash: string,
+  solvedMathBonus: boolean
+): Promise<{ ok: boolean; message: string; rewardMtc?: number; account?: BankAccount }> {
+  const acc = await loadBankAccount(studentId, tenantId);
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  if (!isCryptoUnlockedForTier(tier)) {
+    return { ok: false, message: 'Mineração disponível a partir da Conta Prime (Cartão Ouro).' };
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const usedToday = acc.cryptoMinedToday?.date === today ? acc.cryptoMinedToday.count : 0;
+  if (usedToday >= CRYPTO_DAILY_BLOCK_LIMIT) {
+    return { ok: false, message: `Limite diário de ${CRYPTO_DAILY_BLOCK_LIMIT} blocos minerados atingido. Volte amanhã!` };
+  }
+
+  const tierBoost = tier.id === 'black' ? 1.35 : tier.id === 'prestige' ? 1.18 : 1.0;
+  const mathBoost = solvedMathBonus ? 1.5 : 1.0;
+  const baseReward = 0.25 + (nonce % 15) * 0.01;
+  const rewardMtc = Number((baseReward * tierBoost * mathBoost).toFixed(4));
+  const nextBlockNumber = ((acc.cryptoBlocks?.[0]?.blockNumber) || 10240) + 1;
+
+  const newBlock: CryptoBlockRecord = {
+    blockNumber: nextBlockNumber,
+    hash,
+    nonce,
+    rewardMtc,
+    minedAt: new Date().toISOString(),
+  };
+
+  const next: BankAccount = {
+    ...acc,
+    cryptoBalance: Number(((acc.cryptoBalance || 0) + rewardMtc).toFixed(4)),
+    cryptoMinedToday: { date: today, count: usedToday + 1 },
+    cryptoBlocks: [newBlock, ...(acc.cryptoBlocks || [])].slice(0, 15),
+    transactions: appendBankTx(acc, {
+      id: `tx_mine_${Date.now()}`,
+      type: 'crypto_mine',
+      amount: 0,
+      fee: 0,
+      description: `Mineração Bloco #${nextBlockNumber} (+${rewardMtc.toFixed(4)} MTC • Hash ${hash.slice(0, 10)}...)`,
+      createdAt: new Date().toISOString(),
+    }),
+  };
+
+  await saveBankAccount(next);
+  return {
+    ok: true,
+    message: `⛏️ Bloco #${nextBlockNumber} minerado! Recompensa: +${rewardMtc.toFixed(4)} MTC`,
+    rewardMtc,
+    account: next,
+  };
+}
+
+export async function creditBankCashback(
+  studentId: string,
+  tenantId: string,
+  spentCoins: number,
+  itemTitle: string
+): Promise<{ cashback: number; tier: BankAccountTier } | null> {
+  if (!studentId || !tenantId || spentCoins <= 0) return null;
+  const acc = await loadBankAccount(studentId, tenantId);
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  if (tier.cashbackRate <= 0) return { cashback: 0, tier };
+  const cashback = Math.max(1, Math.round(spentCoins * tier.cashbackRate));
+  const next: BankAccount = {
+    ...acc,
+    balance: acc.balance + cashback,
+    transactions: appendBankTx(acc, {
+      id: `tx_cb_${Date.now()}`,
+      type: 'cashback',
+      amount: cashback,
+      fee: 0,
+      description: `Cashback (${tier.accountName}) pela compra de ${itemTitle}`,
+      createdAt: new Date().toISOString(),
+    }),
+  };
+  await saveBankAccount(next);
+  return { cashback, tier };
 }

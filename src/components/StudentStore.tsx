@@ -24,6 +24,7 @@ import SkinBuffIcon from './SkinBuffIcon';
 import ItemIcon from './ItemIcon';
 import ItemTooltip from './ItemTooltip';
 import { processExpiredSales, formatSaleRemaining, getUnseenBazarCount, markBazarAsSeen } from '../lib/bazar';
+import { creditBankCashback, getBankAccountTotalValue, getBankTierByTotal, loadBankAccount, type BankAccountTier } from '../lib/bank';
 
 interface MarketItem {
   id: string;
@@ -155,6 +156,19 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
   const [marketBuyModalItem, setMarketBuyModalItem] = useState<MarketItem | null>(null);
   const [marketBuyQuantity, setMarketBuyQuantity] = useState(1);
   const [marketBuyPaymentMethod, setMarketBuyPaymentMethod] = useState<'xp' | 'coins'>('xp');
+  const [bankTier, setBankTier] = useState<BankAccountTier | null>(null);
+
+  useEffect(() => {
+    if (!userData?.uid || !tenantId) return;
+    let active = true;
+    loadBankAccount(userData.uid, tenantId)
+      .then(acc => {
+        if (!active) return;
+        setBankTier(getBankTierByTotal(getBankAccountTotalValue(acc)));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [userData?.uid, tenantId]);
 
   // Preview Modal
   const [previewItem, setPreviewItem] = useState<StoreItem | MarketItem | null>(null);
@@ -602,8 +616,8 @@ gameEffect: item.gameEffect || 'none',
       }
     }
 
-    // Apply Persuasion discount (max 50%)
-    const discountMultiplier = Math.max(0.5, 1 - (totalEquippedStats.persuasion / 100));
+    // Apply Persuasion discount + Bank Tier discount (max 60% combined)
+    const discountMultiplier = Math.max(0.4, 1 - (totalEquippedStats.persuasion / 100) - (bankTier?.storeDiscountRate || 0));
     const ratio = economySettings?.coinToXPRatio || 10;
     
     const unitCost = Math.floor((economyType === 'xp' && method === 'coins') ? item.cost * ratio * discountMultiplier : item.cost * discountMultiplier);
@@ -713,10 +727,20 @@ gameEffect: item.gameEffect || 'none',
         remainingToBuy -= qty;
       }
 
+      let cbText = '';
+      if (!isStaff && method === 'coins' && tenantId && finalCost > 0 && (bankTier?.cashbackRate || 0) > 0) {
+        try {
+          const cb = await creditBankCashback(userData.uid, tenantId, finalCost, item.title);
+          if (cb && cb.cashback > 0) {
+            cbText = ` • 💳 Cashback ${cb.tier.accountName}: +${cb.cashback} moedas no banco!`;
+          }
+        } catch { /* noop */ }
+      }
+
       if (wasCapped) {
-        showToast(`Espaço insuficiente na mochila! A compra foi ajustada para ${quantityToBuy}x ${item.title}.`, 'success');
+        showToast(`Espaço insuficiente na mochila! A compra foi ajustada para ${quantityToBuy}x ${item.title}.${cbText}`, 'success');
       } else {
-        showToast(isGift ? "Presente enviado com sucesso!" : `Compra realizada: ${quantityToBuy}x ${item.title}!`, 'success');
+        showToast((isGift ? "Presente enviado com sucesso!" : `Compra realizada: ${quantityToBuy}x ${item.title}!`) + cbText, 'success');
       }
 
       if (isGift) {
@@ -878,7 +902,18 @@ gameEffect: item.gameEffect || 'none',
         }).eq('id', marketBuyModalItem.id);
       }
 
-      showToast("Compra no Mercado realizada com sucesso!", 'success');
+      let cbText = '';
+      const paidWithCoins = economyType === 'coins' || marketBuyPaymentMethod === 'coins';
+      if (!isStaff && paidWithCoins && tenantId && totalCost > 0 && (bankTier?.cashbackRate || 0) > 0) {
+        try {
+          const cb = await creditBankCashback(userData.uid, tenantId, totalCost, marketBuyModalItem.title);
+          if (cb && cb.cashback > 0) {
+            cbText = ` • 💳 Cashback ${cb.tier.accountName}: +${cb.cashback} moedas no banco!`;
+          }
+        } catch { /* noop */ }
+      }
+
+      showToast(`Compra no Mercado realizada com sucesso!${cbText}`, 'success');
       setMarketBuyModalItem(null);
       window.dispatchEvent(new CustomEvent('bazar-badge-updated'));
       fetchStoreData(false);
@@ -1253,6 +1288,17 @@ gameEffect: item.gameEffect || 'none',
           </div>
         )}
 
+        {bankTier && (bankTier.storeDiscountRate > 0 || bankTier.cashbackRate > 0) && (
+          <div style={{ padding: '0.42rem 0.75rem', borderRadius: '8px', background: bankTier.badgeBg, border: `1px solid ${bankTier.borderColor}`, color: bankTier.accentColor, fontSize: '0.78rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.35rem' }}>
+            <span>💳 {bankTier.accountName} ativo</span>
+            <span>
+              {bankTier.storeDiscountRate > 0 ? `-${(bankTier.storeDiscountRate * 100).toFixed(0)}% na Loja` : ''}
+              {bankTier.storeDiscountRate > 0 && bankTier.cashbackRate > 0 ? ' • ' : ''}
+              {bankTier.cashbackRate > 0 ? `+${(bankTier.cashbackRate * 100).toFixed(1).replace(/\.0$/, '')}% cashback em moedas direto no Banco` : ''}
+            </span>
+          </div>
+        )}
+
         {/* Barra Inferior: Categorias Rápidas + Espaço da Mochila */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', paddingTop: '0.25rem' }}>
           <div>
@@ -1319,7 +1365,7 @@ gameEffect: item.gameEffect || 'none',
           {processedItems.map(item => {
             const isStaff = userData.role !== 'student' && !userData.studentViewActive;
             const itemQty = item.type === 'consumable' ? (quantities[item.id] || 1) : 1;
-            const discountMultiplier = Math.max(0.5, 1 - (totalEquippedStats.persuasion / 100));
+            const discountMultiplier = Math.max(0.4, 1 - (totalEquippedStats.persuasion / 100) - (bankTier?.storeDiscountRate || 0));
             const totalCost = Math.floor(item.cost * discountMultiplier) * itemQty;
             const ratio = economyType === 'xp' ? (economySettings?.coinToXPRatio || 10) : 1;
             const totalCostCoins = Math.floor(item.cost * ratio * discountMultiplier) * itemQty;

@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Award,
   Building2,
   Coins,
+  Cpu,
+  CreditCard,
   Eye,
   EyeOff,
   History,
@@ -16,22 +19,31 @@ import {
   TrendingUp,
   Unlock,
   Wallet,
+  X,
 } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import {
-  BANK_DEPOSIT_FEE_RATE,
-  BANK_MAINTENANCE_FEE_RATE,
-  BANK_WITHDRAW_FEE_RATE,
+  BANK_ACCOUNT_TIERS,
+  buyCryptoMtc,
   calculateInvestmentCurrentValue,
+  claimMinedCryptoBlock,
+  CRYPTO_DAILY_BLOCK_LIMIT,
   depositToBank,
+  getBankAccountTotalValue,
+  getBankTierByTotal,
+  getCryptoMarketSnapshot,
   getMarketSnapshot,
+  getNextBankTier,
   hashBankPin,
   investInFund,
+  isCryptoUnlockedForTier,
   loadBankAccount,
   redeemFromFund,
+  sellCryptoMtc,
   setOrResetBankPin,
   withdrawFromBank,
   type BankAccount,
+  type CryptoCandle,
   type MarketFundSnapshot,
 } from '../lib/bank';
 
@@ -87,6 +99,58 @@ function BankEmblemArt() {
   );
 }
 
+function CryptoCandlesChart({ candles, history, mode }: { candles: CryptoCandle[]; history: number[]; mode: 'candles' | 'line' }) {
+  const w = 520;
+  const h = 170;
+  if (mode === 'line') {
+    const min = Math.min(...history) * 0.98;
+    const max = Math.max(...history) * 1.02;
+    const span = max - min || 1;
+    const pts = history
+      .map((v, i) => `${((i / Math.max(1, history.length - 1)) * w).toFixed(1)},${(h - ((v - min) / span) * (h - 20) - 10).toFixed(1)}`)
+      .join(' ');
+    const areaPts = `0,${h} ${pts} ${w},${h}`;
+    return (
+      <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: '185px', display: 'block' }}>
+        <defs>
+          <linearGradient id="mtcAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="rgba(56,189,248,0.38)" />
+            <stop offset="100%" stopColor="rgba(56,189,248,0.02)" />
+          </linearGradient>
+        </defs>
+        <polygon points={areaPts} fill="url(#mtcAreaGrad)" />
+        <polyline fill="none" stroke="#38bdf8" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" points={pts} />
+      </svg>
+    );
+  }
+  const allVals = candles.flatMap(c => [c.high, c.low]);
+  const min = Math.min(...allVals) * 0.985;
+  const max = Math.max(...allVals) * 1.015;
+  const span = max - min || 1;
+  const toY = (v: number) => h - ((v - min) / span) * (h - 20) - 10;
+  const stepX = w / Math.max(1, candles.length);
+
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: '185px', display: 'block' }}>
+      {candles.map((c, idx) => {
+        const cx = idx * stepX + stepX * 0.5;
+        const up = c.close >= c.open;
+        const color = up ? '#22c55e' : '#ef4444';
+        const yOpen = toY(c.open);
+        const yClose = toY(c.close);
+        const bodyTop = Math.min(yOpen, yClose);
+        const bodyH = Math.max(3, Math.abs(yClose - yOpen));
+        return (
+          <g key={idx}>
+            <line x1={cx} y1={toY(c.high)} x2={cx} y2={toY(c.low)} stroke={color} strokeWidth="2" />
+            <rect x={cx - stepX * 0.28} y={bodyTop} width={stepX * 0.56} height={bodyH} rx="2" fill={color} />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 export default function StudentBankView({ userData, tenantId, onWalletUpdated }: StudentBankViewProps) {
   const [account, setAccount] = useState<BankAccount | null>(null);
   const [loading, setLoading] = useState(true);
@@ -100,7 +164,7 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
   const [pinError, setPinError] = useState('');
 
   // Banking UI states
-  const [subTab, setSubTab] = useState<'overview' | 'invest' | 'statement'>('overview');
+  const [subTab, setSubTab] = useState<'overview' | 'invest' | 'crypto' | 'statement'>('overview');
   const [hideBalances, setHideBalances] = useState(false);
   const [depositAmt, setDepositAmt] = useState('');
   const [withdrawAmt, setWithdrawAmt] = useState('');
@@ -108,8 +172,21 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [marketTick, setMarketTick] = useState(Date.now());
+  const [showTiersModal, setShowTiersModal] = useState(false);
+
+  // Crypto MathCoin (MTC) states
+  const [cryptoChartMode, setCryptoChartMode] = useState<'candles' | 'line'>('candles');
+  const [cryptoBuyCoins, setCryptoBuyCoins] = useState('');
+  const [cryptoSellMtc, setCryptoSellMtc] = useState('');
+  const [miningActive, setMiningActive] = useState(false);
+  const [miningProgress, setMiningProgress] = useState(0);
+  const [miningNonce, setMiningNonce] = useState(1000);
+  const [miningHashPreview, setMiningHashPreview] = useState('0x9f4a21c8...');
+  const [mathChallenge, setMathChallenge] = useState<{ q: string; ans: number } | null>(null);
+  const [mathInput, setMathInput] = useState('');
 
   const market = useMemo(() => getMarketSnapshot(marketTick), [marketTick]);
+  const cryptoMarket = useMemo(() => getCryptoMarketSnapshot(marketTick), [marketTick]);
 
   useEffect(() => {
     let active = true;
@@ -134,6 +211,111 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
       0
     );
   }, [account, market]);
+
+  const totalBankPatrimony = useMemo(() => {
+    if (!account) return 0;
+    return getBankAccountTotalValue(account, totalInvestedValue);
+  }, [account, totalInvestedValue]);
+
+  const currentTier = useMemo(() => getBankTierByTotal(totalBankPatrimony), [totalBankPatrimony]);
+  const nextTier = useMemo(() => getNextBankTier(currentTier.id), [currentTier.id]);
+  const cryptoUnlocked = isCryptoUnlockedForTier(currentTier);
+
+  const handleBuyCrypto = async () => {
+    const val = Number(cryptoBuyCoins);
+    if (!val || val <= 0) {
+      setToast({ type: 'err', text: 'Informe um valor válido em moedas para comprar MTC.' });
+      return;
+    }
+    setBusy(true);
+    setToast(null);
+    try {
+      const res = await buyCryptoMtc(userData.uid, tenantId, val, cryptoMarket.currentPrice);
+      if (res.ok && res.account) {
+        setAccount(res.account);
+        setCryptoBuyCoins('');
+        setToast({ type: 'ok', text: res.message });
+      } else {
+        setToast({ type: 'err', text: res.message });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSellCrypto = async () => {
+    const val = Number(cryptoSellMtc);
+    if (!val || val <= 0) {
+      setToast({ type: 'err', text: 'Informe uma quantidade válida de MTC para vender.' });
+      return;
+    }
+    setBusy(true);
+    setToast(null);
+    try {
+      const res = await sellCryptoMtc(userData.uid, tenantId, val, cryptoMarket.currentPrice);
+      if (res.ok && res.account) {
+        setAccount(res.account);
+        setCryptoSellMtc('');
+        setToast({ type: 'ok', text: res.message });
+      } else {
+        setToast({ type: 'err', text: res.message });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finishMiningBlock = async (solvedMathBonus: boolean, finalNonce: number) => {
+    const rawHex = Array.from({ length: 12 }, (_, i) => ((finalNonce * (i + 7) * 2654435761) >>> 0).toString(16).padStart(2, '0')).join('').slice(0, 16);
+    const validHash = `000${rawHex}`;
+    setMiningHashPreview(validHash);
+    setMiningActive(false);
+    setMiningProgress(0);
+    setMathChallenge(null);
+    setMathInput('');
+    setBusy(true);
+    try {
+      const res = await claimMinedCryptoBlock(userData.uid, tenantId, finalNonce, validHash, solvedMathBonus);
+      if (res.ok && res.account) {
+        setAccount(res.account);
+        setToast({ type: 'ok', text: res.message });
+      } else {
+        setToast({ type: 'err', text: res.message });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartMining = () => {
+    if (miningActive || busy) return;
+    const a = 4 + Math.floor(Math.random() * 9);
+    const b = 3 + Math.floor(Math.random() * 9);
+    const c = 5 + Math.floor(Math.random() * 15);
+    setMathChallenge({ q: `${a} × ${b} + ${c}`, ans: a * b + c });
+    setMathInput('');
+    setMiningActive(true);
+    setMiningProgress(0);
+  };
+
+  useEffect(() => {
+    if (!miningActive) return;
+    let pct = 0;
+    let nonce = Math.floor(1000 + Math.random() * 8000);
+    const iv = window.setInterval(() => {
+      pct += 10;
+      nonce += 137;
+      setMiningProgress(pct);
+      setMiningNonce(nonce);
+      setMiningHashPreview(`0x${((nonce * 2654435761) >>> 0).toString(16).padStart(8, '0')}...`);
+      if (pct >= 100) {
+        window.clearInterval(iv);
+        finishMiningBlock(false, nonce);
+      }
+    }, 520);
+    return () => window.clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [miningActive]);
 
   const handleCreatePin = async () => {
     setPinError('');
@@ -422,8 +604,11 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
             <h2 style={{ margin: 0, fontSize: '1.4rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               Banco Central Math Mastery
             </h2>
-            <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.86rem', color: '#a7f3d0' }}>
-              Conta: <strong>{account.accountNumber}</strong> • Titular: <strong>{userData.name}</strong>
+            <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.86rem', color: '#a7f3d0', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <span>Conta: <strong>{account.accountNumber}</strong> • Titular: <strong>{userData.name}</strong></span>
+              <span style={{ padding: '0.15rem 0.55rem', borderRadius: '999px', background: currentTier.badgeBg, border: `1px solid ${currentTier.borderColor}`, color: currentTier.accentColor, fontSize: '0.75rem', fontWeight: 700 }}>
+                {currentTier.accountName}
+              </span>
             </p>
           </div>
         </div>
@@ -458,6 +643,7 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
         {[
           { key: 'overview', label: 'Conta & Operações', icon: <Landmark size={16} /> },
           { key: 'invest', label: `Investimentos (${account.investments.length})`, icon: <TrendingUp size={16} /> },
+          { key: 'crypto', label: cryptoUnlocked ? 'Cripto MathCoin (MTC)' : 'Cripto (Conta Prime+)', icon: cryptoUnlocked ? <Cpu size={16} /> : <Lock size={16} /> },
           { key: 'statement', label: 'Extrato Bancário', icon: <History size={16} /> },
         ].map(t => (
           <button
@@ -479,49 +665,98 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
             {t.icon} {t.label}
           </button>
         ))}
+        <button
+          onClick={() => setShowTiersModal(true)}
+          className="login-btn"
+          style={{
+            padding: '0.6rem 1.05rem',
+            borderRadius: '10px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.45rem',
+            background: currentTier.badgeBg,
+            color: currentTier.accentColor,
+            fontWeight: 700,
+            border: `1px solid ${currentTier.borderColor}`,
+          }}
+        >
+          <CreditCard size={16} /> Cartões & Benefícios
+        </button>
       </div>
 
       {/* ABA 1: CONTA & OPERAÇÕES */}
       {subTab === 'overview' && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '1rem' }}>
-          {/* Cartão Virtual Ouro + Resumo */}
+          {/* Cartão Virtual Dinâmico por Nível + Resumo */}
           <div
             style={{
               padding: '1.35rem',
               borderRadius: '16px',
-              background: 'linear-gradient(135deg, #064e3b 0%, #022c22 65%, #1e293b 100%)',
-              border: '1px solid rgba(251, 191, 36, 0.55)',
-              boxShadow: '0 12px 28px rgba(0,0,0,0.4)',
+              background: currentTier.gradient,
+              border: `1px solid ${currentTier.borderColor}`,
+              boxShadow: '0 12px 28px rgba(0,0,0,0.45)',
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
-              gap: '1.1rem',
+              gap: '0.95rem',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.78rem', letterSpacing: '0.16em', color: '#fde68a', fontWeight: 'bold' }}>
-                CARTÃO OURO • MATH MASTERY
-              </span>
-              <Building2 size={20} color="#fbbf24" />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+              <div>
+                <div style={{ fontSize: '0.74rem', letterSpacing: '0.15em', color: currentTier.accentColor, fontWeight: 'bold' }}>
+                  {currentTier.cardTitle}
+                </div>
+                <div style={{ fontSize: '0.72rem', color: currentTier.labelColor, marginTop: '2px' }}>
+                  {currentTier.accountName} • Patrimônio: {mask(totalBankPatrimony)}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <div style={{ width: '28px', height: '20px', borderRadius: '4px', background: 'linear-gradient(135deg, #fde68a, #ca8a04)', border: '1px solid rgba(255,255,255,0.35)' }} title="Chip do Cartão" />
+                <Building2 size={20} color={currentTier.accentColor} />
+              </div>
             </div>
 
             <div>
-              <div style={{ fontSize: '0.78rem', color: '#a7f3d0' }}>Saldo Disponível no Banco</div>
-              <div style={{ fontSize: '2rem', fontWeight: 800, color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <div style={{ fontSize: '0.78rem', color: currentTier.labelColor }}>Saldo Disponível no Banco</div>
+              <div style={{ fontSize: '2rem', fontWeight: 800, color: currentTier.accentColor, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                 <Coins size={24} /> {mask(account.balance)}
               </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', paddingTop: '0.6rem', borderTop: '1px solid rgba(255,255,255,0.12)' }}>
               <div>
-                <div style={{ fontSize: '0.74rem', color: '#a7f3d0' }}>Total Investido</div>
+                <div style={{ fontSize: '0.74rem', color: currentTier.labelColor }}>Total Investido</div>
                 <div style={{ fontWeight: 'bold', fontSize: '1.05rem', color: '#6ee7b7' }}>{mask(totalInvestedValue)}</div>
               </div>
               <div>
-                <div style={{ fontSize: '0.74rem', color: '#a7f3d0' }}>Carteira (Mochila)</div>
+                <div style={{ fontSize: '0.74rem', color: currentTier.labelColor }}>Carteira (Mochila)</div>
                 <div style={{ fontWeight: 'bold', fontSize: '1.05rem', color: '#ffffff' }}>{mask(userData.coins || 0)}</div>
               </div>
             </div>
+
+            {nextTier ? (
+              <div style={{ paddingTop: '0.45rem', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: currentTier.labelColor, marginBottom: '4px' }}>
+                  <span>Próximo nível: <strong style={{ color: nextTier.accentColor }}>{nextTier.accountName}</strong></span>
+                  <span>Faltam {Math.max(0, nextTier.minTotal - totalBankPatrimony).toLocaleString('pt-BR')}</span>
+                </div>
+                <div style={{ height: '6px', borderRadius: '999px', background: 'rgba(0,0,0,0.35)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      height: '100%',
+                      width: `${Math.min(100, Math.max(4, ((totalBankPatrimony - currentTier.minTotal) / Math.max(1, nextTier.minTotal - currentTier.minTotal)) * 100))}%`,
+                      background: currentTier.accentColor,
+                      borderRadius: '999px',
+                      transition: 'width 0.35s ease',
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: '0.73rem', color: currentTier.accentColor, fontWeight: 700, paddingTop: '0.35rem', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
+                ★ Nível Máximo Private Black desbloqueado!
+              </div>
+            )}
           </div>
 
           {/* Depositar */}
@@ -530,7 +765,8 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
               <ArrowDownLeft size={19} /> Depositar no Banco
             </h3>
             <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-              Transfira moedas da sua carteira ({(userData.coins || 0).toLocaleString('pt-BR')} disponíveis) para o banco. Taxa bancária: <strong>{(BANK_DEPOSIT_FEE_RATE * 100).toFixed(0)}%</strong>.
+              Transfira moedas da sua carteira ({(userData.coins || 0).toLocaleString('pt-BR')} disponíveis) para o banco. Taxa ({currentTier.accountName}):{' '}
+              <strong>{currentTier.depositFeeRate === 0 ? 'ISENTO (0%)' : `${(currentTier.depositFeeRate * 100).toFixed(1).replace(/\.0$/, '')}%`}</strong>.
             </p>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <input
@@ -551,7 +787,9 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
               </button>
             </div>
             <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-              Taxa de manutenção semanal: {(BANK_MAINTENANCE_FEE_RATE * 100).toFixed(1)}% (ativa após movimentação).
+              Manutenção semanal ({currentTier.accountName}):{' '}
+              <strong>{currentTier.maintenanceFeeRate === 0 ? 'ISENTO (0%)' : `${(currentTier.maintenanceFeeRate * 100).toFixed(2).replace(/\.?0+$/, '')}%`}</strong>
+              {currentTier.investProfitBonusRate > 0 ? ` • Bônus lucro investimentos: +${(currentTier.investProfitBonusRate * 100).toFixed(0)}%` : ''}.
             </div>
           </div>
 
@@ -561,7 +799,8 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
               <ArrowUpRight size={19} /> Sacar para Carteira
             </h3>
             <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-              Retire moedas do banco para usar na Loja/Forja/Bazar. Taxa de saque: <strong>{(BANK_WITHDRAW_FEE_RATE * 100).toFixed(0)}%</strong>.
+              Retire moedas do banco para usar na Loja/Forja/Bazar. Taxa de saque ({currentTier.accountName}):{' '}
+              <strong>{(currentTier.withdrawFeeRate * 100).toFixed(1).replace(/\.0$/, '')}%</strong>.
             </p>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <input
@@ -684,6 +923,247 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
         </div>
       )}
 
+      {/* ABA 2.5: CRIPTO MATHCOIN (MTC) */}
+      {subTab === 'crypto' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {!cryptoUnlocked ? (
+            <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center', border: '1px solid rgba(251,191,36,0.4)' }}>
+              <Lock size={40} color="#fbbf24" style={{ marginBottom: '0.6rem' }} />
+              <h3 style={{ margin: '0 0 0.5rem', color: '#fbbf24' }}>Exchange & Mineração MathCoin (MTC)</h3>
+              <p style={{ margin: '0 auto 0.9rem', maxWidth: '540px', color: '#cbd5e1', fontSize: '0.9rem', lineHeight: 1.5 }}>
+                O simulador educativo de criptomoeda (com gráficos de velas, taxas de rede e mineração Proof-of-Work) é desbloqueado a partir da <strong>Conta Prime • Cartão Ouro</strong> (15.000 moedas no banco).
+              </p>
+              <div style={{ display: 'inline-block', padding: '0.45rem 0.9rem', borderRadius: '999px', background: 'rgba(251,191,36,0.14)', border: '1px solid rgba(251,191,36,0.4)', color: '#fde68a', fontSize: '0.84rem', fontWeight: 700 }}>
+                Seu patrimônio atual: {totalBankPatrimony.toLocaleString('pt-BR')} / 15.000 moedas
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Cabeçalho da Carteira Cripto + Gráfico */}
+              <div className="glass-panel" style={{ padding: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#38bdf8' }}>MathCoin (MTC) • Simulador Educativo</h3>
+                      <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.55rem', borderRadius: '999px', background: 'rgba(56,189,248,0.15)', border: '1px solid rgba(56,189,248,0.4)', color: '#7dd3fc' }}>
+                        Carteira: 0xMM...{account.accountNumber.slice(-4)}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '3px' }}>
+                      {cryptoMarket.difficultyLabel} • Máx: {cryptoMarket.high24.toFixed(2)} • Mín: {cryptoMarket.low24.toFixed(2)}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#f8fafc' }}>{cryptoMarket.currentPrice.toFixed(2)} <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>moedas/MTC</span></div>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700, color: cryptoMarket.changePct >= 0 ? '#4ade80' : '#f87171' }}>
+                        {cryptoMarket.changePct >= 0 ? `+${cryptoMarket.changePct}%` : `${cryptoMarket.changePct}%`} (último ciclo)
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setMarketTick(Date.now())}
+                      className="login-btn"
+                      style={{ padding: '0.45rem 0.65rem', border: '1px solid var(--border-glass)' }}
+                      title="Atualizar cotação"
+                    >
+                      <RefreshCw size={15} />
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div style={{ fontSize: '0.86rem', color: '#e2e8f0' }}>
+                    Seu saldo cripto: <strong style={{ color: '#38bdf8' }}>{hideBalances ? '••••' : (account.cryptoBalance || 0).toFixed(4)} MTC</strong>{' '}
+                    <span style={{ color: '#94a3b8', fontSize: '0.78rem' }}>
+                      (≈ {hideBalances ? '••••' : Math.round((account.cryptoBalance || 0) * cryptoMarket.currentPrice).toLocaleString('pt-BR')} moedas)
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.35rem' }}>
+                    <button
+                      onClick={() => setCryptoChartMode('candles')}
+                      className="login-btn"
+                      style={{ padding: '0.3rem 0.7rem', fontSize: '0.76rem', background: cryptoChartMode === 'candles' ? '#38bdf8' : 'rgba(0,0,0,0.3)', color: cryptoChartMode === 'candles' ? '#082f49' : '#cbd5e1', border: 'none', fontWeight: 700 }}
+                    >
+                      Velas (Candles)
+                    </button>
+                    <button
+                      onClick={() => setCryptoChartMode('line')}
+                      className="login-btn"
+                      style={{ padding: '0.3rem 0.7rem', fontSize: '0.76rem', background: cryptoChartMode === 'line' ? '#38bdf8' : 'rgba(0,0,0,0.3)', color: cryptoChartMode === 'line' ? '#082f49' : '#cbd5e1', border: 'none', fontWeight: 700 }}
+                    >
+                      Linha
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ background: 'rgba(2,6,23,0.65)', borderRadius: '12px', padding: '0.75rem', border: '1px solid rgba(56,189,248,0.2)' }}>
+                  <CryptoCandlesChart candles={cryptoMarket.candles} history={cryptoMarket.history} mode={cryptoChartMode} />
+                </div>
+              </div>
+
+              {/* Grid: Compra/Venda + Minerador Proof-of-Work */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1rem' }}>
+                {/* Comprar & Vender MTC */}
+                <div className="glass-panel" style={{ padding: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                  <h4 style={{ margin: 0, color: '#fbbf24', fontSize: '1rem' }}>💱 Negociar MathCoin (Exchange)</h4>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                    Taxa de rede (Gas): <strong>{currentTier.id === 'black' ? '0.3%' : currentTier.id === 'prestige' ? '0.6%' : '1.0%'}</strong> ({currentTier.accountName}).
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                    <label style={{ fontSize: '0.78rem', color: '#4ade80', fontWeight: 700 }}>Comprar MTC (usando saldo do banco)</label>
+                    <div style={{ display: 'flex', gap: '0.45rem' }}>
+                      <input
+                        type="number"
+                        min={20}
+                        value={cryptoBuyCoins}
+                        onChange={e => setCryptoBuyCoins(e.target.value)}
+                        placeholder="Moedas (mín. 20)"
+                        style={{ flex: 1, padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white' }}
+                      />
+                      <button onClick={handleBuyCrypto} disabled={busy} className="login-btn" style={{ padding: '0.55rem 1rem', background: '#22c55e', color: '#052e16', fontWeight: 'bold', border: 'none' }}>
+                        Comprar
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <label style={{ fontSize: '0.78rem', color: '#38bdf8', fontWeight: 700 }}>Vender MTC para moedas</label>
+                      <div style={{ display: 'flex', gap: '0.25rem' }}>
+                        {[0.25, 0.5, 1].map(pct => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => setCryptoSellMtc(((account.cryptoBalance || 0) * pct).toFixed(4))}
+                            style={{ padding: '0.12rem 0.4rem', borderRadius: '6px', background: 'rgba(56,189,248,0.16)', border: '1px solid rgba(56,189,248,0.35)', color: '#7dd3fc', fontSize: '0.68rem', cursor: 'pointer' }}
+                          >
+                            {pct * 100}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.45rem' }}>
+                      <input
+                        type="number"
+                        step="0.0001"
+                        min={0}
+                        value={cryptoSellMtc}
+                        onChange={e => setCryptoSellMtc(e.target.value)}
+                        placeholder="Quantidade de MTC"
+                        style={{ flex: 1, padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.3)', color: 'white' }}
+                      />
+                      <button onClick={handleSellCrypto} disabled={busy} className="login-btn" style={{ padding: '0.55rem 1rem', background: '#38bdf8', color: '#082f49', fontWeight: 'bold', border: 'none' }}>
+                        Vender
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Minerador Educativo Proof-of-Work */}
+                <div className="glass-panel" style={{ padding: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <h4 style={{ margin: 0, color: '#a78bfa', fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <Cpu size={17} /> Mineração (Prova de Trabalho)
+                    </h4>
+                    <span style={{ fontSize: '0.72rem', color: '#c4b5fd', fontWeight: 700 }}>
+                      Hoje: {(account.cryptoMinedToday?.date === new Date().toISOString().slice(0, 10) ? account.cryptoMinedToday.count : 0)}/{CRYPTO_DAILY_BLOCK_LIMIT}
+                    </span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    Encontre um hash válido começando com <code>000</code> testando Nonces para validar o próximo bloco. Bônus de poder ({currentTier.accountName}):{' '}
+                    <strong>{currentTier.id === 'black' ? '+35%' : currentTier.id === 'prestige' ? '+18%' : '+0%'}</strong>.
+                  </p>
+
+                  {miningActive ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', padding: '0.75rem', borderRadius: '10px', background: 'rgba(139,92,246,0.12)', border: '1px solid rgba(139,92,246,0.35)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', color: '#ddd6fe' }}>
+                        <span>Testando Nonce #{miningNonce}</span>
+                        <span>{miningProgress}%</span>
+                      </div>
+                      <div style={{ height: '7px', borderRadius: '999px', background: 'rgba(0,0,0,0.4)', overflow: 'hidden' }}>
+                        <div style={{ width: `${miningProgress}%`, height: '100%', background: '#a78bfa', transition: 'width 0.3s linear' }} />
+                      </div>
+                      <div style={{ fontFamily: 'monospace', fontSize: '0.74rem', color: '#94a3b8' }}>Hash atual: {miningHashPreview}</div>
+
+                      {mathChallenge && (
+                        <div style={{ marginTop: '0.25rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.1)', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                          <div style={{ fontSize: '0.76rem', color: '#fde047', fontWeight: 700 }}>
+                            🧮 Valide agora (+50% MTC): quanto é {mathChallenge.q}?
+                          </div>
+                          <div style={{ display: 'flex', gap: '0.4rem' }}>
+                            <input
+                              type="number"
+                              value={mathInput}
+                              onChange={e => setMathInput(e.target.value)}
+                              placeholder="Resposta"
+                              style={{ flex: 1, padding: '0.4rem 0.6rem', borderRadius: '6px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.35)', color: '#fff', fontSize: '0.82rem' }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (Number(mathInput) === mathChallenge.ans) {
+                                  finishMiningBlock(true, miningNonce + 77);
+                                } else {
+                                  setToast({ type: 'err', text: 'Resposta incorreta — continue tentando ou aguarde a mineração!' });
+                                }
+                              }}
+                              className="login-btn"
+                              style={{ padding: '0.4rem 0.75rem', background: '#fbbf24', color: '#000', fontWeight: 800, border: 'none', fontSize: '0.78rem' }}
+                            >
+                              Validar +50%
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (() => {
+                    const todayStr = new Date().toISOString().slice(0, 10);
+                    const minedToday = account.cryptoMinedToday?.date === todayStr ? account.cryptoMinedToday.count : 0;
+                    const limitReached = minedToday >= CRYPTO_DAILY_BLOCK_LIMIT;
+                    return (
+                      <button
+                        type="button"
+                        onClick={handleStartMining}
+                        disabled={busy || limitReached}
+                        className="login-btn"
+                        style={{
+                          padding: '0.7rem 1rem',
+                          background: limitReached ? 'rgba(100,116,139,0.35)' : 'linear-gradient(135deg, #8b5cf6, #6d28d9)',
+                          color: '#fff',
+                          fontWeight: 800,
+                          border: 'none',
+                          borderRadius: '10px',
+                          cursor: busy || limitReached ? 'not-allowed' : 'pointer',
+                          opacity: busy ? 0.7 : 1,
+                        }}
+                      >
+                        {busy
+                          ? '⏳ Registrando bloco na blockchain...'
+                          : limitReached
+                          ? `Limite diário atingido (${CRYPTO_DAILY_BLOCK_LIMIT}/${CRYPTO_DAILY_BLOCK_LIMIT})`
+                          : '⛏️ Iniciar Mineração de Bloco'}
+                      </button>
+                    );
+                  })()}
+
+                  {(account.cryptoBlocks || []).length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', maxHeight: '115px', overflowY: 'auto', marginTop: '0.2rem' }}>
+                      {(account.cryptoBlocks || []).slice(0, 4).map(b => (
+                        <div key={b.blockNumber} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', padding: '0.3rem 0.5rem', borderRadius: '6px', background: 'rgba(0,0,0,0.28)', color: '#cbd5e1' }}>
+                          <span style={{ fontFamily: 'monospace' }}>#{b.blockNumber} • {b.hash.slice(0, 10)}...</span>
+                          <strong style={{ color: '#4ade80' }}>+{b.rewardMtc.toFixed(4)} MTC</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       {/* ABA 3: EXTRATO BANCÁRIO */}
       {subTab === 'statement' && (
         <div className="glass-panel" style={{ padding: '1.15rem' }}>
@@ -710,6 +1190,65 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
               })}
             </div>
           )}
+        </div>
+      )}
+      {/* Modal: Níveis de Conta Corrente & Cartões */}
+      {showTiersModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div className="glass-panel" style={{ maxWidth: '680px', width: '100%', padding: '1.4rem', border: `2px solid ${currentTier.borderColor}`, maxHeight: '88vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Award size={20} color={currentTier.accentColor} />
+                <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#f8fafc' }}>Tipos de Conta & Níveis de Cartão</h3>
+              </div>
+              <button onClick={() => setShowTiersModal(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+            <p style={{ margin: '0 0 1rem', fontSize: '0.84rem', color: '#cbd5e1' }}>
+              Quanto maior o seu patrimônio no banco (Saldo + Investimentos), maior o nível da sua conta e menores são as taxas, além de bônus extras no lucro dos resgates.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              {BANK_ACCOUNT_TIERS.map(tier => {
+                const isCurrent = tier.id === currentTier.id;
+                const unlockedTier = totalBankPatrimony >= tier.minTotal;
+                return (
+                  <div
+                    key={tier.id}
+                    style={{
+                      padding: '0.9rem 1rem',
+                      borderRadius: '12px',
+                      background: tier.gradient,
+                      border: isCurrent ? `2px solid ${tier.accentColor}` : `1px solid ${tier.borderColor}`,
+                      opacity: unlockedTier ? 1 : 0.7,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.45rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                      <div>
+                        <span style={{ fontWeight: 800, fontSize: '0.92rem', color: tier.accentColor }}>{tier.accountName}</span>
+                        <span style={{ marginLeft: '0.5rem', fontSize: '0.75rem', color: tier.labelColor }}>{tier.cardTitle}</span>
+                      </div>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.15rem 0.55rem', borderRadius: '999px', background: 'rgba(0,0,0,0.35)', color: isCurrent ? '#4ade80' : tier.accentColor }}>
+                        {isCurrent ? '★ Seu Nível Atual' : tier.minTotal === 0 ? 'Inicial (0+)' : `A partir de ${tier.minTotal.toLocaleString('pt-BR')} moedas`}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.9rem', flexWrap: 'wrap', fontSize: '0.78rem', color: '#e2e8f0' }}>
+                      <span>Depósito: <strong>{tier.depositFeeRate === 0 ? 'Isento' : `${(tier.depositFeeRate * 100).toFixed(1).replace(/\.0$/, '')}%`}</strong></span>
+                      <span>Saque: <strong>{(tier.withdrawFeeRate * 100).toFixed(1).replace(/\.0$/, '')}%</strong></span>
+                      <span>Manutenção: <strong>{tier.maintenanceFeeRate === 0 ? 'Isento' : `${(tier.maintenanceFeeRate * 100).toFixed(2).replace(/\.?0+$/, '')}%/sem`}</strong></span>
+                      <span>Bônus Investimento: <strong>{tier.investProfitBonusRate === 0 ? '—' : `+${(tier.investProfitBonusRate * 100).toFixed(0)}% no lucro`}</strong></span>
+                      <span>Desconto Loja: <strong>{tier.storeDiscountRate === 0 ? '—' : `${(tier.storeDiscountRate * 100).toFixed(0)}%`}</strong></span>
+                      <span>Cashback Mercado: <strong>{tier.cashbackRate === 0 ? '—' : `${(tier.cashbackRate * 100).toFixed(1).replace(/\.0$/, '')}% no banco`}</strong></span>
+                      <span>Mochila Extra: <strong>{tier.extraInventorySlots === 0 ? '—' : `+${tier.extraInventorySlots} slots`}</strong></span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>
