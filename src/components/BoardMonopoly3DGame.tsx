@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Building2, Coins, Dices, Home, RotateCcw, Sparkles as _Sparkles, Timer, Trophy, X } from 'lucide-react';
+import { BookOpen, Building2, Coins, Dices, GraduationCap, HelpCircle, Home, RotateCcw, Sparkles as _Sparkles, Timer, Trophy, X } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import { fetchBoardRanking, formatStopwatchMs, recordBoardMatchResult, type BoardRankingEntry } from '../lib/gameRankings';
 import {
@@ -1004,6 +1004,107 @@ function getDieRotationForValue(value: number): [number, number, number] {
   }
 }
 
+const BOARD_TUTORIAL_STEPS = [
+  {
+    icon: '🎯',
+    title: 'Objetivo & Preparação',
+    body: 'O objetivo do Banco Imobiliário 3D é administrar suas finanças para ser o último jogador restante sem falir! Antes da partida começar, você escolhe suas cédulas iniciais (separe notas menores para facilitar o troco) e todos rolam os dados para definir quem joga primeiro.',
+    tip: 'Quanto mais jogadores na partida, maior o saldo inicial (de $400 com 2 jogadores até $1.500 com 5).',
+  },
+  {
+    icon: '🎲',
+    title: 'Dados, Duplas & Ponto de Partida',
+    body: 'Na sua vez, role os 2 dados 3D para avançar pelo tabuleiro. Se tirar números iguais (Dupla), ganha uma jogada extra! Porém, atenção: 3 duplas seguidas levam você direto para a Prisão.',
+    tip: 'Sempre que pisar ou passar pelo Início (Partida), você recebe +$200 na hora (descontando $100 se tiver empréstimo ativo).',
+  },
+  {
+    icon: '🏠',
+    title: 'Terrenos & Construções Progressivas',
+    body: 'Ao cair em um terreno sem dono, você pode comprá-lo clicando nas suas cédulas até atingir o valor. Você NÃO constrói na primeira compra: para erguer Casa → 2 Casas → 3 Casas → Hotel → Shopping, é preciso revisitar o próprio terreno em rodadas futuras!',
+    tip: 'Quando você revisita um terreno seu que já possui construções, lucra 5% do valor investido. Adquirir vários imóveis aumenta o aluguel que os rivais pagam ao cair lá.',
+  },
+  {
+    icon: '✈️',
+    title: 'Companhias & Impostos',
+    body: 'Companhias (Ferroviária, Aviação, Navegação e Táxi Aéreo) cobram taxa proporcional ao valor dos dados de quem cair nelas — e dobram a taxa se você tiver 2 ou mais! Quando o próprio dono cai na sua companhia, recebe 10% de dividendos.',
+    tip: 'As casas de Imposto cobram uma taxa proporcional ao saldo inicial e aumentam conforme você acumula propriedades.',
+  },
+  {
+    icon: '🚓',
+    title: 'Prisão & Cartas Sorte ou Revés',
+    body: 'Ao cair em Sorte ou Revés, clique no monte de cartas sobre o tabuleiro para revelar sua sorte ou revés (há 24 cartas variadas, incluindo Habeas Corpus). Se for preso, a viatura escolta seu personagem até a Prisão: cada prisão aumenta a fiança e o tempo de pena.',
+    tip: 'Enquanto estiver preso, você NÃO recebe aluguel nem taxas dos seus imóveis! Para sair antes, tire dupla nos dados, pague a fiança ou use Habeas Corpus.',
+  },
+  {
+    icon: '🏦',
+    title: 'Dívidas, Empréstimos & Falência',
+    body: 'Se seu saldo ficar negativo após pagar um aluguel ou imposto, você pode pegar um Empréstimo no Banco (pago aos poucos ao passar pelo Início) ou vender uma de suas propriedades consultando a Carta de Posse antes de escolher.',
+    tip: 'Se não tiver como quitar a dívida, o personagem fale e uma ambulância faz a remoção no tabuleiro.',
+  },
+  {
+    icon: '⏱️',
+    title: 'Tempo de Decisão (30s) & Velocidade',
+    body: 'Para manter o jogo dinâmico, você tem 30 segundos por decisão: aos 10s o botão pisca, aos 20s toca um alerta sonoro e aos 30s o sistema age automaticamente (compras não respondidas são ignoradas para proteger seu dinheiro).',
+    tip: 'Contra a CPU, use o controle no topo para pausar (⏸) ou acelerar a partida em 1x, 2x ou 3x!',
+  },
+];
+
+const BOARD_HELP_TOPICS = [
+  {
+    id: 'overview',
+    label: 'Visão Geral',
+    icon: '📘',
+    items: [
+      { q: 'Como vencer?', a: 'Seja o último jogador ativo quando todos os outros falirem, ou acumule o maior patrimônio líquido (dinheiro + imóveis + construções - empréstimos).' },
+      { q: 'Ordem dos turnos', a: 'No início da partida, todos rolam os 2 dados 3D. Quem somar mais pontos começa jogando, seguido em ordem decrescente.' },
+      { q: 'Cédulas e Troco', a: 'Ao comprar terrenos, clique nas suas cédulas para pagar. Notas menores evitam depender de troco; o jogo lembra seu pacote favorito nas próximas partidas.' },
+      { q: 'Timer de 30 segundos', a: 'Após 10s sem ação o botão destaca, aos 20s soa um bipe por segundo e aos 30s rola os dados automaticamente (ou recusa compras pendentes). Pausar o jogo congela o timer.' },
+    ],
+  },
+  {
+    id: 'properties',
+    label: 'Terrenos & Obras',
+    icon: '🏠',
+    items: [
+      { q: 'Compra de Terrenos', a: 'Terrenos livres podem ser comprados ao cair neles. O nome e a cor do dono ficam gravados na placa do terreno no tabuleiro.' },
+      { q: 'Evolução de Construções', a: 'Ao revisitar um terreno que já é seu, você pode evoluir na ordem: Terreno → 1 Casa → 2 Casas → 3 Casas → Hotel → Shopping. O custo de obra varia conforme o valor do imóvel.' },
+      { q: 'Lucro por Revisita', a: 'Cair no próprio imóvel já construído rende 5% de lucro sobre o valor total investido (terreno + edificações).' },
+      { q: 'Cartas de Posse', a: 'Use o botão "Cartas de Posse" para consultar todos os valores de aluguel e obra antes de comprar, construir ou vender em caso de dívida.' },
+    ],
+  },
+  {
+    id: 'companies',
+    label: 'Companhias & Impostos',
+    icon: '✈️',
+    items: [
+      { q: 'Companhias', a: 'Quando um adversário cai na sua companhia, paga (multiplicador × soma dos dados). Se você possuir 2 ou mais companhias, o valor dobra!' },
+      { q: 'Dividendos', a: 'Se você mesmo cair em uma companhia sua, recebe 10% do valor dela em dividendos.' },
+      { q: 'Impostos', a: 'Começam em 10% do valor inicial da partida e crescem gradualmente conforme os jogadores adquirem terrenos e construções.' },
+    ],
+  },
+  {
+    id: 'jail',
+    label: 'Prisão & Cartas',
+    icon: '🚓',
+    items: [
+      { q: 'Como vai para a Prisão?', a: 'Caindo na casa "Vá para Prisão", tirando carta de Ordem de Detenção ou tirando 3 duplas seguidas nos dados.' },
+      { q: 'Pena e Fiança Progressiva', a: 'A 1ª prisão dura 1 rodada (fiança $50) e aumenta a cada nova prisão. Na última rodada da pena, você sai livre apenas rolando os dados (sem pagar fiança).' },
+      { q: 'Restrição de Aluguel', a: 'Enquanto estiver preso, você NÃO recebe aluguel nem taxas se outros jogadores caírem nos seus imóveis!' },
+      { q: 'Sorte ou Revés', a: 'São 24 cartas variadas. Na sua vez, clique no monte amarelo no centro do tabuleiro para puxar sua carta.' },
+    ],
+  },
+  {
+    id: 'bank',
+    label: 'Banco & Dívidas',
+    icon: '🏦',
+    items: [
+      { q: 'Empréstimo Bancário', a: 'Disponível pelo botão "Banco" ou ao ficar com saldo negativo. Cada passagem pelo Início abate automaticamente até $100 da sua dívida.' },
+      { q: 'Venda de Posse', a: 'Em caso de dívida, você escolhe qual propriedade vender ao banco visualizando a Carta de Posse completa de cada imóvel.' },
+      { q: 'Desistência', a: 'Contra a CPU, você pode assistir o restante em 3x (toca música de derrota ao final) ou ver o vencedor na hora. No PvP, pode virar espectador enquanto os amigos continuam.' },
+    ],
+  },
+];
+
 export default function BoardMonopoly3DGame({
   userData,
   tenantId,
@@ -1093,6 +1194,9 @@ export default function BoardMonopoly3DGame({
   const [spectatingCpuFinish, setSpectatingCpuFinish] = useState(false);
   const [pvpForfeitChoice, setPvpForfeitChoice] = useState(false);
   const [pvpSpectatorMode, setPvpSpectatorMode] = useState(false);
+  const [tutorialStep, setTutorialStep] = useState<number | null>(null);
+  const [showHelpModal, setShowHelpModal] = useState(false);
+  const [helpTopicIdx, setHelpTopicIdx] = useState(0);
   const turnIndexRef = useRef(0);
   turnIndexRef.current = turnIndex;
   useBattleMusic(winner ? undefined : battleMusicUrl, battleMusicVolume);
@@ -3562,6 +3666,8 @@ export default function BoardMonopoly3DGame({
     gameSpeed > 0 &&
     !rolling &&
     !escortBusy &&
+    !showHelpModal &&
+    tutorialStep === null &&
     (isMyTurn || !!pendingBuyTile || !!pendingUpgradeTile || humanChancePending || !!pendingDebt);
 
   const playAfkTickBeep = (urgent = false) => {
@@ -3766,6 +3872,25 @@ export default function BoardMonopoly3DGame({
               <Trophy size={15} /> Ranking
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setShowHelpModal(true)}
+            title="Manual e Regras do Jogo"
+            style={{
+              width: '36px',
+              height: '36px',
+              borderRadius: '10px',
+              background: 'rgba(15,23,42,0.88)',
+              border: '1px solid rgba(148,163,184,0.35)',
+              color: '#cbd5e1',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+            }}
+          >
+            <HelpCircle size={18} />
+          </button>
         </div>
       </div>
 
@@ -3890,6 +4015,15 @@ export default function BoardMonopoly3DGame({
               style={{ position: 'absolute', top: '0.9rem', left: '0.9rem', padding: '0.35rem 0.75rem', fontSize: '0.78rem', background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(239,68,68,0.4)', color: '#fca5a5', borderRadius: '8px', cursor: 'pointer' }}
             >
               ← Sair
+            </button>
+            <button
+              type="button"
+              onClick={() => setTutorialStep(0)}
+              className="login-btn"
+              title="Aprender como jogar passo a passo"
+              style={{ position: 'absolute', top: '0.9rem', right: '0.9rem', padding: '0.35rem 0.75rem', fontSize: '0.78rem', background: 'rgba(56,189,248,0.16)', border: '1px solid rgba(56,189,248,0.45)', color: '#7dd3fc', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700 }}
+            >
+              <GraduationCap size={15} /> Tutorial
             </button>
             {preGameStep === 'bills' ? (
               <>
@@ -4582,6 +4716,141 @@ export default function BoardMonopoly3DGame({
               >
                 🚪 Sair do Jogo
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Tutorial Guiado Passo a Passo */}
+      {tutorialStep !== null && BOARD_TUTORIAL_STEPS[tutorialStep] && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(4px)', zIndex: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div className="glass-panel" style={{ maxWidth: '520px', width: '100%', padding: '1.5rem', border: '2px solid rgba(56,189,248,0.6)', textAlign: 'left', position: 'relative' }}>
+            <button
+              type="button"
+              onClick={() => setTutorialStep(null)}
+              style={{ position: 'absolute', top: '1rem', right: '1rem', background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
+              title="Fechar tutorial"
+            >
+              <X size={20} />
+            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#7dd3fc', fontSize: '0.76rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.45rem' }}>
+              <GraduationCap size={16} /> Tutorial Guiado • Passo {tutorialStep + 1} de {BOARD_TUTORIAL_STEPS.length}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.75rem' }}>
+              <span style={{ fontSize: '1.9rem' }}>{BOARD_TUTORIAL_STEPS[tutorialStep].icon}</span>
+              <h3 style={{ margin: 0, fontSize: '1.2rem', color: '#f8fafc' }}>{BOARD_TUTORIAL_STEPS[tutorialStep].title}</h3>
+            </div>
+            <p style={{ margin: '0 0 0.85rem', color: '#e2e8f0', fontSize: '0.9rem', lineHeight: 1.55 }}>
+              {BOARD_TUTORIAL_STEPS[tutorialStep].body}
+            </p>
+            <div style={{ padding: '0.7rem 0.85rem', borderRadius: '10px', background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.35)', color: '#fde68a', fontSize: '0.82rem', lineHeight: 1.45, marginBottom: '1.1rem' }}>
+              💡 <strong>Dica:</strong> {BOARD_TUTORIAL_STEPS[tutorialStep].tip}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.35rem', marginBottom: '1rem' }}>
+              {BOARD_TUTORIAL_STEPS.map((_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setTutorialStep(idx)}
+                  style={{
+                    width: idx === tutorialStep ? '22px' : '8px',
+                    height: '8px',
+                    borderRadius: '999px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: idx === tutorialStep ? '#38bdf8' : 'rgba(148,163,184,0.35)',
+                    transition: 'all 0.2s',
+                  }}
+                />
+              ))}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem' }}>
+              <button
+                type="button"
+                onClick={() => setTutorialStep(s => (s !== null && s > 0 ? s - 1 : s))}
+                disabled={tutorialStep === 0}
+                className="login-btn"
+                style={{ padding: '0.6rem 1rem', background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(255,255,255,0.15)', color: tutorialStep === 0 ? '#475569' : '#e2e8f0', borderRadius: '8px' }}
+              >
+                ← Anterior
+              </button>
+              {tutorialStep < BOARD_TUTORIAL_STEPS.length - 1 ? (
+                <button
+                  type="button"
+                  onClick={() => setTutorialStep(s => (s !== null ? s + 1 : 0))}
+                  className="login-btn"
+                  style={{ padding: '0.6rem 1.25rem', background: 'linear-gradient(135deg, #0284c7, #0369a1)', color: '#fff', fontWeight: 800, border: 'none', borderRadius: '8px' }}
+                >
+                  Próximo →
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setTutorialStep(null)}
+                  className="login-btn"
+                  style={{ padding: '0.6rem 1.25rem', background: 'linear-gradient(135deg, #22c55e, #15803d)', color: '#fff', fontWeight: 800, border: 'none', borderRadius: '8px' }}
+                >
+                  ✅ Entendi, vamos jogar!
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Manual / Glossário Rápido In-Game */}
+      {showHelpModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(4px)', zIndex: 68, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div className="glass-panel" style={{ maxWidth: '680px', width: '100%', padding: '1.4rem', border: '2px solid rgba(148,163,184,0.45)', maxHeight: '88vh', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <BookOpen size={20} color="#fbbf24" />
+                <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#fbbf24' }}>Manual & Regras — Banco Imobiliário 3D</h3>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <button
+                  type="button"
+                  onClick={() => { setShowHelpModal(false); setTutorialStep(0); }}
+                  className="login-btn"
+                  style={{ padding: '0.35rem 0.7rem', fontSize: '0.76rem', background: 'rgba(56,189,248,0.18)', border: '1px solid rgba(56,189,248,0.45)', color: '#7dd3fc', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.3rem', fontWeight: 700 }}
+                >
+                  <GraduationCap size={14} /> Tutorial Guiado
+                </button>
+                <button type="button" onClick={() => setShowHelpModal(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {BOARD_HELP_TOPICS.map((t, idx) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setHelpTopicIdx(idx)}
+                  className="login-btn"
+                  style={{
+                    padding: '0.42rem 0.78rem',
+                    fontSize: '0.78rem',
+                    borderRadius: '999px',
+                    background: helpTopicIdx === idx ? '#fbbf24' : 'rgba(15,23,42,0.75)',
+                    color: helpTopicIdx === idx ? '#000' : '#cbd5e1',
+                    fontWeight: helpTopicIdx === idx ? 800 : 600,
+                    border: helpTopicIdx === idx ? 'none' : '1px solid rgba(255,255,255,0.14)',
+                  }}
+                >
+                  {t.icon} {t.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.6rem', paddingRight: '0.2rem' }}>
+              {(BOARD_HELP_TOPICS[helpTopicIdx]?.items || []).map((entry, idx) => (
+                <div key={idx} style={{ padding: '0.75rem 0.9rem', borderRadius: '10px', background: 'rgba(15,23,42,0.75)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  <div style={{ fontWeight: 800, fontSize: '0.88rem', color: '#7dd3fc', marginBottom: '0.25rem' }}>{entry.q}</div>
+                  <div style={{ fontSize: '0.82rem', color: '#cbd5e1', lineHeight: 1.48 }}>{entry.a}</div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
