@@ -320,8 +320,6 @@ export const TenantProvider = ({ children }: { children: ReactNode }) => {
     }
 
     try {
-      setLoading(true);
-
       // Persistir preferência (cache) — em ambas as chaves para ser robusto
       localStorage.setItem('superadmin_selected_tenant', newTenantId);
       if (uid) {
@@ -340,15 +338,12 @@ export const TenantProvider = ({ children }: { children: ReactNode }) => {
         return;
       }
 
-      // Seta o estado NO LUGAR: o contexto muda, e os efeitos de dados
-      // que dependem do tenantId re-executam (padrão do agendamentochromes)
+      // Seta o estado NO LUGAR sem desmontar o PrivateRoute (evita perda de contexto WebGL e erros de DOM)
       setTenant(tenantData as Tenant);
       setTenantId(newTenantId);
       await syncUserTenantId(newTenantId);
     } catch (err) {
       console.error('Erro ao trocar de tenant:', err);
-    } finally {
-      setLoading(false);
     }
   }, [isSuperAdmin, userTenants, currentUser]);
 
