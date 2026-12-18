@@ -1019,6 +1019,7 @@ export default function BoardMonopoly3DGame({
   onQuestComplete,
 }: BoardMonopoly3DGameProps) {
   const victoryAudioRef = useRef<HTMLAudioElement | null>(null);
+  const endSynthStopRef = useRef<(() => void) | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const clampedCount = Math.max(2, Math.min(5, playerCount));
   const startingMoney = getStartingMoneyForCount(clampedCount);
@@ -1087,6 +1088,11 @@ export default function BoardMonopoly3DGame({
   const [winner, setWinner] = useState<BoardPlayer | null>(null);
   const winnerRef = useRef<BoardPlayer | null>(null);
   winnerRef.current = winner;
+  const [humanLostToCpu, setHumanLostToCpu] = useState(false);
+  const [humanEliminatedChoice, setHumanEliminatedChoice] = useState<{ reason: 'forfeit' | 'bankrupt' } | null>(null);
+  const [spectatingCpuFinish, setSpectatingCpuFinish] = useState(false);
+  const [pvpForfeitChoice, setPvpForfeitChoice] = useState(false);
+  const [pvpSpectatorMode, setPvpSpectatorMode] = useState(false);
   const turnIndexRef = useRef(0);
   turnIndexRef.current = turnIndex;
   useBattleMusic(winner ? undefined : battleMusicUrl, battleMusicVolume);
@@ -1190,6 +1196,62 @@ export default function BoardMonopoly3DGame({
   const pendingWinnerCelebrationRef = useRef<BoardPlayer | null>(null);
   const victoryMusicTimerRef = useRef<number | null>(null);
 
+  const playEndMusicLoop = (kind: 'victory' | 'defeat', volume: number): (() => void) => {
+    let stopped = false;
+    let timerId: number | null = null;
+    let ctx: AudioContext | null = null;
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return () => {};
+      ctx = new AudioCtx();
+      const notes =
+        kind === 'victory'
+          ? [
+              { f: 523.25, d: 0.16, t: 0 },
+              { f: 659.25, d: 0.16, t: 0.16 },
+              { f: 783.99, d: 0.16, t: 0.32 },
+              { f: 1046.5, d: 0.45, t: 0.48 },
+              { f: 783.99, d: 0.18, t: 1.02 },
+              { f: 1046.5, d: 0.65, t: 1.22 },
+            ]
+          : [
+              { f: 440.0, d: 0.35, t: 0 },
+              { f: 392.0, d: 0.35, t: 0.38 },
+              { f: 349.23, d: 0.35, t: 0.76 },
+              { f: 329.63, d: 0.65, t: 1.14 },
+              { f: 293.66, d: 0.35, t: 1.92 },
+              { f: 261.63, d: 0.35, t: 2.3 },
+              { f: 220.0, d: 0.85, t: 2.68 },
+            ];
+      const loopMs = kind === 'victory' ? 2400 : 3900;
+      const playOnce = () => {
+        if (stopped || !ctx) return;
+        const now = ctx.currentTime;
+        notes.forEach(n => {
+          if (!ctx) return;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = kind === 'victory' ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(n.f, now + n.t);
+          gain.gain.setValueAtTime(0.0001, now + n.t);
+          gain.gain.linearRampToValueAtTime(Math.max(0.03, Math.min(0.18, volume * 0.22)), now + n.t + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + n.t);
+          osc.stop(now + n.t + n.d + 0.02);
+        });
+        timerId = window.setTimeout(playOnce, loopMs);
+      };
+      playOnce();
+    } catch { /* noop */ }
+    return () => {
+      stopped = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      try { ctx?.close(); } catch { /* noop */ }
+    };
+  };
+
   const beginWinnerCelebration = (champ: BoardPlayer) => {
     const wIdx = playersRef.current.findIndex(p => p.id === champ.id);
     if (wIdx >= 0) {
@@ -1204,22 +1266,29 @@ export default function BoardMonopoly3DGame({
       };
     }
     fadeOutAllSounds(1200);
-    if (victoryMusicUrl) {
-      if (victoryMusicTimerRef.current) window.clearTimeout(victoryMusicTimerRef.current);
-      victoryMusicTimerRef.current = window.setTimeout(() => {
-        try {
-          if (victoryAudioRef.current) {
-            victoryAudioRef.current.pause();
-            victoryAudioRef.current = null;
-          }
+    const isDefeatMusic = !isPvp && (humanLostToCpu || champ.id !== userData.uid);
+    if (victoryMusicTimerRef.current) window.clearTimeout(victoryMusicTimerRef.current);
+    victoryMusicTimerRef.current = window.setTimeout(() => {
+      try {
+        if (victoryAudioRef.current) {
+          victoryAudioRef.current.pause();
+          victoryAudioRef.current = null;
+        }
+        if (endSynthStopRef.current) {
+          endSynthStopRef.current();
+          endSynthStopRef.current = null;
+        }
+        if (!isDefeatMusic && victoryMusicUrl) {
           const audio = new Audio(victoryMusicUrl);
           audio.loop = true;
           audio.volume = Math.max(0.05, Math.min(1, battleMusicVolume ?? 0.5));
           audio.play().catch(() => {});
           victoryAudioRef.current = audio;
-        } catch { /* noop */ }
-      }, 650);
-    }
+        } else {
+          endSynthStopRef.current = playEndMusicLoop(isDefeatMusic ? 'defeat' : 'victory', battleMusicVolume ?? 0.5);
+        }
+      } catch { /* noop */ }
+    }, 650);
   };
 
   useEffect(() => {
@@ -1241,8 +1310,12 @@ export default function BoardMonopoly3DGame({
         victoryAudioRef.current.pause();
         victoryAudioRef.current = null;
       }
+      if (endSynthStopRef.current) {
+        endSynthStopRef.current();
+        endSynthStopRef.current = null;
+      }
     };
-  }, [winner, victoryMusicUrl, battleMusicVolume]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [winner, victoryMusicUrl, battleMusicVolume, humanLostToCpu]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!matchStarted || winner) return;
@@ -1614,6 +1687,7 @@ export default function BoardMonopoly3DGame({
       if (typeof payload?.turnIndex === 'number') setTurnIndex(payload.turnIndex);
       if (payload?.diceValues) setDiceValues(payload.diceValues);
       if (payload?.eventLog) setEventLog(payload.eventLog);
+      if (payload?.winner) setWinner(payload.winner);
     });
     ch.subscribe();
     roomChannelRef.current = ch;
@@ -1623,12 +1697,19 @@ export default function BoardMonopoly3DGame({
     };
   }, [roomId]);
 
-  const broadcastState = (nextTiles: BoardTile[], nextPlayers: BoardPlayer[], nextTurn: number, dice: [number, number], log: string) => {
+  const broadcastState = (
+    nextTiles: BoardTile[],
+    nextPlayers: BoardPlayer[],
+    nextTurn: number,
+    dice: [number, number],
+    log: string,
+    winnerPlayer?: BoardPlayer | null
+  ) => {
     if (isPvp && roomChannelRef.current) {
       roomChannelRef.current.send({
         type: 'broadcast',
         event: 'board_sync',
-        payload: { tiles: nextTiles, players: nextPlayers, turnIndex: nextTurn, diceValues: dice, eventLog: log },
+        payload: { tiles: nextTiles, players: nextPlayers, turnIndex: nextTurn, diceValues: dice, eventLog: log, winner: winnerPlayer || null },
       });
     }
   };
@@ -2570,8 +2651,10 @@ export default function BoardMonopoly3DGame({
       const champ = alive[0];
       const finalMs = elapsedMsRef.current;
       setElapsedMs(finalMs);
+      if (!isPvp && champ.id !== userData.uid) setHumanLostToCpu(true);
       setWinner(champ);
       pushLog(`${champ.name} venceu o Banco Imobiliário 3D!`);
+      broadcastState(resolvedTiles, resolvedPlayers, turnIndex, dice, `${champ.name} venceu o Banco Imobiliário 3D!`, champ);
       const myIdx = resolvedPlayers.findIndex(p => p.id === userData.uid);
       const myPlayer = myIdx >= 0 ? resolvedPlayers[myIdx] : resolvedPlayers[0];
       const myOwned = resolvedTiles.filter(t => t.ownerIndex === myIdx);
@@ -2607,6 +2690,15 @@ export default function BoardMonopoly3DGame({
       setTurnIndex(nextTurn);
       pushLog(finalLog);
       broadcastState(resolvedTiles, resolvedPlayers, nextTurn, dice, finalLog);
+      const myIdxNow = resolvedPlayers.findIndex(p => p.id === userData.uid);
+      if (myIdxNow >= 0 && resolvedPlayers[myIdxNow]?.bankrupt) {
+        if (!isPvp && !humanLostToCpu && !spectatingCpuFinish) {
+          setHumanLostToCpu(true);
+          setHumanEliminatedChoice({ reason: 'bankrupt' });
+        } else if (isPvp && !pvpSpectatorMode) {
+          setPvpForfeitChoice(true);
+        }
+      }
     }
     setTiles(resolvedTiles);
     setPlayers(resolvedPlayers);
@@ -3141,33 +3233,37 @@ export default function BoardMonopoly3DGame({
     pushLog(`${me.name} pagou $${actual} do empréstimo ao Banco!`);
   };
 
+  const handleForceEndCpuMatch = () => {
+    const curPlayers = playersRef.current;
+    const curTiles = tilesRef.current;
+    const alive = curPlayers.filter(p => !p.bankrupt);
+    const scoreOf = (p: BoardPlayer) => {
+      const pIdx = curPlayers.findIndex(pl => pl.id === p.id);
+      const owned = curTiles.filter(t => t.ownerIndex === pIdx);
+      return (p.money || 0) - (p.loanDebt || 0) + owned.reduce((acc, t) => acc + (t.price || 0) + getTileBuildingsInvested(t), 0);
+    };
+    const champ =
+      [...alive].sort((a, b) => scoreOf(b) - scoreOf(a))[0] ||
+      curPlayers.find(p => p.id !== userData.uid) ||
+      curPlayers[0];
+    setHumanEliminatedChoice(null);
+    setSpectatingCpuFinish(false);
+    setHumanLostToCpu(true);
+    const finalMs = matchStartRef.current ? Date.now() - matchStartRef.current : elapsedMs;
+    setElapsedMs(finalMs);
+    setWinner(champ);
+    pushLog(`Partida encerrada após desistência/falência. ${champ.name} venceu!`);
+  };
+
   const handleForfeitMatch = () => {
-    if (ambulanceAnimRef.current?.ambGroup && sceneRef.current) {
-      sceneRef.current.remove(ambulanceAnimRef.current.ambGroup);
-    }
-    ambulanceAnimRef.current?.stopSiren?.();
-    ambulanceAnimRef.current = null;
-    prevBankruptRef.current = [];
-    pendingWinnerCelebrationRef.current = null;
     if (escortAnimRef.current?.carGroup && sceneRef.current) {
       sceneRef.current.remove(escortAnimRef.current.carGroup);
     }
     escortAnimRef.current = null;
     stopPoliceSiren();
     setEscortBusy(false);
-    celebrationRef.current = null;
-    if (victoryAudioRef.current) {
-      victoryAudioRef.current.pause();
-      victoryAudioRef.current = null;
-    }
-    if (fireworksGroupRef.current) {
-      while (fireworksGroupRef.current.children.length > 0) {
-        fireworksGroupRef.current.remove(fireworksGroupRef.current.children[0]);
-      }
-    }
-    fireworksRef.current = [];
-    diceRefs.current.forEach(d => { if (d) d.visible = true; });
     pendingTimersRef.current = [];
+    rollingRef.current = false;
     setRolling(false);
     setPendingBuyTile(null);
     setPendingUpgradeTile(null);
@@ -3186,15 +3282,32 @@ export default function BoardMonopoly3DGame({
     setPlayers(nextPlayers);
 
     const others = nextPlayers.filter(p => !p.bankrupt);
-    const champ =
-      others.sort((a, b) => b.money - a.money)[0] ||
-      nextPlayers.find(p => p.id !== userData.uid) ||
-      nextPlayers[0];
-    const finalMs = matchStartRef.current ? Date.now() - matchStartRef.current : elapsedMs;
-    setElapsedMs(finalMs);
-    setWinner(champ);
-    pushLog(`${formatAvatarDisplayName(userData)} desistiu da partida. ${champ.name} venceu!`);
+    const forfeitLog = `${formatAvatarDisplayName(userData)} desistiu da partida.`;
+
+    if (others.length <= 1) {
+      const champ = others[0] || nextPlayers.find(p => p.id !== userData.uid) || nextPlayers[0];
+      const finalMs = matchStartRef.current ? Date.now() - matchStartRef.current : elapsedMs;
+      setElapsedMs(finalMs);
+      if (!isPvp) setHumanLostToCpu(true);
+      setWinner(champ);
+      pushLog(`${forfeitLog} ${champ.name} venceu!`);
+      broadcastState(nextTiles, nextPlayers, turnIndex, diceValues, `${forfeitLog} ${champ.name} venceu!`, champ);
+      onQuestComplete?.(false, 0);
+      return;
+    }
+
+    const nextTurn = turnIndex === myIdx ? advanceTurn(myIdx, nextPlayers) : turnIndex;
+    setTurnIndex(nextTurn);
+    pushLog(forfeitLog);
     onQuestComplete?.(false, 0);
+
+    if (isPvp) {
+      broadcastState(nextTiles, nextPlayers, nextTurn, diceValues, forfeitLog);
+      setPvpForfeitChoice(true);
+    } else {
+      setHumanLostToCpu(true);
+      setHumanEliminatedChoice({ reason: 'forfeit' });
+    }
   };
 
   const handleResolvePendingDebt = (declareBankrupt = false) => {
@@ -3356,6 +3469,15 @@ export default function BoardMonopoly3DGame({
       victoryAudioRef.current.pause();
       victoryAudioRef.current = null;
     }
+    if (endSynthStopRef.current) {
+      endSynthStopRef.current();
+      endSynthStopRef.current = null;
+    }
+    setHumanLostToCpu(false);
+    setHumanEliminatedChoice(null);
+    setSpectatingCpuFinish(false);
+    setPvpForfeitChoice(false);
+    setPvpSpectatorMode(false);
     if (fireworksGroupRef.current) {
       while (fireworksGroupRef.current.children.length > 0) {
         fireworksGroupRef.current.remove(fireworksGroupRef.current.children[0]);
@@ -3550,7 +3672,7 @@ export default function BoardMonopoly3DGame({
           <button onClick={onExit} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
             ← Sair
           </button>
-          {matchStarted && !winner && (
+          {matchStarted && !winner && !spectatingCpuFinish && !pvpSpectatorMode && (
             <button
               onClick={handleForfeitMatch}
               title="Desistir da partida atual"
@@ -3559,6 +3681,21 @@ export default function BoardMonopoly3DGame({
             >
               🏳️ Desistir
             </button>
+          )}
+          {matchStarted && !winner && spectatingCpuFinish && (
+            <button
+              onClick={handleForceEndCpuMatch}
+              title="Encerrar e ver o vencedor agora"
+              className="login-btn"
+              style={{ padding: '0.5rem 0.85rem', background: 'rgba(251,191,36,0.2)', border: '1px solid rgba(251,191,36,0.55)', color: '#fde047', fontWeight: 800 }}
+            >
+              🏁 Ver Vencedor
+            </button>
+          )}
+          {matchStarted && !winner && pvpSpectatorMode && (
+            <span style={{ padding: '0.45rem 0.8rem', borderRadius: '999px', background: 'rgba(56,189,248,0.18)', border: '1px solid rgba(56,189,248,0.45)', color: '#7dd3fc', fontSize: '0.78rem', fontWeight: 800 }}>
+              👀 Modo Espectador
+            </span>
           )}
         </div>
 
@@ -4369,8 +4506,8 @@ export default function BoardMonopoly3DGame({
         )}
         {winner && (
           <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
-            <div style={{ padding: '0.75rem 1.5rem', borderRadius: '999px', background: '#fbbf24', color: '#000', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Trophy size={18} /> Vitória de {winner.name}!
+            <div style={{ padding: '0.75rem 1.5rem', borderRadius: '999px', background: !isPvp && humanLostToCpu ? '#ef4444' : '#fbbf24', color: !isPvp && humanLostToCpu ? '#fff' : '#000', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Trophy size={18} /> {!isPvp && humanLostToCpu ? `Derrota — ${winner.name} venceu!` : `Vitória de ${winner.name}!`}
             </div>
             <button
               onClick={handleRestartMatch}
@@ -4382,6 +4519,73 @@ export default function BoardMonopoly3DGame({
           </div>
         )}
       </div>
+
+      {/* Modal de Escolha após Desistência / Falência contra CPU */}
+      {humanEliminatedChoice && !winner && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 55, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div className="glass-panel" style={{ maxWidth: '460px', width: '100%', padding: '1.5rem', border: '2px solid #ef4444', textAlign: 'center' }}>
+            <div style={{ fontSize: '2.2rem', marginBottom: '0.4rem' }}>{humanEliminatedChoice.reason === 'forfeit' ? '🏳️' : '💸'}</div>
+            <h3 style={{ margin: '0 0 0.45rem', color: '#fca5a5', fontSize: '1.15rem' }}>
+              {humanEliminatedChoice.reason === 'forfeit' ? 'Você desistiu da partida' : 'Você faliu nesta partida'}
+            </h3>
+            <p style={{ margin: '0 0 1.2rem', color: '#cbd5e1', fontSize: '0.88rem', lineHeight: 1.45 }}>
+              Ainda há oponentes da CPU jogando. O que deseja fazer agora?
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              <button
+                onClick={() => {
+                  setHumanEliminatedChoice(null);
+                  setSpectatingCpuFinish(true);
+                  setGameSpeed(3);
+                }}
+                className="login-btn"
+                style={{ width: '100%', padding: '0.8rem 1rem', background: 'linear-gradient(135deg, #2563eb, #1d4ed8)', color: '#fff', fontWeight: 800, border: 'none', borderRadius: '10px' }}
+              >
+                👀 Continuar assistindo a CPU jogar (3x automático)
+              </button>
+              <button
+                onClick={handleForceEndCpuMatch}
+                className="login-btn"
+                style={{ width: '100%', padding: '0.75rem 1rem', background: 'rgba(251,191,36,0.18)', border: '1px solid rgba(251,191,36,0.55)', color: '#fde047', fontWeight: 800, borderRadius: '10px' }}
+              >
+                🏁 Encerrar e ver o vencedor agora
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Escolha após Desistência no PvP */}
+      {pvpForfeitChoice && !winner && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 55, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div className="glass-panel" style={{ maxWidth: '440px', width: '100%', padding: '1.5rem', border: '2px solid #38bdf8', textAlign: 'center' }}>
+            <div style={{ fontSize: '2.2rem', marginBottom: '0.4rem' }}>🏳️</div>
+            <h3 style={{ margin: '0 0 0.45rem', color: '#7dd3fc', fontSize: '1.15rem' }}>Você saiu da disputa</h3>
+            <p style={{ margin: '0 0 1.2rem', color: '#cbd5e1', fontSize: '0.88rem', lineHeight: 1.45 }}>
+              Os demais jogadores continuam jogando normalmente. Deseja assistir ao restante da partida?
+            </p>
+            <div style={{ display: 'flex', gap: '0.65rem' }}>
+              <button
+                onClick={() => {
+                  setPvpForfeitChoice(false);
+                  setPvpSpectatorMode(true);
+                }}
+                className="login-btn"
+                style={{ flex: 1, padding: '0.78rem', background: 'linear-gradient(135deg, #0284c7, #0369a1)', color: '#fff', fontWeight: 800, border: 'none', borderRadius: '10px' }}
+              >
+                👀 Assistir como Espectador
+              </button>
+              <button
+                onClick={onExit}
+                className="login-btn"
+                style={{ flex: 1, padding: '0.78rem', background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.5)', color: '#fca5a5', fontWeight: 800, borderRadius: '10px' }}
+              >
+                🚪 Sair do Jogo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
