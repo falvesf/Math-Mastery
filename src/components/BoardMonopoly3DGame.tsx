@@ -1102,6 +1102,8 @@ export default function BoardMonopoly3DGame({
   const elapsedMsRef = useRef(0);
   elapsedMsRef.current = elapsedMs;
   const [gameSpeed, setGameSpeed] = useState<0 | 1 | 2 | 3>(1);
+  const [afkSeconds, setAfkSeconds] = useState(0);
+  const afkActionRef = useRef<() => void>(() => {});
   const gameSpeedRef = useRef<0 | 1 | 2 | 3>(1);
   gameSpeedRef.current = gameSpeed;
   const gameElapsedRef = useRef(0);
@@ -3379,6 +3381,112 @@ export default function BoardMonopoly3DGame({
 
   const activePlayer = players[turnIndex];
   const isMyTurn = !activePlayer?.isCpu && (!isPvp || activePlayer?.id === userData.uid);
+  const humanChancePending = !!pendingChanceCard && !players[pendingChanceCard.playerIndex]?.isCpu;
+  const waitingForHumanDecision =
+    matchStarted &&
+    !winner &&
+    gameSpeed > 0 &&
+    !rolling &&
+    !escortBusy &&
+    (isMyTurn || !!pendingBuyTile || !!pendingUpgradeTile || humanChancePending || !!pendingDebt);
+
+  const playAfkTickBeep = (urgent = false) => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = urgent ? 1040 : 780;
+      gain.gain.value = 0.06;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.11);
+      window.setTimeout(() => {
+        try { osc.stop(); ctx.close(); } catch { /* noop */ }
+      }, 130);
+    } catch { /* noop */ }
+  };
+
+  afkActionRef.current = () => {
+    if (pendingBuyTile) {
+      handleBuyProperty(false);
+      return;
+    }
+    if (pendingUpgradeTile) {
+      handleUpgradeProperty(false);
+      return;
+    }
+    if (pendingChanceCard && !players[pendingChanceCard.playerIndex]?.isCpu) {
+      if (pendingChanceCard.boardPickPending || !pendingChanceCard.revealed) {
+        setPendingChanceCard(prev => (prev ? { ...prev, boardPickPending: false, revealed: true } : null));
+      } else {
+        applyPendingChanceCard();
+      }
+      return;
+    }
+    if (pendingDebt) {
+      const myIdx = playersRef.current.findIndex(p => p.id === userData.uid);
+      const me = myIdx >= 0 ? playersRef.current[myIdx] : playersRef.current[0];
+      if ((me?.money || 0) >= 0) {
+        handleResolvePendingDebt(false);
+      } else if ((me?.loanDebt || 0) + 250 <= 1250) {
+        handleTakeBankLoan(200);
+      } else {
+        const myProps = tilesRef.current.filter(t => t.ownerIndex === myIdx);
+        if (myProps.length > 0) {
+          const cheapest = [...myProps].sort((a, b) => (a.price || 0) - (b.price || 0))[0];
+          handleSellPropertyToBank(cheapest.index);
+        } else {
+          handleForfeitMatch();
+        }
+      }
+      return;
+    }
+    if (isMyTurn) {
+      handleRollDice();
+    }
+  };
+
+  useEffect(() => {
+    setAfkSeconds(0);
+  }, [
+    waitingForHumanDecision,
+    turnIndex,
+    pendingBuyTile?.index,
+    pendingUpgradeTile?.index,
+    pendingChanceCard?.boardPickPending,
+    pendingChanceCard?.revealed,
+    pendingDebt?.log,
+  ]);
+
+  useEffect(() => {
+    if (!waitingForHumanDecision) return;
+    const resetAfk = () => setAfkSeconds(0);
+    window.addEventListener('pointerdown', resetAfk);
+    window.addEventListener('keydown', resetAfk);
+    const iv = window.setInterval(() => {
+      if (gameSpeedRef.current === 0) return;
+      setAfkSeconds(prev => {
+        const next = prev + 1;
+        if (next >= 20 && next < 30) {
+          playAfkTickBeep(next >= 27);
+        }
+        if (next >= 30) {
+          window.setTimeout(() => afkActionRef.current(), 0);
+          return 0;
+        }
+        return next;
+      });
+    }, 1000);
+    return () => {
+      window.removeEventListener('pointerdown', resetAfk);
+      window.removeEventListener('keydown', resetAfk);
+      window.clearInterval(iv);
+    };
+  }, [waitingForHumanDecision]);
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100vh', background: '#09131c', overflow: 'hidden' }}>
@@ -3486,6 +3594,10 @@ export default function BoardMonopoly3DGame({
         @keyframes faceTurnPulse {
           0%, 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0.45); }
           50% { box-shadow: 0 0 10px 2px rgba(34,197,94,0.55); }
+        }
+        @keyframes afkPulseBtn {
+          0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(251,191,36,0.75); }
+          100% { transform: scale(1.05); box-shadow: 0 0 18px 5px rgba(251,191,36,0.9); }
         }
       `}</style>
       {matchStarted && (
@@ -4088,7 +4200,12 @@ export default function BoardMonopoly3DGame({
       {/* Modal de Compra de Propriedade / Companhia (com Título de Posse + Pagamento em Cédulas) */}
       {pendingBuyTile && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.68)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30, padding: '1rem' }}>
-          <div className="glass-panel" style={{ maxWidth: '500px', width: '100%', padding: '1.35rem', border: `2px solid ${pendingBuyTile.color}`, textAlign: 'center', maxHeight: '92vh', overflowY: 'auto' }}>
+          <div className="glass-panel" style={{ maxWidth: '500px', width: '100%', padding: '1.35rem', border: `2px solid ${afkSeconds >= 10 ? '#fbbf24' : pendingBuyTile.color}`, textAlign: 'center', maxHeight: '92vh', overflowY: 'auto', animation: afkSeconds >= 10 ? 'afkPulseBtn 0.7s ease-in-out infinite alternate' : 'none' }}>
+            {afkSeconds >= 10 && (
+              <div style={{ marginBottom: '0.5rem', padding: '0.3rem 0.65rem', borderRadius: '999px', background: afkSeconds >= 20 ? 'rgba(239,68,68,0.22)' : 'rgba(251,191,36,0.2)', border: `1px solid ${afkSeconds >= 20 ? '#ef4444' : '#fbbf24'}`, color: afkSeconds >= 20 ? '#fca5a5' : '#fde047', fontSize: '0.74rem', fontWeight: 800, display: 'inline-block' }}>
+                ⏳ {30 - afkSeconds}s — compra será ignorada se não escolher
+              </div>
+            )}
             <div style={{ fontSize: '0.72rem', fontWeight: 900, color: '#fbbf24', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
               📜 Título de Posse Disponível
             </div>
@@ -4124,9 +4241,9 @@ export default function BoardMonopoly3DGame({
           <button
             onClick={() => setPendingChanceCard(prev => (prev ? { ...prev, boardPickPending: false, revealed: true } : null))}
             className="login-btn"
-            style={{ padding: '0.75rem 1.8rem', borderRadius: '999px', background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#000', fontWeight: 800, border: '2px solid #fde68a', boxShadow: '0 6px 20px rgba(245,158,11,0.45)' }}
+            style={{ padding: '0.75rem 1.8rem', borderRadius: '999px', background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#000', fontWeight: 800, border: '2px solid #fde68a', boxShadow: '0 6px 20px rgba(245,158,11,0.45)', animation: afkSeconds >= 10 ? 'afkPulseBtn 0.7s ease-in-out infinite alternate' : 'none' }}
           >
-            🃏 Pegar Carta do Tabuleiro
+            🃏 Pegar Carta do Tabuleiro {afkSeconds >= 10 ? `(${30 - afkSeconds}s)` : ''}
           </button>
         )}
         {matchStarted && !winner && gameSpeed === 0 && (
@@ -4161,9 +4278,21 @@ export default function BoardMonopoly3DGame({
               onClick={handleRollDice}
               disabled={rolling}
               className="login-btn"
-              style={{ padding: '0.75rem 1.8rem', borderRadius: '999px', background: 'linear-gradient(135deg, #22c55e, #15803d)', color: '#fff', fontWeight: 800, border: 'none', display: 'flex', alignItems: 'center', gap: '0.5rem', boxShadow: '0 6px 20px rgba(34,197,94,0.35)' }}
+              style={{
+                padding: '0.75rem 1.8rem',
+                borderRadius: '999px',
+                background: 'linear-gradient(135deg, #22c55e, #15803d)',
+                color: '#fff',
+                fontWeight: 800,
+                border: afkSeconds >= 10 ? '2px solid #fbbf24' : 'none',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                boxShadow: '0 6px 20px rgba(34,197,94,0.35)',
+                animation: afkSeconds >= 10 ? 'afkPulseBtn 0.7s ease-in-out infinite alternate' : 'none',
+              }}
             >
-              <Dices size={20} /> {rolling ? 'Rolando Dados...' : activePlayer.skipTurns > 1 ? 'Tentar Dupla p/ Sair' : activePlayer.skipTurns === 1 ? 'Rolar p/ Sair da Prisão' : 'Rolar 2 Dados 3D'}
+              <Dices size={20} /> {rolling ? 'Rolando Dados...' : activePlayer.skipTurns > 1 ? 'Tentar Dupla p/ Sair' : activePlayer.skipTurns === 1 ? 'Rolar p/ Sair da Prisão' : 'Rolar 2 Dados 3D'}{afkSeconds >= 10 ? ` (${30 - afkSeconds}s)` : ''}
             </button>
             <button
               onClick={() => setShowManageProps(true)}
