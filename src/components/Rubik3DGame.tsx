@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, Play, RotateCcw, Shuffle, Timer, Trophy, Users, Volume2, VolumeX, X } from 'lucide-react';
 import { ArenaDroppedCoins, useArenaCoinDrops } from './ArenaDroppedCoins';
+import LandscapeGuard from './LandscapeGuard';
 import type { UserData } from '../contexts/AuthContext';
 import type { RubikCategory } from '../lib/gameModes';
 import { fetchRubikRanking, formatStopwatchMs, recordRubikBestTime, type RubikRankingEntry } from '../lib/gameRankings';
@@ -389,6 +390,16 @@ export default function Rubik3DGame({
   const [autoSolveQueue, setAutoSolveQueue] = useState<string[]>([]);
   const [autoSolveStepIdx, setAutoSolveStepIdx] = useState(0);
   const [activeHighlightMove, setActiveHighlightMove] = useState<string | null>(null);
+  const [isCompactScreen, setIsCompactScreen] = useState(
+    () => typeof window !== 'undefined' && (window.innerWidth <= 960 || window.innerHeight <= 540)
+  );
+  useEffect(() => {
+    const onResize = () => {
+      setIsCompactScreen(window.innerWidth <= 960 || window.innerHeight <= 540);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<RubikRankingEntry[]>([]);
   const [topRecord, setTopRecord] = useState<RubikRankingEntry | null>(null);
@@ -1534,6 +1545,7 @@ export default function Rubik3DGame({
   return (
     <div style={{ position: 'relative', width: '100%', height: '100vh', background: '#0f172a', overflow: 'hidden' }}>
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+      <LandscapeGuard />
       <ArenaDroppedCoins
         droppedCoins={coinDrops.droppedCoins}
         collectPopups={coinDrops.collectPopups}
@@ -1638,28 +1650,42 @@ export default function Rubik3DGame({
 
       {/* Painel do Tutorial */}
       {mode === 'tutorial' && (
-        <div key={`tutorial-panel-${category}`} className="glass-panel" style={{ position: 'fixed', left: '16px', bottom: '84px', maxWidth: '390px', padding: '1rem', border: '1px solid rgba(251,191,36,0.5)', background: 'rgba(15,23,42,0.92)', zIndex: 12 }}>
-          <div style={{ fontSize: '0.75rem', color: '#fbbf24', fontWeight: 'bold' }}>
-            <span>TUTORIAL {category.toUpperCase()} • PASSO {tutStep + 1} DE {steps.length}</span>
+        <div
+          key={`tutorial-panel-${category}`}
+          className="glass-panel"
+          style={{
+            position: 'fixed',
+            left: isCompactScreen ? '10px' : '16px',
+            top: isCompactScreen ? '62px' : undefined,
+            bottom: isCompactScreen ? undefined : '84px',
+            maxWidth: isCompactScreen ? '245px' : '390px',
+            padding: isCompactScreen ? '0.6rem 0.75rem' : '1rem',
+            border: '1px solid rgba(251,191,36,0.5)',
+            background: 'rgba(15,23,42,0.92)',
+            zIndex: 12,
+          }}
+        >
+          <div style={{ fontSize: isCompactScreen ? '0.64rem' : '0.75rem', color: '#fbbf24', fontWeight: 'bold' }}>
+            <span>TUTORIAL {category.toUpperCase()} • {tutStep + 1}/{steps.length}</span>
           </div>
-          <h4 style={{ margin: '0.25rem 0 0.4rem 0', color: '#fff' }}><span>{currentStep.title}</span></h4>
-          <p style={{ margin: 0, fontSize: '0.84rem', color: '#cbd5e1', lineHeight: 1.45 }}><span>{currentStep.text}</span></p>
-          <div style={{ display: 'flex', gap: '0.45rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
-            <button key="btn-prev" disabled={tutStep === 0} onClick={() => setTutStep(s => Math.max(0, s - 1))} className="login-btn" style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem' }}>
-              <ChevronLeft size={14} /> <span>Anterior</span>
+          <h4 style={{ margin: '0.2rem 0 0.3rem 0', color: '#fff', fontSize: isCompactScreen ? '0.84rem' : '1rem' }}><span>{currentStep.title}</span></h4>
+          <p style={{ margin: 0, fontSize: isCompactScreen ? '0.72rem' : '0.84rem', color: '#cbd5e1', lineHeight: 1.38 }}><span>{currentStep.text}</span></p>
+          <div style={{ display: 'flex', gap: '0.35rem', marginTop: isCompactScreen ? '0.5rem' : '0.75rem', flexWrap: 'wrap' }}>
+            <button key="btn-prev" disabled={tutStep === 0} onClick={() => setTutStep(s => Math.max(0, s - 1))} className="login-btn" style={{ padding: isCompactScreen ? '0.28rem 0.5rem' : '0.4rem 0.65rem', fontSize: isCompactScreen ? '0.7rem' : '0.8rem' }}>
+              <ChevronLeft size={13} /> <span>Ant.</span>
             </button>
             {currentStep.suggestedMove && (
-              <button key={`btn-test-${tutStep}`} onClick={() => executeMove(currentStep.suggestedMove!, false)} className="login-btn" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', background: '#eab308', color: '#000', fontWeight: 'bold', border: 'none' }}>
+              <button key={`btn-test-${tutStep}`} onClick={() => executeMove(currentStep.suggestedMove!, false)} className="login-btn" style={{ padding: isCompactScreen ? '0.28rem 0.55rem' : '0.4rem 0.8rem', fontSize: isCompactScreen ? '0.7rem' : '0.8rem', background: '#eab308', color: '#000', fontWeight: 'bold', border: 'none' }}>
                 <span>Testar {currentStep.suggestedMove}</span>
               </button>
             )}
             {tutStep < steps.length - 1 ? (
-              <button key="btn-next" onClick={() => setTutStep(s => Math.min(steps.length - 1, s + 1))} className="login-btn" style={{ padding: '0.4rem 0.7rem', fontSize: '0.8rem', marginLeft: 'auto' }}>
-                <span>Próximo</span> <ChevronRight size={14} />
+              <button key="btn-next" onClick={() => setTutStep(s => Math.min(steps.length - 1, s + 1))} className="login-btn" style={{ padding: isCompactScreen ? '0.28rem 0.5rem' : '0.4rem 0.7rem', fontSize: isCompactScreen ? '0.7rem' : '0.8rem', marginLeft: 'auto' }}>
+                <span>Próx.</span> <ChevronRight size={13} />
               </button>
             ) : (
-              <button key="btn-finish" onClick={() => { setMode('play'); handleScramble(); }} className="login-btn" style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem', background: '#22c55e', color: '#000', fontWeight: 'bold', border: 'none', marginLeft: 'auto' }}>
-                <span>Ir para o Desafio!</span>
+              <button key="btn-finish" onClick={() => { setMode('play'); handleScramble(); }} className="login-btn" style={{ padding: isCompactScreen ? '0.28rem 0.55rem' : '0.4rem 0.85rem', fontSize: isCompactScreen ? '0.7rem' : '0.8rem', background: '#22c55e', color: '#000', fontWeight: 'bold', border: 'none', marginLeft: 'auto' }}>
+                <span>Desafio!</span>
               </button>
             )}
           </div>
@@ -1712,8 +1738,8 @@ export default function Rubik3DGame({
           onClick={() => setDragMode(m => (m === 'layer' ? 'rotate' : 'layer'))}
           className="login-btn"
           style={{
-            padding: '0.4rem 0.72rem',
-            fontSize: '0.8rem',
+            padding: isCompactScreen ? '0.28rem 0.5rem' : '0.4rem 0.72rem',
+            fontSize: isCompactScreen ? '0.72rem' : '0.8rem',
             fontWeight: 'bold',
             background: dragMode === 'rotate' ? '#0ea5e9' : 'rgba(255,255,255,0.1)',
             color: dragMode === 'rotate' ? '#042f2e' : '#e2e8f0',
@@ -1721,7 +1747,7 @@ export default function Rubik3DGame({
           }}
           title="Alterna entre arrastar para girar camadas ou girar o cubo inteiro (ou use o botão direito do mouse)"
         >
-          {dragMode === 'rotate' ? '🔄 Girar Cubo' : '✋ Mover Camada'}
+          {dragMode === 'rotate' ? '🔄 Girar' : '✋ Camada'}
         </button>
         {moveButtons.map(mv => {
           const isHighlighted = activeHighlightMove === mv;
@@ -1731,10 +1757,10 @@ export default function Rubik3DGame({
             onClick={() => executeMove(mv, true)}
             className="login-btn"
             style={{
-              padding: '0.4rem 0.65rem',
-              fontSize: '0.84rem',
+              padding: isCompactScreen ? '0.28rem 0.48rem' : '0.4rem 0.65rem',
+              fontSize: isCompactScreen ? '0.74rem' : '0.84rem',
               fontWeight: 'bold',
-              minWidth: '36px',
+              minWidth: isCompactScreen ? '28px' : '36px',
               background: isHighlighted ? '#facc15' : 'rgba(255,255,255,0.08)',
               color: isHighlighted ? '#000' : undefined,
               border: isHighlighted ? '2px solid #fef08a' : '1px solid rgba(255,255,255,0.15)',
@@ -1747,9 +1773,11 @@ export default function Rubik3DGame({
           </button>
           );
         })}
-        <span style={{ width: '100%', textAlign: 'center', fontSize: '0.68rem', color: '#94a3b8', marginTop: '2px' }}>
-          Teclado: W/↑ U · S/↓ D · A/← L · D/→ R · E F · Q B · Z L&apos; · X R&apos; · Shift=Inverso | Botão direito ou 🔄 gira o cubo inteiro
-        </span>
+        {!isCompactScreen && (
+          <span style={{ width: '100%', textAlign: 'center', fontSize: '0.68rem', color: '#94a3b8', marginTop: '2px' }}>
+            Teclado: W/↑ U · S/↓ D · A/← L · D/→ R · E F · Q B · Z L&apos; · X R&apos; · Shift=Inverso | Botão direito ou 🔄 gira o cubo inteiro
+          </span>
+        )}
       </div>
 
       {/* Modal Top 10 Ranking */}

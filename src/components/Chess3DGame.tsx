@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, Crown, Eye, Play, RotateCcw, Timer, Trophy, Users, Volume2, VolumeX, X } from 'lucide-react';
 import { ArenaDroppedCoins, useArenaCoinDrops } from './ArenaDroppedCoins';
+import LandscapeGuard from './LandscapeGuard';
 import type { UserData } from '../contexts/AuthContext';
 import {
   applyChessMove,
@@ -1175,6 +1176,7 @@ export default function Chess3DGame({
   return (
     <div style={{ position: 'relative', width: '100%', height: '100vh', background: '#0b1120', overflow: 'hidden' }}>
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+      <LandscapeGuard />
       <ArenaDroppedCoins
         droppedCoins={coinDrops.droppedCoins}
         collectPopups={coinDrops.collectPopups}
@@ -1205,13 +1207,13 @@ export default function Chess3DGame({
           )}
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', maxWidth: 'calc(100vw - 32px)' }}>
           {topRecord && (
-            <div style={{ padding: '0.24rem 0.9rem', borderRadius: '999px', background: 'rgba(15,23,42,0.92)', border: '1px solid rgba(251,191,36,0.55)', color: '#fbbf24', fontWeight: 900, fontSize: '0.74rem', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 2px 10px rgba(251,191,36,0.18)' }}>
-              <Trophy size={13} /> RECORDE: {topRecord.studentName} • {topRecord.wins}V{topRecord.bestTimeMs ? ` • ${formatStopwatchMs(topRecord.bestTimeMs)}` : ''}
+            <div style={{ padding: '0.22rem 0.75rem', borderRadius: '999px', background: 'rgba(15,23,42,0.92)', border: '1px solid rgba(251,191,36,0.55)', color: '#fbbf24', fontWeight: 900, fontSize: 'clamp(0.65rem, 1.8vw, 0.74rem)', letterSpacing: '0.03em', display: 'flex', alignItems: 'center', gap: '0.35rem', boxShadow: '0 2px 10px rgba(251,191,36,0.18)', maxWidth: '100%' }}>
+              <Trophy size={12} style={{ flexShrink: 0 }} /> RECORDE: {topRecord.studentName} • {topRecord.wins}V{topRecord.bestTimeMs ? ` • ${formatStopwatchMs(topRecord.bestTimeMs)}` : ''}
             </div>
           )}
-          <div style={{ padding: '0.5rem 1.1rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', fontWeight: 'bold', fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div style={{ padding: '0.42rem 0.9rem', borderRadius: '999px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', fontWeight: 'bold', fontSize: 'clamp(0.72rem, 2.1vw, 0.88rem)', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '100%' }}>
             <Crown size={17} /> {isSpectator ? `Espectador • ${turnLabel}` : matchStarted ? turnLabel : 'Prepare-se para o Xadrez 3D'}
             {isPvp && (
               <span style={{ fontSize: '0.75rem', color: pvpPeerJoined ? '#4ade80' : '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
@@ -1342,7 +1344,7 @@ export default function Chess3DGame({
                         <div style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>{r.studentName}</div>
                         <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
                           {r.wins} Xeque-Mates • {r.losses}D • {r.captures} capturas
-                          {r.bestTimeMs ? ` • Melhor tempo: ${formatStopwatchMs(r.bestTimeMs)}` : ''}
+                          {r.bestTimeMs ? ` • Melhor tempo: ${formatStopwatchMs(r.bestTimeMs)}` : r.wins > 0 ? ' • Melhor tempo: —' : ''}
                         </div>
                       </div>
                     </div>

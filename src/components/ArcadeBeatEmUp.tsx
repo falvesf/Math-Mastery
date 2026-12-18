@@ -9,6 +9,7 @@ import { DRACOLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/
 import { WalkingAnimation, PlayerObject } from 'skinview3d';
 import { ChevronLeft, Heart, Shield, Swords, Coins, Sparkles, RotateCcw, Trophy, Zap, Users, Copy, Check } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import LandscapeGuard from './LandscapeGuard';
 import { setPlayingActivity } from '../lib/onlinePresence';
 import { getSafeUrl } from '../lib/utils';
 import { fetchModelsByCategory, fetchActiveCoin, isImageUrl } from '../lib/model3d';
@@ -4705,16 +4706,19 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
 
   return (
     <div style={{ position: 'fixed', inset: 0, width: '100%', height: '100dvh', display: 'flex', flexDirection: 'column', background: '#070912', color: '#fff', overflow: 'hidden', userSelect: 'none' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 1rem', background: 'rgba(15, 23, 42, 0.92)', borderBottom: '1px solid rgba(255,255,255,0.12)', zIndex: 20, gap: '0.5rem', flexWrap: 'wrap' }}>
-        <button onClick={onExit} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', fontWeight: 'bold' }}>
-          <ChevronLeft size={18} /> Sair
+      <LandscapeGuard />
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: isTouchDevice ? '0.28rem 0.55rem' : '0.5rem 1rem', background: 'rgba(15, 23, 42, 0.92)', borderBottom: '1px solid rgba(255,255,255,0.12)', zIndex: 20, gap: '0.35rem', flexWrap: 'wrap' }}>
+        <button onClick={onExit} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.25rem', fontWeight: 'bold', fontSize: isTouchDevice ? '0.78rem' : '0.9rem' }}>
+          <ChevronLeft size={isTouchDevice ? 15 : 18} /> Sair
         </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: '900', color: '#fbbf24', letterSpacing: '0.5px' }}>
-          <Swords size={18} /> MODO ARCADE 3D
-        </div>
+        {!isTouchDevice && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: '900', color: '#fbbf24', letterSpacing: '0.5px' }}>
+            <Swords size={18} /> MODO ARCADE 3D
+          </div>
+        )}
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isTouchDevice ? '0.28rem' : '0.4rem', flexWrap: 'wrap' }}>
           <button
             onClick={() => { setCoopError(''); setShowCoopModal(true); }}
             title="Criar ou entrar em sala Co-op (1 a 4 jogadores)"
@@ -4748,7 +4752,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
               if (nextSt === 'stage1_streets') resetArcadeSessionStats();
               setStageId(nextSt);
             }}
-            style={{ background: '#1e293b', color: '#f8fafc', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '8px', padding: '0.25rem 0.5rem', fontSize: '0.78rem', fontWeight: 'bold' }}
+            style={{ background: '#1e293b', color: '#f8fafc', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '8px', padding: isTouchDevice ? '0.2rem 0.35rem' : '0.25rem 0.5rem', fontSize: isTouchDevice ? '0.7rem' : '0.78rem', fontWeight: 'bold', maxWidth: isTouchDevice ? '150px' : undefined }}
           >
             {CAMPAIGN_ORDER.map(s => (
               <option key={s.id} value={s.id}>{s.label}</option>
@@ -4785,16 +4789,16 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
         })}
 
         {/* HUD Superior Esquerdo estilo Final Fight: NOME=VIDAS + PONTUAÇÃO acima da Barra de HP sobreposta */}
-        <div style={{ position: 'absolute', top: '0.75rem', left: '0.75rem', zIndex: 10, background: 'rgba(10, 12, 22, 0.85)', backdropFilter: 'blur(6px)', border: '1px solid rgba(251,191,36,0.45)', borderRadius: '12px', padding: '0.55rem 0.85rem', minWidth: '294px', pointerEvents: 'none' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '0.85rem', marginBottom: '0.32rem', fontFamily: 'monospace' }}>
-            <span style={{ fontWeight: '900', fontSize: '0.95rem', color: extraLives === 0 ? '#f87171' : '#f8fafc', textShadow: '0 2px 0 #1e3a8a, 0 3px 6px #000', letterSpacing: '0.5px' }}>
+        <div style={{ position: 'absolute', top: isTouchDevice ? '0.4rem' : '0.75rem', left: isTouchDevice ? '0.4rem' : '0.75rem', zIndex: 10, background: 'rgba(10, 12, 22, 0.85)', backdropFilter: 'blur(6px)', border: '1px solid rgba(251,191,36,0.45)', borderRadius: '10px', padding: isTouchDevice ? '0.32rem 0.55rem' : '0.55rem 0.85rem', minWidth: isTouchDevice ? '185px' : '294px', maxWidth: isTouchDevice ? '46vw' : undefined, pointerEvents: 'none' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '0.55rem', marginBottom: '0.22rem', fontFamily: 'monospace' }}>
+            <span style={{ fontWeight: '900', fontSize: isTouchDevice ? '0.76rem' : '0.95rem', color: extraLives === 0 ? '#f87171' : '#f8fafc', textShadow: '0 2px 0 #1e3a8a, 0 3px 6px #000', letterSpacing: '0.5px' }}>
               {hudPlayerName}<span style={{ color: extraLives === 0 ? '#ef4444' : '#facc15' }}>={extraLives}</span>
             </span>
-            <span style={{ fontWeight: '900', fontSize: '1.05rem', color: '#fef08a', textShadow: '0 2px 0 #854d0e, 0 3px 6px #000', letterSpacing: '1.2px' }}>
+            <span style={{ fontWeight: '900', fontSize: isTouchDevice ? '0.84rem' : '1.05rem', color: '#fef08a', textShadow: '0 2px 0 #854d0e, 0 3px 6px #000', letterSpacing: '1px' }}>
               {String(score).padStart(6, '0')}
             </span>
           </div>
-          <div style={{ position: 'relative', height: '14px', background: prevBarColor, borderRadius: '7px', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.45)' }}>
+          <div style={{ position: 'relative', height: isTouchDevice ? '10px' : '14px', background: prevBarColor, borderRadius: '7px', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.45)' }}>
             <div style={{ width: `${Math.max(0, Math.min(100, currentBarFill))}%`, height: '100%', background: currentBarColor, transition: 'width 0.15s ease-out' }} />
             {/* Divisórias discretas indicando cada coração (20 HP) dentro da barra */}
             {[1, 2, 3, 4].map((seg) => {
@@ -4850,7 +4854,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
             </div>
           )}
           {bossHud && (
-            <div style={{ background: 'rgba(10, 12, 22, 0.88)', border: '1px solid rgba(250, 204, 21, 0.55)', borderRadius: '12px', padding: '0.5rem 0.8rem', minWidth: '250px' }}>
+            <div style={{ background: 'rgba(10, 12, 22, 0.88)', border: '1px solid rgba(250, 204, 21, 0.55)', borderRadius: '10px', padding: isTouchDevice ? '0.32rem 0.55rem' : '0.5rem 0.8rem', minWidth: isTouchDevice ? '165px' : '250px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: '900', fontSize: '0.8rem', color: '#facc15', marginBottom: '0.25rem' }}>
                 <span>{bossHud.name}</span>
                 <span>{bossHud.hp}/{bossHud.maxHp}</span>
@@ -4880,12 +4884,12 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              minWidth: '150px',
-              minHeight: '78px',
+              minWidth: isTouchDevice ? '86px' : '150px',
+              minHeight: isTouchDevice ? '48px' : '78px',
               background: 'rgba(10, 12, 22, 0.82)',
-              border: '3px solid #facc15',
-              borderRadius: '16px',
-              padding: '0.55rem 1.35rem',
+              border: '2px solid #facc15',
+              borderRadius: '12px',
+              padding: isTouchDevice ? '0.3rem 0.7rem' : '0.55rem 1.35rem',
               boxShadow: '0 0 28px rgba(250, 204, 21, 0.85), inset 0 0 12px rgba(239, 68, 68, 0.45)',
             }}
           >
@@ -4894,7 +4898,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
                 style={{
                   fontFamily: 'Impact, "Arial Black", sans-serif',
                   fontWeight: 900,
-                  fontSize: '2.55rem',
+                  fontSize: isTouchDevice ? '1.55rem' : '2.55rem',
                   letterSpacing: '3px',
                   color: '#fef08a',
                   textShadow: '0 3px 0 #dc2626, 0 5px 12px #000',
@@ -4991,8 +4995,8 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
                 joyMoveRef.current = { x: 0, y: 0 };
               }}
               style={{
-                width: '116px',
-                height: '116px',
+                width: '94px',
+                height: '94px',
                 borderRadius: '50%',
                 background: 'rgba(15, 23, 42, 0.58)',
                 border: '2px solid rgba(255,255,255,0.28)',
@@ -5007,8 +5011,8 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
               <div
                 ref={joyKnobRef}
                 style={{
-                  width: '48px',
-                  height: '48px',
+                  width: '38px',
+                  height: '38px',
                   borderRadius: '50%',
                   background: 'radial-gradient(circle at 30% 30%, #f8fafc, #94a3b8)',
                   border: '2px solid rgba(15, 23, 42, 0.7)',
@@ -5018,16 +5022,16 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, auto)', gap: '0.5rem', pointerEvents: 'auto', touchAction: 'none' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, auto)', gap: '0.38rem', pointerEvents: 'auto', touchAction: 'none' }}>
               <button
                 onPointerDown={(e) => { e.preventDefault(); jumpQueuedRef.current = true; }}
-                style={{ ...actionBtnStyle, borderRadius: '999px', padding: '0.68rem 1rem', background: 'rgba(59,130,246,0.88)' }}
+                style={{ ...actionBtnStyle, borderRadius: '999px', padding: '0.48rem 0.78rem', fontSize: '0.78rem', background: 'rgba(59,130,246,0.88)' }}
               >
                 Pular
               </button>
               <button
                 onPointerDown={(e) => { e.preventDefault(); kickQueuedRef.current = true; }}
-                style={{ ...actionBtnStyle, borderRadius: '999px', padding: '0.68rem 1rem', background: 'rgba(234,179,8,0.92)', color: '#0f172a' }}
+                style={{ ...actionBtnStyle, borderRadius: '999px', padding: '0.48rem 0.78rem', fontSize: '0.78rem', background: 'rgba(234,179,8,0.92)', color: '#0f172a' }}
               >
                 🦵 Chute
               </button>
@@ -5036,17 +5040,18 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
                 style={{
                   ...actionBtnStyle,
                   borderRadius: '999px',
-                  padding: '0.68rem 1rem',
+                  padding: '0.48rem 0.78rem',
+                  fontSize: '0.78rem',
                   background: (specialCooldownPct > 0 || playerHp < playerMaxHp * 0.25) ? 'rgba(100,116,139,0.68)' : 'rgba(168,85,247,0.92)',
                 }}
               >
-                <Zap size={16} /> Especial {specialCooldownPct > 0 ? `${Math.ceil(specialCooldownPct / 28)}s` : ''}
+                <Zap size={14} /> Especial {specialCooldownPct > 0 ? `${Math.ceil(specialCooldownPct / 28)}s` : ''}
               </button>
               <button
                 onPointerDown={(e) => { e.preventDefault(); attackQueuedRef.current = true; }}
-                style={{ ...actionBtnStyle, borderRadius: '999px', padding: '0.72rem 1.25rem', background: 'rgba(239,68,68,0.94)' }}
+                style={{ ...actionBtnStyle, borderRadius: '999px', padding: '0.5rem 0.92rem', fontSize: '0.8rem', background: 'rgba(239,68,68,0.94)' }}
               >
-                <Swords size={18} /> Bater
+                <Swords size={15} /> Bater
               </button>
             </div>
           </div>
