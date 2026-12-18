@@ -2783,8 +2783,9 @@ export default function BoardMonopoly3DGame({
           }
         } else if (landed.ownerIndex !== rollerIdx) {
           const ownerPlayer = nextPlayers[landed.ownerIndex];
-          if (ownerPlayer.skipTurns > 0) {
-            log += `Caiu em ${landed.name}, mas ${ownerPlayer.name} está na Prisão e não recebe aluguel!`;
+          const ownerInJail = (ownerPlayer?.skipTurns || 0) > 0 || (playersRef.current[landed.ownerIndex]?.skipTurns || 0) > 0;
+          if (ownerInJail) {
+            log += `Caiu em ${landed.name}, mas ${ownerPlayer?.name || 'o dono'} está na Prisão e não recebe aluguel!`;
           } else {
             let rent = 0;
             if (landed.type === 'company') {
@@ -3679,6 +3680,11 @@ export default function BoardMonopoly3DGame({
                 <div style={{ fontWeight: 'bold', fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: '0.35rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: p.shirtColor, display: 'inline-block', flexShrink: 0 }} />
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name} {p.bankrupt ? '(Faliu)' : ''}</span>
+                  {p.skipTurns > 0 && !p.bankrupt && (
+                    <span title="Na Prisão — não recebe aluguel" style={{ fontSize: '0.64rem', fontWeight: 800, color: '#fca5a5', background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: '999px', padding: '0 0.35rem', flexShrink: 0 }}>
+                      🔒 {p.skipTurns}r
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: '0.74rem', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.28rem', flexWrap: 'wrap', marginTop: '2px' }}>
                   {ownedCompanies.length > 0 && (
