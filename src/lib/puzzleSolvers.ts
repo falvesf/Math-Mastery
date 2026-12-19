@@ -568,13 +568,13 @@ function solvePhaseBidirectional(start: Cube3State, phase: number, maxHalfDepth:
   const allowed = PHASE_MOVES[phase];
   type Node = { state: Cube3State; lastFace: number; parent: string | null; moveIdx: number };
 
-  // For phase 0 & 1, forward BFS on coset key is tiny & instant (max 7 / 10 moves).
-  if (phase < 2) {
+  // Phase 0 (G0 -> G1): forward BFS on edge orientations (only 2,048 states total, max 7 moves)
+  if (phase === 0) {
     const visited = new Map<string, Node>();
     let frontier: string[] = [startId];
     visited.set(startId, { state: start, lastFace: -1, parent: null, moveIdx: -1 });
 
-    for (let d = 0; d < maxHalfDepth * 2; d++) {
+    for (let d = 0; d < 8; d++) {
       const nextF: string[] = [];
       for (const k of frontier) {
         const node = visited.get(k)!;
@@ -583,7 +583,7 @@ function solvePhaseBidirectional(start: Cube3State, phase: number, maxHalfDepth:
           if (spec.faceIdx === node.lastFace) continue;
           if (node.lastFace !== -1 && (spec.faceIdx >> 1) === (node.lastFace >> 1) && spec.faceIdx < node.lastFace) continue;
           const ns = applyBase3(node.state, spec.face, spec.times);
-          const nk = phaseGoalId(ns, phase);
+          const nk = phaseGoalId(ns, 0);
           if (nk === targetId) {
             const path: number[] = [mIdx];
             let cur: string | null = k;
@@ -602,7 +602,99 @@ function solvePhaseBidirectional(start: Cube3State, phase: number, maxHalfDepth:
         }
       }
       frontier = nextF;
-      if (frontier.length === 0 || visited.size > 150000) break;
+      if (frontier.length === 0) break;
+    }
+    return null;
+  }
+
+  // Phase 1 (G1 -> G2): Bidirectional BFS on (co, eSlice) coset (covers all 10-move states in ~15ms)
+  if (phase === 1) {
+    const invMoveIdx1 = (mIdx: number) => {
+      const spec = MOVE_3X3_FN[mIdx];
+      if (spec.times === 2) return mIdx;
+      return spec.times === 1 ? mIdx + 2 : mIdx - 2;
+    };
+    const solvedG2: Cube3State = {
+      cp: new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]),
+      co: new Uint8Array(8),
+      ep: new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+      eo: new Uint8Array(12),
+    };
+    const fwdVisited = new Map<string, Node>();
+    const bwdVisited = new Map<string, Node>();
+    let fwdFrontier: string[] = [startId];
+    let bwdFrontier: string[] = [targetId];
+    fwdVisited.set(startId, { state: start, lastFace: -1, parent: null, moveIdx: -1 });
+    bwdVisited.set(targetId, { state: solvedG2, lastFace: -1, parent: null, moveIdx: -1 });
+
+    const reconstructG1 = (meet: string): { moves: number[]; state: Cube3State } => {
+      const left: number[] = [];
+      let cur: string | null = meet;
+      while (cur) {
+        const n = fwdVisited.get(cur)!;
+        if (n.moveIdx >= 0) left.push(n.moveIdx);
+        cur = n.parent;
+      }
+      left.reverse();
+      const right: number[] = [];
+      cur = meet;
+      while (cur) {
+        const n = bwdVisited.get(cur)!;
+        if (n.moveIdx >= 0) right.push(invMoveIdx1(n.moveIdx));
+        cur = n.parent;
+      }
+      const moves = [...left, ...right];
+      let st = start;
+      for (const m of moves) {
+        const sp = MOVE_3X3_FN[m];
+        st = applyBase3(st, sp.face, sp.times);
+      }
+      return { moves, state: st };
+    };
+
+    let fd = 0;
+    let bd = 0;
+    while (fd < maxHalfDepth || bd < maxHalfDepth) {
+      const expandFwd = fd < maxHalfDepth && (bd >= maxHalfDepth || fwdFrontier.length <= bwdFrontier.length);
+      if (expandFwd) {
+        fd++;
+        const nextF: string[] = [];
+        for (const k of fwdFrontier) {
+          const node = fwdVisited.get(k)!;
+          for (const mIdx of allowed) {
+            const spec = MOVE_3X3_FN[mIdx];
+            if (spec.faceIdx === node.lastFace) continue;
+            const ns = applyBase3(node.state, spec.face, spec.times);
+            const nk = phaseGoalId(ns, 1);
+            if (!fwdVisited.has(nk)) {
+              fwdVisited.set(nk, { state: ns, lastFace: spec.faceIdx, parent: k, moveIdx: mIdx });
+              if (bwdVisited.has(nk)) return reconstructG1(nk);
+              nextF.push(nk);
+            }
+          }
+        }
+        fwdFrontier = nextF;
+        if (fwdFrontier.length === 0) break;
+      } else {
+        bd++;
+        const nextF: string[] = [];
+        for (const k of bwdFrontier) {
+          const node = bwdVisited.get(k)!;
+          for (const mIdx of allowed) {
+            const spec = MOVE_3X3_FN[mIdx];
+            if (spec.faceIdx === node.lastFace) continue;
+            const ns = applyBase3(node.state, spec.face, spec.times);
+            const nk = phaseGoalId(ns, 1);
+            if (!bwdVisited.has(nk)) {
+              bwdVisited.set(nk, { state: ns, lastFace: spec.faceIdx, parent: k, moveIdx: mIdx });
+              if (fwdVisited.has(nk)) return reconstructG1(nk);
+              nextF.push(nk);
+            }
+          }
+        }
+        bwdFrontier = nextF;
+        if (bwdFrontier.length === 0) break;
+      }
     }
     return null;
   }
@@ -904,14 +996,36 @@ export function solve3x3Optimal(cubies: SolverCubie[]): string[] | null {
     cur = res.state;
   }
 
-  // Convert move indices (including X2) into quarter-turn moves matching Rubik3DGame.tsx
+  // Convert move indices (including X2) into quarter-turn moves in world frame
+  const FACE_NORMALS: Record<'U' | 'D' | 'R' | 'L' | 'F' | 'B', THREE.Vector3> = {
+    U: new THREE.Vector3(0, 1, 0),
+    D: new THREE.Vector3(0, -1, 0),
+    R: new THREE.Vector3(1, 0, 0),
+    L: new THREE.Vector3(-1, 0, 0),
+    F: new THREE.Vector3(0, 0, 1),
+    B: new THREE.Vector3(0, 0, -1),
+  };
+  const mapFaceToWorld = (f: 'U' | 'D' | 'R' | 'L' | 'F' | 'B'): 'U' | 'D' | 'R' | 'L' | 'F' | 'B' => {
+    const v = FACE_NORMALS[f].clone().applyQuaternion(T);
+    let best: 'U' | 'D' | 'R' | 'L' | 'F' | 'B' = f;
+    let bestDot = -Infinity;
+    for (const k of ['U', 'D', 'R', 'L', 'F', 'B'] as const) {
+      const d = v.dot(FACE_NORMALS[k]);
+      if (d > bestDot) {
+        bestDot = d;
+        best = k;
+      }
+    }
+    return best;
+  };
+
   const out: string[] = [];
   for (const mIdx of allMoves) {
     const spec = MOVE_3X3_FN[mIdx];
-    // Map back through T if cube was whole-rotated (T is identity when centers didn't move)
-    if (spec.times === 1) out.push(spec.face);
-    else if (spec.times === 2) { out.push(spec.face); out.push(spec.face); }
-    else out.push(`${spec.face}'`);
+    const wf = mapFaceToWorld(spec.face);
+    if (spec.times === 1) out.push(wf);
+    else if (spec.times === 2) { out.push(wf); out.push(wf); }
+    else out.push(`${wf}'`);
   }
   return out;
 }

@@ -1034,7 +1034,7 @@ export default function Rubik3DGame({
     return { axis, angle, selected: puzzle.cubies.filter(selector) };
   }, [category]);
 
-  const executeMove = useCallback((move: string, recordMove = true, durationMs = 190) => {
+  const executeMove = useCallback((move: string, recordMove = true, durationMs = 220) => {
     moveQueueRef.current.push({ move, durationMs, recordMove });
     if (recordMove) {
       const stack = playerSolutionRef.current;
@@ -1259,7 +1259,11 @@ export default function Rubik3DGame({
     populateThemedEnvironment(scene, themeGroup, resolveSceneTheme(battleBiome), -1.2);
 
     const camera = new THREE.PerspectiveCamera(45, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 100);
-    camera.position.set(0, 1.8, 7.6);
+    if (playStateRef.current.mode === 'play') {
+      camera.position.set(0, 2.0, 9.2);
+    } else {
+      camera.position.set(0, 1.8, 7.6);
+    }
     camera.lookAt(0, 0.35, 0);
     cameraRef.current = camera;
 
@@ -1418,7 +1422,7 @@ export default function Rubik3DGame({
       }
 
       const puzzle = mainPuzzleRef.current;
-      if (puzzle && !activeAnimRef.current) {
+      if (puzzle && !activeAnimRef.current && moveQueueRef.current.length === 0) {
         const rect = renderer.domElement.getBoundingClientRect();
         const ndc = new THREE.Vector2(
           ((e.clientX - rect.left) / rect.width) * 2 - 1,
@@ -1496,7 +1500,7 @@ export default function Rubik3DGame({
 
     // Cubo Principal do Jogador 1
     const mainPuzzle = buildPuzzleGroup(category, MAIN_UNIT);
-    mainPuzzle.root.position.set(0, 0.5, 0);
+    mainPuzzle.root.position.set(playStateRef.current.mode === 'play' ? -2.15 : 0, 0.5, 0);
     mainPuzzle.root.rotation.set(0.32, -0.55, 0);
     scene.add(mainPuzzle.root);
     mainPuzzleRef.current = mainPuzzle;
@@ -1650,7 +1654,7 @@ export default function Rubik3DGame({
     const clock = new THREE.Clock();
     let animId = 0;
     const animate = () => {
-      const dt = clock.getDelta();
+      const dt = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
 
       // Processa fila de rotações suaves em 3D (Cubo principal + Mini cubo espelho do Jogador 1)
@@ -1907,7 +1911,7 @@ export default function Rubik3DGame({
       if (p2ShadowRef.current) p2ShadowRef.current.visible = true;
       if (cam) { cam.position.set(0, 2.0, 9.2); cam.lookAt(0, 0.35, 0); }
     }
-  }, [mode, isPvp, cpuMonsterName]);
+  }, [mode, isPvp, cpuMonsterName, category, battleBiome, getMoveSpec]);
 
   // Atualiza seta 3D do tutorial conforme o passo atual
   useEffect(() => {
