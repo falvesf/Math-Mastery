@@ -2107,50 +2107,75 @@ export default function BoardMonopoly3DGame({
     };
     renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
 
-    // Cria até 4 Avatares reais / Monstros como Pinos no Tabuleiro
+    // Cria até 5 Avatares reais / Monstros como Pinos no Tabuleiro
     let disposed = false;
-    rigsRef.current = new Array(clampedCount).fill(null);
+    const savedActiveMatch = Boolean(savedBoardSession?.matchStarted);
+    const initialList = playersRef.current;
+    rigsRef.current = new Array(initialList.length).fill(null);
     const pawnOffsets = PAWN_OFFSETS;
-    const startPos = getTileWorldPos(0);
 
-    loadRealPlayerAvatarRig(userData, 1.1, false).then(rig => {
-      if (disposed) return;
-      rig.basePosition.set(startPos.x + pawnOffsets[0][0], 0.1, startPos.z + pawnOffsets[0][1]);
-      rig.group.position.copy(rig.basePosition);
-      scene.add(rig.group);
-      rigsRef.current[0] = rig;
-    });
-
-    if (isPvp) {
-      for (let idx = 1; idx < clampedCount; idx++) {
-        const rig = buildSingleSceneAvatar({ shirtColor: players[idx].shirtColor, hairColor: '#1e293b' }, 1.1);
-        rig.basePosition.set(startPos.x + pawnOffsets[idx][0], 0.1, startPos.z + pawnOffsets[idx][1]);
+    if (savedActiveMatch) {
+      // Sessão restaurada: mantém ordem, nomes, monstros e posições exatas no tabuleiro
+      initialList.forEach(async (pl, idx) => {
+        const tp = getTileWorldPos(pl.position || 0);
+        const off = pawnOffsets[idx] || [0, 0];
+        let rig: ThreeAvatarRig;
+        if (!pl.isCpu && pl.id === userData.uid) {
+          rig = await loadRealPlayerAvatarRig(userData, 1.1, false);
+        } else if (pl.isCpu && pl.avatarConfig) {
+          rig = await loadMonsterRig({ id: pl.id, name: pl.name, config: pl.avatarConfig }, 1.1);
+        } else {
+          rig = buildSingleSceneAvatar({ shirtColor: pl.shirtColor, hairColor: '#1e293b' }, 1.1);
+        }
+        if (disposed) return;
+        rig.basePosition.set(tp.x + off[0], 0.1, tp.z + off[1]);
         rig.group.position.copy(rig.basePosition);
+        if (pl.bankrupt) rig.group.visible = false;
         scene.add(rig.group);
         rigsRef.current[idx] = rig;
-      }
+      });
     } else {
-      fetchMissionOrRandomMonsters(questId, clampedCount - 1).then(async monsters => {
+      const startPos = getTileWorldPos(0);
+
+      loadRealPlayerAvatarRig(userData, 1.1, false).then(rig => {
         if (disposed) return;
-        setPlayers(prev =>
-          prev.map((pl, idx) =>
-            idx > 0 && monsters[idx - 1]
-              ? { ...pl, name: monsters[idx - 1].name, avatarConfig: monsters[idx - 1].config }
-              : pl
-          )
-        );
+        rig.basePosition.set(startPos.x + pawnOffsets[0][0], 0.1, startPos.z + pawnOffsets[0][1]);
+        rig.group.position.copy(rig.basePosition);
+        scene.add(rig.group);
+        rigsRef.current[0] = rig;
+      });
+
+      if (isPvp) {
         for (let idx = 1; idx < clampedCount; idx++) {
-          const m = monsters[idx - 1];
-          const rig = m
-            ? await loadMonsterRig(m, 1.1)
-            : buildSingleSceneAvatar({ shirtColor: players[idx].shirtColor, hairColor: '#1e293b' }, 1.1);
-          if (disposed) return;
+          const rig = buildSingleSceneAvatar({ shirtColor: players[idx].shirtColor, hairColor: '#1e293b' }, 1.1);
           rig.basePosition.set(startPos.x + pawnOffsets[idx][0], 0.1, startPos.z + pawnOffsets[idx][1]);
           rig.group.position.copy(rig.basePosition);
           scene.add(rig.group);
           rigsRef.current[idx] = rig;
         }
-      });
+      } else {
+        fetchMissionOrRandomMonsters(questId, clampedCount - 1).then(async monsters => {
+          if (disposed) return;
+          setPlayers(prev =>
+            prev.map((pl, idx) =>
+              idx > 0 && monsters[idx - 1]
+                ? { ...pl, name: monsters[idx - 1].name, avatarConfig: monsters[idx - 1].config }
+                : pl
+            )
+          );
+          for (let idx = 1; idx < clampedCount; idx++) {
+            const m = monsters[idx - 1];
+            const rig = m
+              ? await loadMonsterRig(m, 1.1)
+              : buildSingleSceneAvatar({ shirtColor: players[idx].shirtColor, hairColor: '#1e293b' }, 1.1);
+            if (disposed) return;
+            rig.basePosition.set(startPos.x + pawnOffsets[idx][0], 0.1, startPos.z + pawnOffsets[idx][1]);
+            rig.group.position.copy(rig.basePosition);
+            scene.add(rig.group);
+            rigsRef.current[idx] = rig;
+          }
+        });
+      }
     }
 
     const onResize = () => {
@@ -4726,8 +4751,8 @@ export default function BoardMonopoly3DGame({
           <div className="glass-panel" style={{ maxWidth: '470px', width: '100%', padding: '1.35rem', border: `2px solid ${pendingUpgradeTile.color}`, textAlign: 'center' }}>
             <Building2 size={28} color="#22c55e" style={{ marginBottom: '0.35rem' }} />
             <h3 style={{ margin: '0 0 0.3rem 0' }}>Expandir {pendingUpgradeTile.name}</h3>
-            <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.84rem', color: '#cbd5e1' }}>
-              Nível atual: <strong>{getBuildingLabel(pendingUpgradeTile.houses)}</strong> → Próximo: <strong style={{ color: '#4ade80' }}>{getBuildingLabel((pendingUpgradeTile.houses || 0) + 1)}</strong>
+            <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+              Nível atual: <strong>{getBuildingLabel(pendingUpgradeTile.houses)}</strong> → Próximo: <strong style={{ color: '#15803d' }}>{getBuildingLabel((pendingUpgradeTile.houses || 0) + 1)}</strong>
             </p>
             <BanknotePaymentPicker
               targetAmount={getBuildCost(pendingUpgradeTile)}
@@ -4756,17 +4781,17 @@ export default function BoardMonopoly3DGame({
         const curDebt = me?.loanDebt || 0;
         return (
           <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 38, padding: '1rem' }} onClick={() => setShowBankModal(false)}>
-            <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '450px', width: '100%', padding: '1.35rem', border: '1px solid rgba(251,191,36,0.5)' }}>
+            <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '450px', width: '100%', padding: '1.35rem', border: '1px solid rgba(245,158,11,0.5)', background: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                <h3 style={{ margin: 0, color: '#fbbf24' }}>🏦 Banco & Empréstimos</h3>
-                <button onClick={() => setShowBankModal(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontWeight: 800 }}>✕</button>
+                <h3 style={{ margin: 0, color: 'var(--gold-primary)' }}>🏦 Banco & Empréstimos</h3>
+                <button onClick={() => setShowBankModal(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontWeight: 800 }}>✕</button>
               </div>
-              <p style={{ fontSize: '0.82rem', color: '#cbd5e1', margin: '0 0 0.9rem 0' }}>
+              <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 0.9rem 0' }}>
                 Precisa de dinheiro para investir ou pagar dívidas? O Banco empresta com <strong>20% de juros</strong> (teto de $1.800 em dívida). Ao passar pelo Início, até $100 são abatidos automaticamente.
               </p>
-              <div style={{ padding: '0.65rem 0.85rem', borderRadius: '8px', background: 'rgba(15,23,42,0.75)', marginBottom: '0.9rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-                <span>Saldo atual: <strong style={{ color: '#4ade80' }}>${me?.money.toLocaleString('pt-BR')}</strong></span>
-                <span>Dívida no Banco: <strong style={{ color: curDebt > 0 ? '#f87171' : '#94a3b8' }}>${curDebt}</strong></span>
+              <div style={{ padding: '0.65rem 0.85rem', borderRadius: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', marginBottom: '0.9rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
+                <span>Saldo atual: <strong style={{ color: '#15803d' }}>${me?.money.toLocaleString('pt-BR')}</strong></span>
+                <span>Dívida no Banco: <strong style={{ color: curDebt > 0 ? '#dc2626' : 'var(--text-secondary)' }}>${curDebt}</strong></span>
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
                 {[200, 400, 600].map(amt => {
@@ -4778,7 +4803,7 @@ export default function BoardMonopoly3DGame({
                       disabled={!allowed}
                       onClick={() => handleTakeBankLoan(amt)}
                       className="login-btn"
-                      style={{ flex: 1, minWidth: '115px', padding: '0.55rem', fontSize: '0.78rem', background: allowed ? 'rgba(251,191,36,0.2)' : 'rgba(255,255,255,0.06)', border: '1px solid rgba(251,191,36,0.45)', color: allowed ? '#fde047' : '#64748b', cursor: allowed ? 'pointer' : 'not-allowed' }}
+                      style={{ flex: 1, minWidth: '115px', padding: '0.55rem', fontSize: '0.78rem', background: allowed ? 'rgba(245,158,11,0.18)' : 'var(--bg-card)', border: '1px solid rgba(245,158,11,0.5)', color: allowed ? '#b45309' : 'var(--text-secondary)', fontWeight: 700, cursor: allowed ? 'pointer' : 'not-allowed' }}
                     >
                       +${amt} <span style={{ display: 'block', fontSize: '0.66rem', opacity: 0.85 }}>(dívida +${cost})</span>
                     </button>
@@ -4787,7 +4812,7 @@ export default function BoardMonopoly3DGame({
               </div>
               {curDebt > 0 && (me?.money || 0) > 0 && (
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <button onClick={() => handleRepayBankLoan(100)} className="login-btn" style={{ flex: 1, padding: '0.5rem', fontSize: '0.78rem', background: 'rgba(34,197,94,0.2)', border: '1px solid rgba(34,197,94,0.45)', color: '#86efac' }}>
+                  <button onClick={() => handleRepayBankLoan(100)} className="login-btn" style={{ flex: 1, padding: '0.5rem', fontSize: '0.78rem', background: 'rgba(34,197,94,0.18)', border: '1px solid rgba(34,197,94,0.45)', color: '#15803d', fontWeight: 700 }}>
                     Amortizar $100
                   </button>
                   <button onClick={() => handleRepayBankLoan(curDebt)} className="login-btn" style={{ flex: 1, padding: '0.5rem', fontSize: '0.78rem', background: '#22c55e', color: '#000', fontWeight: 800, border: 'none' }}>
@@ -4811,9 +4836,9 @@ export default function BoardMonopoly3DGame({
         void _canLoanMore;
         return (
           <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 42, padding: '1rem' }}>
-            <div className="glass-panel" style={{ maxWidth: '720px', width: '100%', padding: '1.35rem', border: '2px solid #ef4444', maxHeight: '90vh', overflowY: 'auto' }}>
-              <h3 style={{ margin: '0 0 0.35rem 0', color: '#f87171' }}>⚠️ Saldo Negativo: ${me?.money}</h3>
-              <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.84rem', color: '#cbd5e1' }}>
+            <div className="glass-panel" style={{ maxWidth: '720px', width: '100%', padding: '1.35rem', border: '2px solid #ef4444', background: 'var(--bg-panel)', color: 'var(--text-primary)', maxHeight: '90vh', overflowY: 'auto' }}>
+              <h3 style={{ margin: '0 0 0.35rem 0', color: '#dc2626' }}>⚠️ Saldo Negativo: ${me?.money}</h3>
+              <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
                 Analise as cartas de posse abaixo para decidir qual vender ao banco ou faça um empréstimo com juros (20%) para quitar sua dívida:
               </p>
 
@@ -4827,7 +4852,7 @@ export default function BoardMonopoly3DGame({
                       disabled={!ok}
                       onClick={() => handleTakeBankLoan(amt)}
                       className="login-btn"
-                      style={{ flex: 1, padding: '0.5rem', fontSize: '0.78rem', background: ok ? 'rgba(251,191,36,0.2)' : 'rgba(255,255,255,0.06)', border: '1px solid rgba(251,191,36,0.45)', color: ok ? '#fde047' : '#64748b' }}
+                      style={{ flex: 1, padding: '0.5rem', fontSize: '0.78rem', background: ok ? 'rgba(245,158,11,0.18)' : 'var(--bg-card)', border: '1px solid rgba(245,158,11,0.5)', color: ok ? '#b45309' : 'var(--text-secondary)', fontWeight: 700 }}
                     >
                       🏦 Empréstimo +${amt} (dívida +${cost})
                     </button>
@@ -4837,7 +4862,7 @@ export default function BoardMonopoly3DGame({
 
               <div style={{ maxHeight: '380px', overflowY: 'auto', marginBottom: '1rem', paddingRight: '4px' }}>
                 {myProps.length === 0 ? (
-                  <p style={{ color: '#94a3b8', fontSize: '0.82rem', margin: 0 }}>Você não possui mais terrenos para vender.</p>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', margin: 0 }}>Você não possui mais terrenos para vender.</p>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: '0.75rem' }}>
                     {myProps.map(t => (
@@ -4846,7 +4871,7 @@ export default function BoardMonopoly3DGame({
                         <button
                           onClick={() => handleSellPropertyToBank(t.index)}
                           className="login-btn"
-                          style={{ padding: '0.4rem 0.65rem', fontSize: '0.74rem', background: 'rgba(239,68,68,0.22)', border: '1px solid rgba(239,68,68,0.5)', color: '#fca5a5', width: '100%' }}
+                          style={{ padding: '0.4rem 0.65rem', fontSize: '0.74rem', background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.5)', color: '#dc2626', fontWeight: 700, width: '100%' }}
                         >
                           {(t.houses || 0) > 0
                             ? `Vender Imóvel (+$${Math.round(getBuildCost(t, t.houses || 1) * 0.5)})`
@@ -4863,14 +4888,14 @@ export default function BoardMonopoly3DGame({
                   disabled={!canRecover}
                   onClick={() => handleResolvePendingDebt(false)}
                   className="login-btn"
-                  style={{ flex: 1, minWidth: '200px', padding: '0.7rem', background: canRecover ? '#22c55e' : 'rgba(255,255,255,0.1)', color: canRecover ? '#000' : '#94a3b8', fontWeight: 800, border: 'none', cursor: canRecover ? 'pointer' : 'not-allowed' }}
+                  style={{ flex: 1, minWidth: '200px', padding: '0.7rem', background: canRecover ? '#22c55e' : 'var(--bg-card)', color: canRecover ? '#000' : 'var(--text-secondary)', fontWeight: 800, border: canRecover ? 'none' : '1px solid var(--border-glass)', cursor: canRecover ? 'pointer' : 'not-allowed' }}
                 >
                   ✅ Quitar Dívida e Continuar
                 </button>
                 <button
                   onClick={handleForfeitMatch}
                   className="login-btn"
-                  style={{ flex: 1, minWidth: '170px', padding: '0.7rem', background: 'rgba(239,68,68,0.22)', border: '1px solid rgba(239,68,68,0.55)', color: '#fca5a5', fontWeight: 800 }}
+                  style={{ flex: 1, minWidth: '170px', padding: '0.7rem', background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.55)', color: '#dc2626', fontWeight: 800 }}
                 >
                   🏳️ Desistir da Partida
                 </button>
@@ -4883,16 +4908,16 @@ export default function BoardMonopoly3DGame({
       {/* Modal Suas Cartas de Título de Posse (Visualizar & Vender ao Banco) */}
       {showManageProps && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 35, padding: '1rem' }} onClick={() => setShowManageProps(false)}>
-          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '720px', width: '100%', padding: '1.35rem', border: '1px solid rgba(56,189,248,0.45)' }}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '720px', width: '100%', padding: '1.35rem', border: '1px solid rgba(56,189,248,0.45)', background: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
               <h3 style={{ margin: 0, fontSize: '1.08rem' }}>🃏 Suas Cartas de Título de Posse</h3>
-              <button onClick={() => setShowManageProps(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontWeight: 800 }}>✕</button>
+              <button onClick={() => setShowManageProps(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontWeight: 800 }}>✕</button>
             </div>
             {(() => {
               const myIdx = players.findIndex(p => p.id === userData.uid);
               const myProps = tiles.filter(t => t.ownerIndex === myIdx);
               if (myProps.length === 0) {
-                return <p style={{ color: '#94a3b8', fontSize: '0.85rem' }}>Você ainda não possui nenhum Título de Posse.</p>;
+                return <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Você ainda não possui nenhum Título de Posse.</p>;
               }
               return (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: '0.75rem', maxHeight: '420px', overflowY: 'auto', paddingRight: '4px' }}>
@@ -4902,7 +4927,7 @@ export default function BoardMonopoly3DGame({
                       <button
                         onClick={() => handleSellPropertyToBank(t.index)}
                         className="login-btn"
-                        style={{ padding: '0.38rem 0.6rem', fontSize: '0.72rem', background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(239,68,68,0.45)', color: '#fca5a5', width: '100%' }}
+                        style={{ padding: '0.38rem 0.6rem', fontSize: '0.72rem', background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.45)', color: '#dc2626', fontWeight: 700, width: '100%' }}
                       >
                         {(t.houses || 0) > 0
                           ? `Vender Imóvel (+$${Math.round(getBuildCost(t, t.houses || 1) * 0.5)})`
@@ -4920,13 +4945,13 @@ export default function BoardMonopoly3DGame({
       {/* Modal de Compra de Propriedade / Companhia (com Título de Posse + Pagamento em Cédulas) */}
       {pendingBuyTile && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.68)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30, padding: '1rem' }}>
-          <div className="glass-panel" style={{ maxWidth: '500px', width: '100%', padding: '1.35rem', border: `2px solid ${afkSeconds >= 10 ? '#fbbf24' : pendingBuyTile.color}`, textAlign: 'center', maxHeight: '92vh', overflowY: 'auto', animation: afkSeconds >= 10 ? 'afkPulseBtn 0.7s ease-in-out infinite alternate' : 'none' }}>
+          <div className="glass-panel" style={{ maxWidth: '500px', width: '100%', padding: '1.35rem', border: `2px solid ${afkSeconds >= 10 ? '#fbbf24' : pendingBuyTile.color}`, background: 'var(--bg-panel)', color: 'var(--text-primary)', textAlign: 'center', maxHeight: '92vh', overflowY: 'auto', animation: afkSeconds >= 10 ? 'afkPulseBtn 0.7s ease-in-out infinite alternate' : 'none' }}>
             {afkSeconds >= 10 && (
-              <div style={{ marginBottom: '0.5rem', padding: '0.3rem 0.65rem', borderRadius: '999px', background: afkSeconds >= 20 ? 'rgba(239,68,68,0.22)' : 'rgba(251,191,36,0.2)', border: `1px solid ${afkSeconds >= 20 ? '#ef4444' : '#fbbf24'}`, color: afkSeconds >= 20 ? '#fca5a5' : '#fde047', fontSize: '0.74rem', fontWeight: 800, display: 'inline-block' }}>
+              <div style={{ marginBottom: '0.5rem', padding: '0.3rem 0.65rem', borderRadius: '999px', background: afkSeconds >= 20 ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)', border: `1px solid ${afkSeconds >= 20 ? '#ef4444' : '#f59e0b'}`, color: afkSeconds >= 20 ? '#dc2626' : '#b45309', fontSize: '0.74rem', fontWeight: 800, display: 'inline-block' }}>
                 ⏳ {30 - afkSeconds}s — compra será ignorada se não escolher
               </div>
             )}
-            <div style={{ fontSize: '0.72rem', fontWeight: 900, color: '#fbbf24', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
+            <div style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--gold-primary)', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
               📜 Título de Posse Disponível
             </div>
             <div style={{ maxWidth: '280px', margin: '0 auto 0.9rem' }}>
@@ -4967,7 +4992,7 @@ export default function BoardMonopoly3DGame({
           </button>
         )}
         {matchStarted && !winner && gameSpeed === 0 && (
-          <div style={{ padding: '0.4rem 1rem', borderRadius: '999px', background: 'rgba(239,68,68,0.22)', border: '1px solid rgba(239,68,68,0.55)', color: '#fca5a5', fontSize: '0.8rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+          <div style={{ padding: '0.4rem 1rem', borderRadius: '999px', background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.55)', color: '#dc2626', fontSize: '0.8rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
             <span>⏸️ Jogo Pausado</span>
             <button
               type="button"
@@ -5050,12 +5075,12 @@ export default function BoardMonopoly3DGame({
       {/* Modal de Escolha após Desistência / Falência contra CPU */}
       {humanEliminatedChoice && !winner && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 55, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
-          <div className="glass-panel" style={{ maxWidth: '460px', width: '100%', padding: '1.5rem', border: '2px solid #ef4444', textAlign: 'center' }}>
+          <div className="glass-panel" style={{ maxWidth: '460px', width: '100%', padding: '1.5rem', border: '2px solid #ef4444', background: 'var(--bg-panel)', color: 'var(--text-primary)', textAlign: 'center' }}>
             <div style={{ fontSize: '2.2rem', marginBottom: '0.4rem' }}>{humanEliminatedChoice.reason === 'forfeit' ? '🏳️' : '💸'}</div>
-            <h3 style={{ margin: '0 0 0.45rem', color: '#fca5a5', fontSize: '1.15rem' }}>
+            <h3 style={{ margin: '0 0 0.45rem', color: '#dc2626', fontSize: '1.15rem' }}>
               {humanEliminatedChoice.reason === 'forfeit' ? 'Você desistiu da partida' : 'Você faliu nesta partida'}
             </h3>
-            <p style={{ margin: '0 0 1.2rem', color: '#cbd5e1', fontSize: '0.88rem', lineHeight: 1.45 }}>
+            <p style={{ margin: '0 0 1.2rem', color: 'var(--text-secondary)', fontSize: '0.88rem', lineHeight: 1.45 }}>
               Ainda há oponentes da CPU jogando. O que deseja fazer agora?
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
@@ -5073,7 +5098,7 @@ export default function BoardMonopoly3DGame({
               <button
                 onClick={handleForceEndCpuMatch}
                 className="login-btn"
-                style={{ width: '100%', padding: '0.75rem 1rem', background: 'rgba(251,191,36,0.18)', border: '1px solid rgba(251,191,36,0.55)', color: '#fde047', fontWeight: 800, borderRadius: '10px' }}
+                style={{ width: '100%', padding: '0.75rem 1rem', background: 'rgba(245,158,11,0.18)', border: '1px solid rgba(245,158,11,0.55)', color: '#b45309', fontWeight: 800, borderRadius: '10px' }}
               >
                 🏁 Encerrar e ver o vencedor agora
               </button>
@@ -5085,10 +5110,10 @@ export default function BoardMonopoly3DGame({
       {/* Modal de Escolha após Desistência no PvP */}
       {pvpForfeitChoice && !winner && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 55, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
-          <div className="glass-panel" style={{ maxWidth: '440px', width: '100%', padding: '1.5rem', border: '2px solid #38bdf8', textAlign: 'center' }}>
+          <div className="glass-panel" style={{ maxWidth: '440px', width: '100%', padding: '1.5rem', border: '2px solid #38bdf8', background: 'var(--bg-panel)', color: 'var(--text-primary)', textAlign: 'center' }}>
             <div style={{ fontSize: '2.2rem', marginBottom: '0.4rem' }}>🏳️</div>
-            <h3 style={{ margin: '0 0 0.45rem', color: '#7dd3fc', fontSize: '1.15rem' }}>Você saiu da disputa</h3>
-            <p style={{ margin: '0 0 1.2rem', color: '#cbd5e1', fontSize: '0.88rem', lineHeight: 1.45 }}>
+            <h3 style={{ margin: '0 0 0.45rem', color: '#0284c7', fontSize: '1.15rem' }}>Você saiu da disputa</h3>
+            <p style={{ margin: '0 0 1.2rem', color: 'var(--text-secondary)', fontSize: '0.88rem', lineHeight: 1.45 }}>
               Os demais jogadores continuam jogando normalmente. Deseja assistir ao restante da partida?
             </p>
             <div style={{ display: 'flex', gap: '0.65rem' }}>
@@ -5105,7 +5130,7 @@ export default function BoardMonopoly3DGame({
               <button
                 onClick={handleExitClean}
                 className="login-btn"
-                style={{ flex: 1, padding: '0.78rem', background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.5)', color: '#fca5a5', fontWeight: 800, borderRadius: '10px' }}
+                style={{ flex: 1, padding: '0.78rem', background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.5)', color: '#dc2626', fontWeight: 800, borderRadius: '10px' }}
               >
                 🚪 Sair do Jogo
               </button>
