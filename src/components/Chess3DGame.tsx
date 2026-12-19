@@ -228,7 +228,7 @@ export default function Chess3DGame({
   const storageKey = `chess_match_${roomId || questId || 'solo'}`;
   const savedMatch = (() => {
     try {
-      const raw = sessionStorage.getItem(storageKey);
+      const raw = localStorage.getItem(storageKey);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -427,7 +427,13 @@ export default function Chess3DGame({
           });
         } else {
           ch.send({ type: 'broadcast', event: 'peer_ready', payload: { name: userDataRef.current.name } });
+          ch.send({ type: 'broadcast', event: 'chess_sync_request', payload: {} });
         }
+      }
+    });
+    ch.on('broadcast', { event: 'chess_sync_request' }, () => {
+      if (!isSpectator && matchStartedRef.current && roomChannelRef.current) {
+        roomChannelRef.current.send({ type: 'broadcast', event: 'chess_state_sync', payload: { state: stateRef.current } });
       }
     });
     roomChannelRef.current = ch;
@@ -463,11 +469,11 @@ export default function Chess3DGame({
     };
   }, [spectators]);
 
-  // Persiste partida em sessionStorage para nunca perder o estado por recarregamento de foco/auth
+  // Persiste partida em localStorage para nunca perder o estado por recarregamento ou queda de internet
   useEffect(() => {
     if (isSpectator) return;
     try {
-      sessionStorage.setItem(
+      localStorage.setItem(
         storageKey,
         JSON.stringify({
           gameState,
@@ -478,6 +484,16 @@ export default function Chess3DGame({
       );
     } catch { /* ignore quota */ }
   }, [gameState, matchStarted, elapsedMs, storageKey, isSpectator]);
+
+  useEffect(() => {
+    if (isSpectator || !matchStarted || gameState.status === 'checkmate' || gameState.status === 'stalemate') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isSpectator, matchStarted, gameState.status]);
 
   // Cronômetro em tempo real da partida (só conta após iniciar)
   useEffect(() => {
@@ -1132,7 +1148,7 @@ export default function Chess3DGame({
   };
 
   const handleExitClean = () => {
-    try { sessionStorage.removeItem(storageKey); } catch { /* ignore */ }
+    try { localStorage.removeItem(storageKey); } catch { /* ignore */ }
     onExit();
   };
 

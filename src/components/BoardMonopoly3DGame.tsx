@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Building2, Coins, Dices, GraduationCap, HelpCircle, Home, RotateCcw, Sparkles as _Sparkles, Timer, Trophy, X } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import { fetchBoardRanking, formatStopwatchMs, recordBoardMatchResult, type BoardRankingEntry } from '../lib/gameRankings';
@@ -1129,9 +1129,25 @@ export default function BoardMonopoly3DGame({
   const clampedCount = Math.max(2, Math.min(5, playerCount));
   const startingMoney = getStartingMoneyForCount(clampedCount);
   const isPvp = !!isPvpProp && !!roomId;
+  const boardSessionKey = `board_session_${roomId || `solo_${questId || 'free'}_${userData.uid}`}`;
+  const savedBoardSession = useMemo(() => {
+    try {
+      const raw = localStorage.getItem(boardSessionKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, [boardSessionKey]);
 
-  const [tiles, setTiles] = useState<BoardTile[]>(() => INITIAL_TILES.map(t => ({ ...t })));
+  const [tiles, setTiles] = useState<BoardTile[]>(() =>
+    Array.isArray(savedBoardSession?.tiles) && savedBoardSession.tiles.length === INITIAL_TILES.length
+      ? savedBoardSession.tiles
+      : INITIAL_TILES.map(t => ({ ...t }))
+  );
   const [players, setPlayers] = useState<BoardPlayer[]>(() => {
+    if (Array.isArray(savedBoardSession?.players) && savedBoardSession.players.length >= 2) {
+      return savedBoardSession.players;
+    }
     const cpuColors = ['#ef4444', '#22c55e', '#eab308', '#a855f7'];
     const list: BoardPlayer[] = [
       {
@@ -1163,13 +1179,25 @@ export default function BoardMonopoly3DGame({
     return list;
   });
 
-  const [turnIndex, setTurnIndex] = useState(0);
-  const [liveTile, setLiveTile] = useState<{ index: number; playerName: string } | null>(null);
-  const [diceValues, setDiceValues] = useState<[number, number]>([1, 1]);
+  const [turnIndex, setTurnIndex] = useState<number>(() =>
+    typeof savedBoardSession?.turnIndex === 'number' ? savedBoardSession.turnIndex : 0
+  );
+  const [liveTile, setLiveTile] = useState<{ index: number; playerName: string } | null>(() =>
+    savedBoardSession?.liveTile || null
+  );
+  const [diceValues, setDiceValues] = useState<[number, number]>(() =>
+    Array.isArray(savedBoardSession?.diceValues) && savedBoardSession.diceValues.length === 2
+      ? savedBoardSession.diceValues
+      : [1, 1]
+  );
   const [rolling, setRolling] = useState(false);
   const [escortBusy, setEscortBusy] = useState(false);
-  const [eventLog, setEventLog] = useState<string>('Role os 2 dados 3D para iniciar!');
-  const [actionHistory, setActionHistory] = useState<string[]>([]);
+  const [eventLog, setEventLog] = useState<string>(() =>
+    typeof savedBoardSession?.eventLog === 'string' ? savedBoardSession.eventLog : 'Role os 2 dados 3D para iniciar!'
+  );
+  const [actionHistory, setActionHistory] = useState<string[]>(() =>
+    Array.isArray(savedBoardSession?.actionHistory) ? savedBoardSession.actionHistory : []
+  );
   const [pendingBuyTile, setPendingBuyTile] = useState<(BoardTile & { buyerIndex?: number }) | null>(null);
   const [pendingUpgradeTile, setPendingUpgradeTile] = useState<(BoardTile & { buyerIndex?: number }) | null>(null);
   const [showManageProps, setShowManageProps] = useState(false);
@@ -1216,7 +1244,7 @@ export default function BoardMonopoly3DGame({
   tilesRef.current = tiles;
   const playersRef = useRef(players);
   playersRef.current = players;
-  const [winner, setWinner] = useState<BoardPlayer | null>(null);
+  const [winner, setWinner] = useState<BoardPlayer | null>(() => savedBoardSession?.winner || null);
   const winnerRef = useRef<BoardPlayer | null>(null);
   winnerRef.current = winner;
   const [humanLostToCpu, setHumanLostToCpu] = useState(false);
@@ -1242,18 +1270,26 @@ export default function BoardMonopoly3DGame({
   const turnIndexRef = useRef(0);
   turnIndexRef.current = turnIndex;
   useBattleMusic(winner ? undefined : battleMusicUrl, battleMusicVolume);
-  const [matchStarted, setMatchStarted] = useState(false);
+  const [matchStarted, setMatchStarted] = useState<boolean>(() => Boolean(savedBoardSession?.matchStarted));
   const matchStartedRef = useRef(false);
   matchStartedRef.current = matchStarted;
-  const [preGameStep, setPreGameStep] = useState<'bills' | 'order'>('bills');
+  const [preGameStep, setPreGameStep] = useState<'bills' | 'order'>(() =>
+    savedBoardSession?.matchStarted ? 'order' : 'bills'
+  );
   const [billSelection, setBillSelection] = useState<Record<number, number>>(() => loadSavedBillsPacket(userData.uid, startingMoney));
-  const [myBills, setMyBills] = useState<Record<number, number>>(() => loadSavedBillsPacket(userData.uid, startingMoney));
+  const [myBills, setMyBills] = useState<Record<number, number>>(() =>
+    savedBoardSession?.myBills && typeof savedBoardSession.myBills === 'object'
+      ? savedBoardSession.myBills
+      : loadSavedBillsPacket(userData.uid, startingMoney)
+  );
   const [orderRolls, setOrderRolls] = useState<Record<string, { d1: number; d2: number; total: number }>>({});
   const [rollingOrder, setRollingOrder] = useState(false);
   const [randomizingOpponents, setRandomizingOpponents] = useState(false);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const spectatorRigsRef = useRef<Map<string, ThreeAvatarRig>>(new Map());
-  const [elapsedMs, setElapsedMs] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState<number>(() =>
+    typeof savedBoardSession?.elapsedMs === 'number' ? savedBoardSession.elapsedMs : 0
+  );
   const elapsedMsRef = useRef(0);
   elapsedMsRef.current = elapsedMs;
   const [gameSpeed, setGameSpeed] = useState<0 | 1 | 2 | 3>(1);
@@ -1266,7 +1302,47 @@ export default function BoardMonopoly3DGame({
   const scheduleGameTimer = (cb: () => void, baseMs: number) => {
     pendingTimersRef.current.push({ remaining: baseMs, cb });
   };
-  const matchStartRef = useRef<number | null>(null);
+  const matchStartRef = useRef<number | null>(
+    savedBoardSession?.matchStarted ? Date.now() - (Number(savedBoardSession?.elapsedMs) || 0) : null
+  );
+
+  // Persiste sessão em andamento no localStorage (só limpa ao clicar em Sair ou Reiniciar)
+  useEffect(() => {
+    if (!matchStarted) return;
+    try {
+      localStorage.setItem(
+        boardSessionKey,
+        JSON.stringify({
+          matchStarted: true,
+          tiles,
+          players,
+          turnIndex,
+          diceValues,
+          eventLog,
+          actionHistory,
+          myBills,
+          elapsedMs,
+          liveTile,
+          winner,
+        })
+      );
+    } catch {}
+  }, [boardSessionKey, matchStarted, tiles, players, turnIndex, diceValues, eventLog, actionHistory, myBills, elapsedMs, liveTile, winner]);
+
+  useEffect(() => {
+    if (!matchStarted || winner) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [matchStarted, winner]);
+
+  const handleExitClean = () => {
+    try { localStorage.removeItem(boardSessionKey); } catch {}
+    onExit();
+  };
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<BoardRankingEntry[]>([]);
   const [topRecord, setTopRecord] = useState<BoardRankingEntry | null>(null);
@@ -1823,7 +1899,7 @@ export default function BoardMonopoly3DGame({
   ]);
   const roomChannelRef = useRef<any>(null);
 
-  // Sincronização PvP
+  // Sincronização PvP (inclui reconexão automática se a página recarregar ou a internet oscilar)
   useEffect(() => {
     if (!roomId) return;
     const ch = supabase.channel(`board_room_${roomId}`, { config: { broadcast: { self: false } } });
@@ -1833,9 +1909,39 @@ export default function BoardMonopoly3DGame({
       if (typeof payload?.turnIndex === 'number') setTurnIndex(payload.turnIndex);
       if (payload?.diceValues) setDiceValues(payload.diceValues);
       if (payload?.eventLog) setEventLog(payload.eventLog);
+      if (Array.isArray(payload?.actionHistory)) setActionHistory(payload.actionHistory);
+      if (payload?.liveTile) setLiveTile(payload.liveTile);
+      if (typeof payload?.elapsedMs === 'number') setElapsedMs(payload.elapsedMs);
       if (payload?.winner) setWinner(payload.winner);
+      if (payload?.matchStarted) {
+        setMatchStarted(true);
+        setPreGameStep('order');
+      }
     });
-    ch.subscribe();
+    ch.on('broadcast', { event: 'board_sync_request' }, () => {
+      if (!matchStartedRef.current || !roomChannelRef.current) return;
+      roomChannelRef.current.send({
+        type: 'broadcast',
+        event: 'board_sync',
+        payload: {
+          matchStarted: true,
+          tiles: tilesRef.current,
+          players: playersRef.current,
+          turnIndex,
+          diceValues,
+          eventLog,
+          actionHistory,
+          elapsedMs: elapsedMsRef.current,
+          liveTile,
+          winner: winnerRef.current || null,
+        },
+      });
+    });
+    ch.subscribe((status: string) => {
+      if (status === 'SUBSCRIBED') {
+        ch.send({ type: 'broadcast', event: 'board_sync_request', payload: { uid: userData.uid } });
+      }
+    });
     roomChannelRef.current = ch;
     return () => {
       supabase.removeChannel(ch);
@@ -1855,7 +1961,7 @@ export default function BoardMonopoly3DGame({
       roomChannelRef.current.send({
         type: 'broadcast',
         event: 'board_sync',
-        payload: { tiles: nextTiles, players: nextPlayers, turnIndex: nextTurn, diceValues: dice, eventLog: log, winner: winnerPlayer || null },
+        payload: { matchStarted: matchStartedRef.current, tiles: nextTiles, players: nextPlayers, turnIndex: nextTurn, diceValues: dice, eventLog: log, winner: winnerPlayer || null },
       });
     }
   };
@@ -3688,6 +3794,7 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleRestartMatch = () => {
+    try { localStorage.removeItem(boardSessionKey); } catch {}
     if (ambulanceAnimRef.current?.ambGroup && sceneRef.current) {
       sceneRef.current.remove(ambulanceAnimRef.current.ambGroup);
     }
@@ -3913,7 +4020,7 @@ export default function BoardMonopoly3DGame({
       {/* Barra Superior */}
       <div style={{ position: 'fixed', top: isCompactScreen ? '6px' : '14px', left: isCompactScreen ? '8px' : '16px', right: isCompactScreen ? '8px' : '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: isCompactScreen ? '0.3rem' : '0.75rem', flexWrap: 'wrap', zIndex: 10, pointerEvents: 'none' }}>
         <div style={{ display: 'flex', gap: isCompactScreen ? '0.28rem' : '0.45rem', alignItems: 'center', pointerEvents: 'auto' }}>
-          <button onClick={onExit} className="login-btn" style={{ padding: isCompactScreen ? '0.3rem 0.55rem' : '0.5rem 0.9rem', fontSize: isCompactScreen ? '0.72rem' : '0.85rem', background: 'var(--bg-panel)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}>
+          <button onClick={handleExitClean} className="login-btn" style={{ padding: isCompactScreen ? '0.3rem 0.55rem' : '0.5rem 0.9rem', fontSize: isCompactScreen ? '0.72rem' : '0.85rem', background: 'var(--bg-panel)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}>
             ← Sair
           </button>
           {matchStarted && !winner && !spectatingCpuFinish && !pvpSpectatorMode && (
@@ -4294,7 +4401,7 @@ export default function BoardMonopoly3DGame({
           <div className="glass-panel" style={{ position: 'relative', maxWidth: '610px', width: '100%', padding: '1.5rem', border: '2px solid rgba(34,197,94,0.55)', textAlign: 'center', maxHeight: '92vh', overflowY: 'auto', color: 'var(--text-primary)' }}>
             <button
               type="button"
-              onClick={onExit}
+              onClick={handleExitClean}
               className="login-btn"
               title="Sair da missão"
               style={{ position: 'absolute', top: '0.9rem', left: '0.9rem', padding: '0.35rem 0.75rem', fontSize: '0.78rem', background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(239,68,68,0.45)', color: '#dc2626', borderRadius: '8px', cursor: 'pointer', fontWeight: 700 }}
@@ -4996,7 +5103,7 @@ export default function BoardMonopoly3DGame({
                 👀 Assistir como Espectador
               </button>
               <button
-                onClick={onExit}
+                onClick={handleExitClean}
                 className="login-btn"
                 style={{ flex: 1, padding: '0.78rem', background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.5)', color: '#fca5a5', fontWeight: 800, borderRadius: '10px' }}
               >

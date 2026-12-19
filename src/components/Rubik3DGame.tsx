@@ -377,15 +377,24 @@ export default function Rubik3DGame({
       setTutStep(0);
     }
   }, [lockedCategory]);
-  const [mode, setMode] = useState<'tutorial' | 'play'>('tutorial');
+  const rubikSessionKey = `rubik_session_${roomId || `solo_${questId || 'free'}_${category}_${userData.uid}`}`;
+  const savedRubikSession = (() => {
+    try {
+      const raw = localStorage.getItem(rubikSessionKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch { return null; }
+  })();
+  const [mode, setMode] = useState<'tutorial' | 'play'>(() => savedRubikSession?.mode === 'play' ? 'play' : 'tutorial');
   const [tutStep, setTutStep] = useState(0);
-  const [movesCount, setMovesCount] = useState(0);
-  const [moveHistory, setMoveHistory] = useState<string[]>([]);
-  const [scrambled, setScrambled] = useState(false);
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [elapsedMs, setElapsedMs] = useState(0);
-  const [solvedBanner, setSolvedBanner] = useState('');
-  const [opponentWon, setOpponentWon] = useState(false);
+  const [movesCount, setMovesCount] = useState<number>(() => Number(savedRubikSession?.movesCount) || 0);
+  const [moveHistory, setMoveHistory] = useState<string[]>(() => Array.isArray(savedRubikSession?.moveHistory) ? savedRubikSession.moveHistory : []);
+  const [scrambled, setScrambled] = useState<boolean>(() => Boolean(savedRubikSession?.scrambled));
+  const [timerRunning, setTimerRunning] = useState<boolean>(() => Boolean(savedRubikSession?.scrambled && !savedRubikSession?.solvedBanner));
+  const [elapsedMs, setElapsedMs] = useState<number>(() => Number(savedRubikSession?.elapsedMs) || 0);
+  const [solvedBanner, setSolvedBanner] = useState<string>(() => savedRubikSession?.solvedBanner || '');
+  const [opponentWon, setOpponentWon] = useState<boolean>(() => Boolean(savedRubikSession?.opponentWon));
+  const scrambleSeqRef = useRef<string[]>(Array.isArray(savedRubikSession?.scrambleSeq) ? savedRubikSession.scrambleSeq : []);
+  const restoredSessionMovesRef = useRef<boolean>(false);
   const [autoSolving, setAutoSolving] = useState(false);
   const [autoSolveQueue, setAutoSolveQueue] = useState<string[]>([]);
   const [autoSolveStepIdx, setAutoSolveStepIdx] = useState(0);
@@ -415,7 +424,79 @@ export default function Rubik3DGame({
   const playStateRef = useRef({ mode, scrambled, timerRunning });
   playStateRef.current = { mode, scrambled, timerRunning };
 
-  const startTimeRef = useRef<number | null>(null);
+  const startTimeRef = useRef<number | null>(
+    savedRubikSession?.scrambled && !savedRubikSession?.solvedBanner
+      ? Date.now() - (Number(savedRubikSession?.elapsedMs) || 0)
+      : null
+  );
+  const oppMoveHistoryRef = useRef<string[]>(Array.isArray(savedRubikSession?.oppMoveHistory) ? savedRubikSession.oppMoveHistory : []);
+
+  useEffect(() => {
+    if (!scrambled && mode !== 'play') return;
+    try {
+      localStorage.setItem(
+        rubikSessionKey,
+        JSON.stringify({
+          mode,
+          scrambled,
+          scrambleSeq: scrambleSeqRef.current,
+          moveHistory,
+          oppMoveHistory: oppMoveHistoryRef.current,
+          movesCount,
+          elapsedMs,
+          solvedBanner,
+          opponentWon,
+          playerSolution: playerSolutionRef.current,
+          oppSolution: oppSolutionRef.current,
+        })
+      );
+    } catch {}
+  }, [rubikSessionKey, mode, scrambled, moveHistory, movesCount, elapsedMs, solvedBanner, opponentWon]);
+
+  useEffect(() => {
+    if (mode !== 'play' || !scrambled || solvedBanner) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [mode, scrambled, solvedBanner]);
+
+  // Se restaurado de localStorage, reaplica o embaralhamento + lances salvos assim que o cubo 3D montar
+  useEffect(() => {
+    if (restoredSessionMovesRef.current || !savedRubikSession?.scrambled) return;
+    const id = window.setInterval(() => {
+      if (!mainPuzzleRef.current) return;
+      restoredSessionMovesRef.current = true;
+      window.clearInterval(id);
+      if (Array.isArray(savedRubikSession.playerSolution)) {
+        playerSolutionRef.current = [...savedRubikSession.playerSolution];
+      }
+      if (Array.isArray(savedRubikSession.oppSolution)) {
+        oppSolutionRef.current = [...savedRubikSession.oppSolution];
+      }
+      const seq = Array.isArray(savedRubikSession.scrambleSeq) ? savedRubikSession.scrambleSeq : [];
+      const hist = Array.isArray(savedRubikSession.moveHistory) ? savedRubikSession.moveHistory : [];
+      const oppHist = Array.isArray(savedRubikSession.oppMoveHistory) ? savedRubikSession.oppMoveHistory : [];
+      for (const m of seq) {
+        moveQueueRef.current.push({ move: m, durationMs: 1, recordMove: false });
+        oppMoveQueueRef.current.push({ move: m, durationMs: 1, recordMove: false });
+      }
+      for (const m of hist) {
+        moveQueueRef.current.push({ move: m, durationMs: 1, recordMove: false });
+      }
+      for (const m of oppHist) {
+        oppMoveQueueRef.current.push({ move: m, durationMs: 1, recordMove: false });
+      }
+    }, 100);
+    return () => window.clearInterval(id);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleExitClean = () => {
+    try { localStorage.removeItem(rubikSessionKey); } catch {}
+    onExit();
+  };
   const executeMoveRef = useRef<(move: string, recordMove?: boolean) => void>(() => {});
   const mainPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
   const miniPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
@@ -480,7 +561,34 @@ export default function Rubik3DGame({
     const ch = supabase.channel(`rubik_room_${roomId}`, { config: { broadcast: { self: false } } });
     ch.on('broadcast', { event: 'rubik_move' }, ({ payload }: any) => {
       if (payload?.move) {
+        oppMoveHistoryRef.current.push(payload.move);
         oppMoveQueueRef.current.push({ move: payload.move, durationMs: 190, recordMove: false });
+      }
+    });
+    ch.on('broadcast', { event: 'rubik_sync_request' }, () => {
+      if (!roomChannelRef.current || !playStateRef.current.scrambled) return;
+      roomChannelRef.current.send({
+        type: 'broadcast',
+        event: 'rubik_sync_state',
+        payload: {
+          scrambleSeq: scrambleSeqRef.current,
+          moves: moveHistory,
+          solved: Boolean(solvedBanner),
+        },
+      });
+    });
+    ch.on('broadcast', { event: 'rubik_sync_state' }, ({ payload }: any) => {
+      if (Array.isArray(payload?.scrambleSeq) && oppMoveHistoryRef.current.length === 0) {
+        for (const m of payload.scrambleSeq) {
+          oppMoveQueueRef.current.push({ move: m, durationMs: 1, recordMove: false });
+        }
+      }
+      if (Array.isArray(payload?.moves) && payload.moves.length > oppMoveHistoryRef.current.length) {
+        const missing = payload.moves.slice(oppMoveHistoryRef.current.length);
+        oppMoveHistoryRef.current.push(...missing);
+        for (const m of missing) {
+          oppMoveQueueRef.current.push({ move: m, durationMs: 1, recordMove: false });
+        }
       }
     });
     ch.on('broadcast', { event: 'rubik_solved' }, ({ payload }: any) => {
@@ -491,7 +599,11 @@ export default function Rubik3DGame({
       if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'celebrate', 2.4);
       setSolvedBanner(`${payload?.name || 'Adversário'} resolveu em ${formatStopwatchMs(payload?.timeMs || 0)}!`);
     });
-    ch.subscribe();
+    ch.subscribe((status: string) => {
+      if (status === 'SUBSCRIBED') {
+        ch.send({ type: 'broadcast', event: 'rubik_sync_request', payload: {} });
+      }
+    });
     roomChannelRef.current = ch;
     return () => {
       supabase.removeChannel(ch);
@@ -1485,6 +1597,8 @@ export default function Rubik3DGame({
       oppMoveQueueRef.current.push({ move: m, durationMs: 80, recordMove: false });
     }
     const rev = [...seq].reverse().map(invertMove);
+    scrambleSeqRef.current = seq;
+    oppMoveHistoryRef.current = [];
     oppSolutionRef.current = [...rev];
     playerSolutionRef.current = [...rev];
     setScrambled(true);
@@ -1556,7 +1670,7 @@ export default function Rubik3DGame({
       {/* Barra Superior */}
       <div style={{ position: 'fixed', top: '14px', left: '16px', right: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem', zIndex: 10 }}>
         <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
-          <button onClick={onExit} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
+          <button onClick={handleExitClean} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
             ← Sair
           </button>
 

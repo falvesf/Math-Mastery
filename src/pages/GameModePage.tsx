@@ -15,7 +15,7 @@ import BoardMonopoly3DGame from '../components/BoardMonopoly3DGame';
 
 export default function GameModePage() {
   const { mode } = useParams<{ mode: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { userData, updateUserDataLocally } = useAuth();
   const { tenantId } = useTenant();
@@ -56,7 +56,27 @@ export default function GameModePage() {
     const id = window.setTimeout(() => setRewardBanner(null), 6000);
     return () => window.clearTimeout(id);
   }, [rewardBanner]);
-  const [roomId] = useState<string>(() => joinRoomId || `room_${gameMode}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const roomPersistKey = `active_game_room_${gameMode}_${questId || 'free'}`;
+  const urlRoomId = searchParams.get('room');
+  const [roomId] = useState<string>(() => {
+    if (joinRoomId) return joinRoomId;
+    if (urlRoomId) return urlRoomId;
+    try {
+      const existing = sessionStorage.getItem(roomPersistKey);
+      if (existing) return existing;
+    } catch {}
+    return `room_${gameMode}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  });
+
+  useEffect(() => {
+    if (joinRoomId) return;
+    try { sessionStorage.setItem(roomPersistKey, roomId); } catch {}
+    if (searchParams.get('room') !== roomId) {
+      const next = new URLSearchParams(searchParams);
+      next.set('room', roomId);
+      setSearchParams(next, { replace: true });
+    }
+  }, [joinRoomId, roomId, roomPersistKey, searchParams, setSearchParams]);
   const isSpectator = searchParams.get('spectate') === '1';
   const isChallenger = !!joinRoomId && !isSpectator;
   const isPvpMode = (!!joinRoomId || searchParams.get('pvp') === '1' || forcedPvpSession) && !isSpectator;
@@ -254,6 +274,7 @@ export default function GameModePage() {
 
   const handleExit = () => {
     if (transition === 'exit') return;
+    try { sessionStorage.removeItem(roomPersistKey); } catch {}
     window.dispatchEvent(new CustomEvent('battle-music-fadeout', { detail: { durationMs: 850 } }));
     try { fadeOutAllSounds(850); } catch { /* noop */ }
     setTransition('exit');

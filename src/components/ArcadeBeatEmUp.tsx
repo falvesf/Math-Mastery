@@ -474,7 +474,25 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
     }
   };
   const containerRef = useRef<HTMLDivElement>(null);
-  const [stageId, setStageId] = useState<ArcadeStageId>(initialStage);
+  const [coopRoomCode, setCoopRoomCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const sp = new URLSearchParams(window.location.search);
+    const fromUrl = (sp.get('sala') || sp.get('room') || '').trim().toUpperCase().slice(0, 8);
+    if (fromUrl) return fromUrl;
+    try {
+      const saved = sessionStorage.getItem(`arcade_room_code_${userData?.uid || 'anon'}`);
+      if (saved) return saved;
+    } catch {}
+    return Math.random().toString(36).slice(2, 8).toUpperCase();
+  });
+  const arcadeSessionKey = `arcade_session_${coopRoomCode || userData?.uid || 'solo'}`;
+  const savedArcadeSession = (() => {
+    try {
+      const raw = localStorage.getItem(arcadeSessionKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch { return null; }
+  })();
+  const [stageId, setStageId] = useState<ArcadeStageId>(() => savedArcadeSession?.stageId || initialStage);
 
   const [equippedItems, setEquippedItems] = useState<any[]>([]);
   const [bossTemplates, setBossTemplates] = useState<BossTemplate[]>([]);
@@ -486,19 +504,48 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
   const storeCatalogRef = useRef<Map<string, any>>(new Map());
   const [loadingData, setLoadingData] = useState(true);
 
-  const [playerHp, setPlayerHp] = useState(100);
+  const [playerHp, setPlayerHp] = useState<number>(() => typeof savedArcadeSession?.playerHp === 'number' ? savedArcadeSession.playerHp : 100);
   const [playerMaxHp, setPlayerMaxHp] = useState(100);
-  const [score, setScore] = useState(0);
-  const scoreRef = useRef(0);
-  const [extraLives, setExtraLives] = useState(INITIAL_EXTRA_LIVES);
-  const extraLivesRef = useRef(INITIAL_EXTRA_LIVES);
+  const [score, setScore] = useState<number>(() => Number(savedArcadeSession?.score) || 0);
+  const scoreRef = useRef(score);
+  scoreRef.current = score;
+  const [extraLives, setExtraLives] = useState<number>(() => typeof savedArcadeSession?.extraLives === 'number' ? savedArcadeSession.extraLives : INITIAL_EXTRA_LIVES);
+  const extraLivesRef = useRef(extraLives);
+  extraLivesRef.current = extraLives;
   const [showRankingModal, setShowRankingModal] = useState(false);
-  const [coopRoomCode, setCoopRoomCode] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    const sp = new URLSearchParams(window.location.search);
-    const fromUrl = (sp.get('sala') || sp.get('room') || '').trim().toUpperCase().slice(0, 8);
-    return fromUrl || Math.random().toString(36).slice(2, 8).toUpperCase();
-  });
+
+  useEffect(() => {
+    if (!coopRoomCode || typeof window === 'undefined') return;
+    try { sessionStorage.setItem(`arcade_room_code_${userData?.uid || 'anon'}`, coopRoomCode); } catch {}
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('sala') !== coopRoomCode) {
+      url.searchParams.set('sala', coopRoomCode);
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, [coopRoomCode, userData?.uid]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(arcadeSessionKey, JSON.stringify({ stageId, score, extraLives, playerHp }));
+    } catch {}
+  }, [arcadeSessionKey, stageId, score, extraLives, playerHp]);
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
+  const handleExitClean = () => {
+    try {
+      localStorage.removeItem(arcadeSessionKey);
+      sessionStorage.removeItem(`arcade_room_code_${userData?.uid || 'anon'}`);
+    } catch {}
+    onExit();
+  };
   const [showCoopModal, setShowCoopModal] = useState(false);
   const [coopJoinInput, setCoopJoinInput] = useState('');
   const [coopError, setCoopError] = useState('');
@@ -4726,7 +4773,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
     <div style={{ position: 'fixed', inset: 0, width: '100%', height: '100dvh', display: 'flex', flexDirection: 'column', background: '#070912', color: '#fff', overflow: 'hidden', userSelect: 'none' }}>
       <LandscapeGuard />
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: isMobileArcade ? '0.28rem 0.55rem' : '0.5rem 1rem', background: 'rgba(15, 23, 42, 0.92)', borderBottom: '1px solid rgba(255,255,255,0.12)', zIndex: 20, gap: '0.35rem', flexWrap: 'wrap' }}>
-        <button onClick={onExit} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.25rem', fontWeight: 'bold', fontSize: isMobileArcade ? '0.78rem' : '0.9rem' }}>
+        <button onClick={handleExitClean} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.25rem', fontWeight: 'bold', fontSize: isMobileArcade ? '0.78rem' : '0.9rem' }}>
           <ChevronLeft size={isMobileArcade ? 15 : 18} /> Sair
         </button>
 
@@ -5252,7 +5299,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
                 >
                   Jogar Novamente
                 </button>
-                <button onClick={onExit} className="login-btn" style={{ flex: 1, justifyContent: 'center', background: 'rgba(255,255,255,0.1)', color: '#fff' }}>
+                <button onClick={handleExitClean} className="login-btn" style={{ flex: 1, justifyContent: 'center', background: 'rgba(255,255,255,0.1)', color: '#fff' }}>
                   Voltar
                 </button>
               </div>
