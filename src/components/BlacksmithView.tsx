@@ -1252,7 +1252,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, background: '#1a1a1a', overflow: 'hidden', height: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, background: 'var(--bg-panel)', color: 'var(--text-primary)', overflow: 'hidden', height: '100%' }}>
       <style>{`
         @keyframes forgeProgressBarFill {
           0% {
@@ -1265,11 +1265,11 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
       `}</style>
 
         {/* Tabs */}
-        <div style={{ display: 'flex', background: 'rgba(0,0,0,0.5)', borderBottom: '1px solid var(--border-glass)', flexShrink: 0 }}>
+        <div style={{ display: 'flex', background: 'var(--bg-card)', borderBottom: '1px solid var(--border-glass)', flexShrink: 0 }}>
           <button 
             onClick={() => setActiveTab('forge')}
             disabled={isForging}
-            style={{ flex: 1, padding: '0.85rem 1rem', background: activeTab === 'forge' ? 'var(--gold-primary)' : 'transparent', color: activeTab === 'forge' ? 'black' : 'white', border: 'none', cursor: isForging ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '1.05rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem', opacity: isForging ? 0.5 : 1 }}
+            style={{ flex: 1, padding: '0.85rem 1rem', background: activeTab === 'forge' ? 'var(--gold-primary)' : 'transparent', color: activeTab === 'forge' ? 'var(--text-on-gold, #000)' : 'var(--text-primary)', border: 'none', cursor: isForging ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '1.05rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem', opacity: isForging ? 0.5 : 1 }}
             title="Forja (+1 a +9)"
           >
             <Hammer size={20} /> <span className="hide-on-mobile">Forja (+1 a +9)</span>
@@ -1277,7 +1277,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
           <button 
             onClick={() => isTransmuteUnlocked && setActiveTab('transmute')}
             disabled={isForging}
-            style={{ flex: 1, padding: '0.85rem 1rem', background: activeTab === 'transmute' ? 'var(--gold-primary)' : 'transparent', color: activeTab === 'transmute' ? 'black' : isTransmuteUnlocked ? 'white' : '#666', border: 'none', cursor: (isForging || !isTransmuteUnlocked) ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '1.05rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem', opacity: isForging ? 0.5 : 1 }}
+            style={{ flex: 1, padding: '0.85rem 1rem', background: activeTab === 'transmute' ? 'var(--gold-primary)' : 'transparent', color: activeTab === 'transmute' ? 'var(--text-on-gold, #000)' : isTransmuteUnlocked ? 'var(--text-primary)' : 'var(--text-secondary)', border: 'none', cursor: (isForging || !isTransmuteUnlocked) ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '1.05rem', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem', opacity: isForging ? 0.5 : (isTransmuteUnlocked ? 1 : 0.55) }}
             title="Transmutação (Requer Diamante I)"
           >
             {isTransmuteUnlocked ? <Sparkles size={20} /> : <Lock size={20} />} 
@@ -1286,7 +1286,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
         </div>
 
         {/* Saldo de moedas + Botão de Inventário Mobile */}
-        <div style={{ background: 'rgba(0,0,0,0.4)', borderBottom: '1px solid var(--border-glass)', padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'white', fontWeight: 'bold', flexShrink: 0, flexWrap: 'wrap', gap: '0.5rem' }}>
+        <div style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-glass)', padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--text-primary)', fontWeight: 'bold', flexShrink: 0, flexWrap: 'wrap', gap: '0.5rem' }}>
           {/* Botão de abrir inventário (visível em mobile para não precisar espremer a tela) */}
           <button
             className="blacksmith-mobile-toggle-btn show-on-mobile"
@@ -1444,7 +1444,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
               </div>
 
               {activeTab === 'forge' && (
-                <div style={{ display: 'flex', gap: '4px', marginBottom: '0.75rem', background: 'rgba(0,0,0,0.3)', padding: '3px', borderRadius: '6px' }}>
+                <div style={{ display: 'flex', gap: '4px', marginBottom: '0.75rem', background: 'var(--btn-bg)', border: '1px solid var(--border-glass)', padding: '3px', borderRadius: '6px' }}>
                   <button
                     type="button"
                     onClick={() => setInventoryFilter('all')}
@@ -1452,7 +1452,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                     style={{
                       flex: 1, padding: '4px 6px', fontSize: '0.75rem', fontWeight: inventoryFilter === 'all' ? 'bold' : 'normal',
                       background: inventoryFilter === 'all' ? 'var(--gold-primary)' : 'transparent',
-                      color: inventoryFilter === 'all' ? '#000' : '#aaa',
+                      color: inventoryFilter === 'all' ? 'var(--text-on-gold, #000)' : 'var(--text-primary)',
                       border: 'none', borderRadius: '4px', cursor: isForging ? 'not-allowed' : 'pointer', transition: 'all 0.15s',
                       opacity: isForging ? 0.6 : 1
                     }}
@@ -1466,7 +1466,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                     style={{
                       flex: 1, padding: '4px 6px', fontSize: '0.75rem', fontWeight: inventoryFilter === 'equipment' ? 'bold' : 'normal',
                       background: inventoryFilter === 'equipment' ? 'var(--gold-primary)' : 'transparent',
-                      color: inventoryFilter === 'equipment' ? '#000' : '#aaa',
+                      color: inventoryFilter === 'equipment' ? 'var(--text-on-gold, #000)' : 'var(--text-primary)',
                       border: 'none', borderRadius: '4px', cursor: isForging ? 'not-allowed' : 'pointer', transition: 'all 0.15s',
                       opacity: isForging ? 0.6 : 1
                     }}
@@ -1480,7 +1480,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                     style={{
                       flex: 1, padding: '4px 6px', fontSize: '0.75rem', fontWeight: inventoryFilter === 'materials' ? 'bold' : 'normal',
                       background: inventoryFilter === 'materials' ? 'var(--gold-primary)' : 'transparent',
-                      color: inventoryFilter === 'materials' ? '#000' : '#aaa',
+                      color: inventoryFilter === 'materials' ? 'var(--text-on-gold, #000)' : 'var(--text-primary)',
                       border: 'none', borderRadius: '4px', cursor: isForging ? 'not-allowed' : 'pointer', transition: 'all 0.15s',
                       opacity: isForging ? 0.6 : 1
                     }}
@@ -1491,7 +1491,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
               )}
               
               {loading ? (
-                <p style={{ color: 'white', textAlign: 'center' }}>Carregando...</p>
+                <p style={{ color: 'var(--text-secondary)', textAlign: 'center' }}>Carregando...</p>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(70px, 1fr))', gap: '0.5rem' }}>
                   {(activeTab === 'forge' ? forgeableItems : transmutableItems).map((item, idx) => {
@@ -1608,7 +1608,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                       return (
                         <>
                           {/* Header Box com Material Bruto -> Seta -> Fragmentos */}
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-around', gap: '1rem', background: 'rgba(0,0,0,0.35)', padding: '1.5rem', borderRadius: '12px', border: '1px solid rgba(234,88,12,0.3)', flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-around', gap: '1rem', background: 'var(--bg-card)', padding: '1.5rem', borderRadius: '12px', border: '1px solid rgba(234,88,12,0.3)', flexWrap: 'wrap' }}>
                             {/* Origem */}
                             <div 
                               onMouseEnter={() => setHoveredTooltipItem(selectedForgeItem)}
@@ -1616,13 +1616,13 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                               onMouseLeave={() => setHoveredTooltipItem(null)}
                               style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}
                             >
-                              <div style={{ width: '84px', height: '84px', background: 'rgba(0,0,0,0.7)', borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', border: '2px solid rgba(234,88,12,0.6)', position: 'relative' }}>
+                              <div style={{ width: '84px', height: '84px', background: 'var(--btn-bg)', borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', border: '2px solid rgba(234,88,12,0.6)', position: 'relative' }}>
                                 {selectedForgeItem.itemImageUrl ? <CachedImage src={selectedForgeItem.itemImageUrl} alt={selectedForgeItem.itemTitle} style={{ width: '64px', height: '64px', objectFit: 'contain' }} /> : <Hammer size={40} color="#f97316" />}
                                 <div style={{ position: 'absolute', bottom: '4px', right: '4px', fontSize: '0.7rem', color: '#fff', fontWeight: 'bold', background: 'rgba(0,0,0,0.85)', padding: '1px 5px', borderRadius: '4px' }}>
                                   x{totalOwned}
                                 </div>
                               </div>
-                              <span style={{ color: 'white', fontWeight: 'bold', fontSize: '0.9rem', textAlign: 'center', maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              <span style={{ color: 'var(--text-primary)', fontWeight: 'bold', fontSize: '0.9rem', textAlign: 'center', maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {selectedForgeItem.itemTitle}
                               </span>
                               <span style={{ fontSize: '0.7rem', color: '#f97316', background: 'rgba(234,88,12,0.15)', padding: '2px 6px', borderRadius: '4px', border: '1px solid rgba(234,88,12,0.3)' }}>
@@ -1636,7 +1636,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                               <span style={{ fontSize: '0.8rem', color: '#f97316', fontWeight: 'bold', background: 'rgba(234,88,12,0.12)', padding: '3px 8px', borderRadius: '6px' }}>
                                 {minQ === maxQ ? `${minQ}x un.` : `${minQ} a ${maxQ}x un.`}
                               </span>
-                              <span style={{ fontSize: '0.75rem', color: '#aaa' }}>
+                              <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
                                 {unitCost > 0 ? `${unitCost} moedas / un.` : 'Grátis'}
                               </span>
                             </div>
@@ -1648,10 +1648,10 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                               onMouseLeave={() => setHoveredTooltipItem(null)}
                               style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', cursor: targetInfo ? 'pointer' : 'default' }}
                             >
-                              <div style={{ width: '84px', height: '84px', background: 'rgba(0,0,0,0.7)', borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', border: '2px solid rgba(251,191,36,0.6)', position: 'relative' }}>
+                              <div style={{ width: '84px', height: '84px', background: 'var(--btn-bg)', borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', border: '2px solid rgba(251,191,36,0.6)', position: 'relative' }}>
                                 {targetImg ? <CachedImage src={targetImg} alt={targetTitle} style={{ width: '64px', height: '64px', objectFit: 'contain' }} /> : <Sparkles size={40} color="#fbbf24" />}
                               </div>
-                              <span style={{ color: 'white', fontWeight: 'bold', fontSize: '0.9rem', textAlign: 'center', maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              <span style={{ color: 'var(--text-primary)', fontWeight: 'bold', fontSize: '0.9rem', textAlign: 'center', maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {targetTitle}
                               </span>
                               <span style={{ fontSize: '0.7rem', color: '#fbbf24', background: 'rgba(251,191,36,0.15)', padding: '2px 6px', borderRadius: '4px', border: '1px solid rgba(251,191,36,0.3)' }}>
@@ -1995,55 +1995,55 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                       const materialsMissing = requiredMats.some(id => matCount(id) <= 0);
                       return (
                         <>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', background: 'rgba(0,0,0,0.3)', padding: '1.5rem', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', background: 'var(--bg-card)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--border-glass)' }}>
                         <div 
                           onMouseEnter={() => selectedForgeItem && setHoveredTooltipItem(selectedForgeItem)}
                           onMouseMove={(e) => setTooltipMousePos({ x: e.clientX, y: e.clientY })}
                           onMouseLeave={() => setHoveredTooltipItem(null)}
-                          style={{ width: '100px', height: '100px', background: 'black', borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', border: '2px solid #555', position: 'relative', cursor: 'pointer' }}
+                          style={{ width: '100px', height: '100px', background: 'var(--btn-bg)', borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', border: '2px solid var(--border-glass)', position: 'relative', cursor: 'pointer' }}
                         >
                           {selectedForgeItem.itemImageUrl && <CachedImage src={selectedForgeItem.itemImageUrl} alt={selectedForgeItem.itemTitle} style={{ width: '80px', height: '80px', objectFit: 'contain' }} />}
                         </div>
                         <div>
-                          <h4 style={{ color: 'white', margin: '0 0 0.5rem 0', fontSize: '1.2rem' }}>{forgeItemName(selectedForgeItem.itemTitle, curLevel)}</h4>
-                          <div style={{ color: '#aaa', fontSize: '0.9rem', marginBottom: '0.5rem' }}>Nível Atual: +{curLevel}</div>
-                          <div style={{ color: '#aaa', fontSize: '0.9rem' }}>
+                          <h4 style={{ color: 'var(--text-primary)', margin: '0 0 0.5rem 0', fontSize: '1.2rem' }}>{forgeItemName(selectedForgeItem.itemTitle, curLevel)}</h4>
+                          <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '0.5rem' }}>Nível Atual: +{curLevel}</div>
+                          <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
                             {selectedForgeItem.baseAttributeType && selectedForgeItem.baseAttributeType !== 'none'
                               ? `${selectedForgeItem.baseAttributeType.toUpperCase()}: ${curAttr} / ${maxAttr}`
                               : `Força: ${curAttr} / ${maxAttr}`}
                             {' '}
-                            <span style={{ color: '#888', fontSize: '0.8rem' }}>(máx. +{MAX_FORGE_LEVEL})</span>
+                            <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>(máx. +{MAX_FORGE_LEVEL})</span>
                           </div>
                         </div>
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', justifyContent: 'center' }}>
                         <div style={{ textAlign: 'center' }}>
-                          <div style={{ color: '#aaa', fontSize: '0.9rem' }}>Força Atual</div>
-                          <div style={{ color: 'white', fontSize: '1.5rem', fontWeight: 'bold' }}>{curAttr}</div>
-                          <div style={{ color: '#888', fontSize: '0.75rem' }}>({Math.round(forgeStrengthFraction(curLevel) * 100)}% do máx.)</div>
+                          <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Força Atual</div>
+                          <div style={{ color: 'var(--text-primary)', fontSize: '1.5rem', fontWeight: 'bold' }}>{curAttr}</div>
+                          <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>({Math.round(forgeStrengthFraction(curLevel) * 100)}% do máx.)</div>
                         </div>
                         <ArrowRight size={30} color="var(--gold-primary)" />
                         <div style={{ textAlign: 'center' }}>
                           <div style={{ color: 'var(--gold-primary)', fontSize: '0.9rem' }}>Próximo Nível (+{curLevel + 1})</div>
                           <div style={{ color: 'var(--gold-primary)', fontSize: '1.5rem', fontWeight: 'bold' }}>{nextAttr}</div>
-                          <div style={{ color: '#888', fontSize: '0.75rem' }}>({Math.round(forgeStrengthFraction(curLevel + 1) * 100)}% do máx.)</div>
+                          <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>({Math.round(forgeStrengthFraction(curLevel + 1) * 100)}% do máx.)</div>
                         </div>
                       </div>
 
                       {scrollCount > 0 && (
                         <div style={{ background: 'rgba(251, 191, 36, 0.08)', padding: '1rem', borderRadius: '8px', border: '1px solid rgba(251, 191, 36, 0.3)' }}>
-                          <h4 style={{ color: '#fbbf24', margin: '0 0 0.5rem 0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <h4 style={{ color: 'var(--gold-primary)', margin: '0 0 0.5rem 0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                             🔨 Pergaminho do Ferreiro
                           </h4>
-                          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'white', cursor: 'pointer' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-primary)', cursor: 'pointer' }}>
                             <input type="checkbox" checked={useScroll} onChange={e => setUseScroll(e.target.checked)} style={{ width: '20px', height: '20px', cursor: 'pointer' }} />
                             <span>
                               Usar {activeScroll?.title || 'Pergaminho'}
-                              <strong style={{ color: '#fbbf24', marginLeft: '6px' }}>
+                              <strong style={{ color: 'var(--gold-primary)', marginLeft: '6px' }}>
                                 (+{scrollChanceBonus}%)
                               </strong>
-                              <span style={{ color: '#aaa', fontSize: '0.85rem', marginLeft: '6px' }}>
+                              <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginLeft: '6px' }}>
                                 (Você tem {activeScroll?.quantity || scrollCount})
                               </span>
                             </span>
@@ -2068,7 +2068,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                             </div>
                           )}
 
-                          <p style={{ color: '#aaa', fontSize: '0.85rem', margin: '0.5rem 0 0 0', paddingLeft: '28px' }}>
+                          <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: '0.5rem 0 0 0', paddingLeft: '28px' }}>
                             {scrollChanceBonus >= 100
                               ? 'Garante 100% de sucesso na forja (consome 1 pergaminho).'
                               : `Soma +${scrollChanceBonus}% à chance base de sucesso e protege o item da destruição em caso de falha (se falhar, regride 1 nível até o mínimo +0; consome 1 pergaminho).`
@@ -2078,13 +2078,13 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                       )}
 
                       <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(0,0,0,0.5)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-glass)' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'white', fontSize: '1.2rem', fontWeight: 'bold' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-card)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-glass)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-primary)', fontSize: '1.2rem', fontWeight: 'bold' }}>
                             {coinUrl ? <CachedImage src={coinUrl} alt="Moeda" style={{ width: 26, height: 26, objectFit: 'contain' }} /> : <Coins size={24} color="var(--gold-primary)" />} {nextCost} Moedas
                           </div>
-                          <div style={{ color: 'white', fontSize: '1.2rem', display: 'flex', alignItems: 'baseline', gap: '6px' }}>
+                          <div style={{ color: 'var(--text-primary)', fontSize: '1.2rem', display: 'flex', alignItems: 'baseline', gap: '6px' }}>
                             <span>Chance:</span>
-                            <strong style={{ color: useScroll ? '#10B981' : 'white' }}>
+                            <strong style={{ color: useScroll ? '#10B981' : 'var(--text-primary)' }}>
                               {nextChance}%
                             </strong>
                             {useScroll && (
@@ -2097,7 +2097,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
 
                         {requiredMats.length > 0 && (
                           <div style={{ background: 'rgba(139,92,246,0.1)', padding: '0.85rem 1rem', borderRadius: '8px', border: '1px solid rgba(139,92,246,0.3)' }}>
-                            <div style={{ color: '#c084fc', fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '0.4rem' }}>🧪 Materiais exigidos (consumidos no sucesso ou falha)</div>
+                            <div style={{ color: '#8b5cf6', fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '0.4rem' }}>🧪 Materiais exigidos (consumidos no sucesso ou falha)</div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                               {requiredMats.map(id => {
                                 const qty = matCount(id);
@@ -2116,7 +2116,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                                     onMouseLeave={() => setHoveredTooltipItem(null)}
                                     style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.85rem', gap: '0.5rem', cursor: (owned || cat) ? 'pointer' : 'default' }}
                                   >
-                                    <span style={{ color: 'white', display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
+                                    <span style={{ color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
                                       {img ? <CachedImage src={img} alt={title} style={{ width: 22, height: 22, objectFit: 'contain', flexShrink: 0 }} /> : <Sparkles size={18} color="#c084fc" style={{ flexShrink: 0 }} />}
                                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</span>
                                     </span>
@@ -2212,7 +2212,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                       onMouseEnter={() => selectedTransmuteItem && setHoveredTooltipItem(selectedTransmuteItem)}
                       onMouseMove={(e) => setTooltipMousePos({ x: e.clientX, y: e.clientY })}
                       onMouseLeave={() => setHoveredTooltipItem(null)}
-                      style={{ width: '90px', height: '90px', background: 'rgba(0,0,0,0.7)', border: `2px solid ${selectedTransmuteItem ? 'var(--gold-primary)' : '#555'}`, borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative', boxShadow: selectedTransmuteItem ? '0 0 16px rgba(255,215,0,0.4)' : 'none', cursor: selectedTransmuteItem ? 'pointer' : 'default' }}
+                      style={{ width: '90px', height: '90px', background: 'var(--bg-card)', border: `2px solid ${selectedTransmuteItem ? 'var(--gold-primary)' : 'var(--border-glass)'}`, borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative', boxShadow: selectedTransmuteItem ? '0 0 16px rgba(255,215,0,0.4)' : 'none', cursor: selectedTransmuteItem ? 'pointer' : 'default' }}
                     >
                       {selectedTransmuteItem ? (
                         <>
@@ -2221,13 +2221,13 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                           <div style={{ position: 'absolute', bottom: '-6px', background: 'rgba(139,92,246,0.9)', color: 'white', fontSize: '0.6rem', fontWeight: 'bold', padding: '1px 6px', borderRadius: '4px' }}>Transmutável</div>
                         </>
                       ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0.3rem', color: '#666' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0.3rem', color: 'var(--text-secondary)' }}>
                           <Hammer size={24} style={{ opacity: 0.5, marginBottom: '2px' }} />
                           <span style={{ fontSize: '0.65rem', textAlign: 'center', lineHeight: 1.1 }}>Item +9 Transmutável</span>
                         </div>
                       )}
                     </div>
-                    <span style={{ color: '#aaa', fontSize: '0.7rem', fontWeight: 'bold' }}>ITEM +9</span>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.7rem', fontWeight: 'bold' }}>ITEM +9</span>
                   </div>
 
                   <span style={{ color: '#8b5cf6', fontSize: '1.5rem', fontWeight: 'bold' }}>+</span>
@@ -2338,18 +2338,18 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
 
                   return (
                     <div style={{ width: '100%', maxWidth: '440px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                      <div style={{ background: 'rgba(0,0,0,0.3)', padding: '1rem 1.5rem', borderRadius: '12px', border: '1px solid rgba(139,92,246,0.3)' }}>
-                        <h4 style={{ color: 'white', margin: '0 0 0.75rem 0', fontSize: '1rem', textAlign: 'center' }}>{selectedTransmuteItem.itemTitle}</h4>
+                      <div style={{ background: 'var(--bg-card)', padding: '1rem 1.5rem', borderRadius: '12px', border: '1px solid rgba(139,92,246,0.3)' }}>
+                        <h4 style={{ color: 'var(--text-primary)', margin: '0 0 0.75rem 0', fontSize: '1rem', textAlign: 'center' }}>{selectedTransmuteItem.itemTitle}</h4>
                         
                         {resultItemInfo && (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#aaa', fontSize: '0.9rem', marginBottom: '0.4rem' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '0.4rem' }}>
                             <span>Item Resultado:</span>
-                            <span style={{ color: '#c084fc', fontWeight: 'bold' }}>{resultItemInfo.title}</span>
+                            <span style={{ color: '#8b5cf6', fontWeight: 'bold' }}>{resultItemInfo.title}</span>
                           </div>
                         )}
 
                         {resultItemInfo?.minRankRequired && (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#aaa', fontSize: '0.9rem', marginBottom: '0.4rem' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '0.4rem' }}>
                             <span>Patente do Resultado:</span>
                             <span style={{ color: meetsRankForResult ? '#10B981' : '#ef4444', fontWeight: 'bold' }}>
                               {resolveMinRankName(resultItemInfo.minRankRequired) || 'Sem Patente'} {meetsRankForResult ? '✓' : '(Bloqueado)'}
@@ -2357,7 +2357,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                           </div>
                         )}
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#aaa', fontSize: '0.9rem', marginBottom: '0.4rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '0.4rem' }}>
                           <span>Custo:</span>
                           <span style={{ color: hasCoins ? 'var(--gold-primary)' : '#ef4444', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                             {coinUrl ? <CachedImage src={coinUrl} alt="Moeda" style={{ width: 18, height: 18, objectFit: 'contain' }} /> : null}
@@ -2365,7 +2365,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                           </span>
                         </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#aaa', fontSize: '0.9rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
                           <span>Chance de Sucesso:</span>
                           <span style={{ color: '#10B981', fontWeight: 'bold' }}>{selectedTransmuteItem.transmuteConfig?.successChance || 25}%</span>
                         </div>

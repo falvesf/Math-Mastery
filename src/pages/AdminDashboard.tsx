@@ -518,12 +518,12 @@ export default function AdminDashboard() {
     { key: 'banks', label: 'Bancos', icon: <Database size={17} />, check: canView('banks', 'view') },
     { key: 'tenants', label: 'Escolas', icon: <GraduationCap size={17} />, check: isSuperAdmin && canView('tenants', 'view') },
     { key: 'users', label: 'Gerenciamento de Usuários', icon: <Users size={17} />, check: canView('users', 'view') },
-    { key: 'roles', label: 'Hierarquias', icon: <ShieldCheck size={17} />, check: (userData?.role === 'admin' || userData?.role === 'superadmin') },
+    { key: 'roles', label: 'Hierarquias', icon: <ShieldCheck size={17} />, check: canView('roles', 'view') || userData?.role === 'admin' || userData?.role === 'superadmin' },
     { key: 'ranks', label: 'Patentes', icon: <Medal size={17} />, check: canView('ranks', 'view') },
-    { key: 'gala', label: 'Premiação / Gala', icon: <Trophy size={17} />, check: canView('ranks', 'view') || canView('gradebook', 'view') || isSuperAdmin || userData?.role === 'admin' },
-    { key: 'rollover', label: 'Virada de Ano', icon: <CalendarClock size={17} />, check: isSuperAdmin || userData?.role === 'admin' },
+    { key: 'gala', label: 'Premiação / Gala', icon: <Trophy size={17} />, check: canView('gala', 'view') },
+    { key: 'rollover', label: 'Virada de Ano', icon: <CalendarClock size={17} />, check: canView('rollover', 'view') },
     { key: 'classes', label: 'Turmas', icon: <BookOpen size={17} />, check: canView('classes', 'view') },
-    { key: 'speeches', label: 'Falas', icon: <MessageCircle size={17} />, check: isSuperAdmin || userData?.role === 'admin' },
+    { key: 'speeches', label: 'Falas', icon: <MessageCircle size={17} />, check: canView('speeches', 'view') },
   ];
   const canAccessGeneral = generalTabOptions.some(t => t.check);
   // Se o usuário tem acesso ao Gerenciamento de Usuários, ele é a primeira
@@ -538,6 +538,7 @@ export default function AdminDashboard() {
     : canView('economy', 'view') ? 'economy'
     : canView('approvals', 'view') ? 'approvals'
     : canView('entities', 'view') ? 'entities'
+    : canView('scenarios', 'view') ? 'scenarios'
     : 'general';
   const [activeTab, setActiveTab] = useState(() => {
     try {
@@ -2715,7 +2716,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         )}
 
         {/* Aba de Hierarquias e Permissões */}
-        {activeTab === 'general' && generalTab === 'roles' && (userData?.role === 'admin' || userData?.role === 'superadmin') && (
+        {activeTab === 'general' && generalTab === 'roles' && (canView('roles', 'view') || userData?.role === 'admin' || userData?.role === 'superadmin') && (
           <div style={{ animation: 'fadeIn 0.3s ease-out' }}>
             <AdminRolesManager />
           </div>
@@ -2748,7 +2749,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         )}
 
         {/* Sub-Aba: Falas (Tutorial e Missões) */}
-        {activeTab === 'general' && generalTab === 'speeches' && (
+        {activeTab === 'general' && generalTab === 'speeches' && canView('speeches', 'view') && (
           <div style={{ animation: 'fadeIn 0.3s ease-out', paddingTop: '0.5rem' }}>
             <AdminSpeechesManager />
           </div>
@@ -4164,11 +4165,11 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
             <AdminRankManager pixabayKey={pixabayKey} />
           )}
           {/* Aba Premiação / Gala */}
-          {activeTab === 'general' && generalTab === 'gala' && (
+          {activeTab === 'general' && generalTab === 'gala' && canView('gala', 'view') && (
             <AdminGalaManager students={students} schoolClasses={schoolClasses} />
           )}
           {/* Aba Virada de Ano */}
-          {activeTab === 'general' && generalTab === 'rollover' && (isSuperAdmin || userData?.role === 'admin') && (
+          {activeTab === 'general' && generalTab === 'rollover' && canView('rollover', 'view') && (
             <AdminYearRolloverManager students={students} schoolClasses={schoolClasses} onRefreshStudents={fetchStudents} />
           )}
           {/* Aba Loja */}
