@@ -3,6 +3,7 @@ import { fetchStudentAchievementHistory, type AchievementItem } from './achievem
 import { getMinRankIndex, getRankForXp, initRanks, RANKS, resolveMinRankName } from './ranks';
 import type { ClassGradebook, GradebookWeights, StudentGradeRecord } from './gradebook';
 import { depositYearRolloverCoins } from './bank';
+import { sessionCache } from './sessionCache';
 
 export interface MemoryChestItem {
   chestItemId: string;
@@ -584,6 +585,10 @@ export async function executeTenantYearRollover(params: {
         data: rolloverData,
       });
     }
+
+    try {
+      sessionCache.invalidateByPrefix('');
+    } catch {}
 
     onProgress?.('Virada de ano concluída!', 100);
     return {
