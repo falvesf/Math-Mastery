@@ -282,11 +282,12 @@ export default function GameModePage() {
 
   const handleQuestComplete = async (won: boolean, _score: number) => {
     if (!questId || !userData?.uid) return;
+    const effectiveMode = gameMode === 'rubik' ? `rubik_${activeRubikCat}` : gameMode;
     if (!won) {
       await recordGameModeAttempt({
         questId,
         userId: userData.uid,
-        gameMode,
+        gameMode: effectiveMode,
         won: false,
         questTitle: questTitle || undefined,
       });
@@ -295,14 +296,14 @@ export default function GameModePage() {
     const res = await claimFirstTimeMissionRewards({
       questId,
       userData,
-      gameMode,
+      gameMode: effectiveMode,
       updateUserDataLocally,
     });
     if (!res.firstTime) {
       await recordGameModeAttempt({
         questId,
         userId: userData.uid,
-        gameMode,
+        gameMode: effectiveMode,
         won: true,
         questTitle: questTitle || undefined,
       });

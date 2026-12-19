@@ -46,6 +46,7 @@ interface PublicProfileModalProps {
 
 export default function PublicProfileModal({ isOpen, onClose, user, equippedItems, rankName, rankColor, rankPos }: PublicProfileModalProps) {
   const [questStats, setQuestStats] = useState({ participations: 0, wins: 0, defeats: 0 });
+  const [modeStats, setModeStats] = useState<{ key: string; label: string; participations: number; wins: number; defeats: number }[]>([]);
   const [achievements, setAchievements] = useState<AchievementItem[]>([]);
   const [activityLog, setActivityLog] = useState<AchievementItem[]>([]);
   const [historySubTab, setHistorySubTab] = useState<'achievements' | 'activity'>('achievements');
@@ -79,16 +80,68 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
       setLoading(true);
       try {
         const { data: snap } = await supabase.from('quest_attempts').select('*').eq('student_id', user.uid).order('created_at', { ascending: false });
-        
+
+        // Busca os modos das missões cujo row.data.gameMode ainda não esteja gravado
+        const missingQuestIds = Array.from(new Set(
+          (snap || [])
+            .filter((r: any) => !r?.data?.gameMode && r?.quest_id)
+            .map((r: any) => r.quest_id)
+        ));
+        const questModeMap = new Map<string, string>();
+        if (missingQuestIds.length > 0) {
+          const { data: qRows } = await supabase
+            .from('quests')
+            .select('id, game_mode, map_config, chestconfig')
+            .in('id', missingQuestIds);
+          (qRows || []).forEach((q: any) => {
+            const gm = q.game_mode || q.map_config?.gameMode || q.chestconfig?._gameMode || 'rpg';
+            if (gm === 'rubik') {
+              const rCat = q.map_config?.rubikCategory || q.chestconfig?._rubikCategory || '3x3';
+              questModeMap.set(q.id, `rubik_${rCat}`);
+            } else {
+              questModeMap.set(q.id, gm);
+            }
+          });
+        }
+
+        const KNOWN_MODES: { key: string; label: string }[] = [
+          { key: 'rpg', label: '⚔️ RPG' },
+          { key: 'arcade', label: '🥊 Arcade' },
+          { key: 'rubik_3x3', label: '🧩 Cubo Mágico 3x3' },
+          { key: 'rubik_2x2', label: '🧩 Cubo Mágico 2x2' },
+          { key: 'rubik_pyraminx', label: '🔺 Pyraminx' },
+          { key: 'chess', label: '♟️ Xadrez 3D' },
+          { key: 'board', label: '🏦 Monopoly (Banco Imobiliário)' },
+        ];
+        const byMode = new Map<string, { key: string; label: string; participations: number; wins: number; defeats: number }>();
+        KNOWN_MODES.forEach(m => byMode.set(m.key, { ...m, participations: 0, wins: 0, defeats: 0 }));
+
+        const normalizeModeKey = (raw: string | undefined, row: any): string => {
+          const m = (raw || (row.quest_id ? questModeMap.get(row.quest_id) : '') || 'rpg').toLowerCase();
+          if (m === 'monopoly') return 'board';
+          if (m === 'rubik') {
+            const sub = row?.data?.rubikCategory || row?.data?.subMode || '3x3';
+            return `rubik_${sub}`;
+          }
+          return m;
+        };
+
         let wins = 0;
         let defeats = 0;
 
         (snap || []).forEach((row: any) => {
-          if (row.status === 'completed') {
-            wins++;
-          } else {
-            defeats++;
+          const isWin = row.status === 'completed';
+          if (isWin) wins++;
+          else defeats++;
+
+          const modeKey = normalizeModeKey(row?.data?.gameMode, row);
+          if (!byMode.has(modeKey)) {
+            byMode.set(modeKey, { key: modeKey, label: modeKey.toUpperCase(), participations: 0, wins: 0, defeats: 0 });
           }
+          const entry = byMode.get(modeKey)!;
+          entry.participations++;
+          if (isWin) entry.wins++;
+          else entry.defeats++;
         });
 
         // Participações é rigorosamente o total de partidas (vitórias + derrotas)
@@ -99,6 +152,7 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
           wins,
           defeats
         });
+        setModeStats(Array.from(byMode.values()));
 
         // Carrega o Histórico de Conquistas Completo
         const achList = await fetchStudentAchievementHistory(user.uid);
@@ -470,26 +524,56 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.5rem' }}>
                     
                     {/* Estatísticas de Missões */}
-                    <div style={{ background: 'rgba(0,0,0,0.3)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--border-glass)' }}>
-                      <h3 style={{ color: 'var(--gold-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0 1.5rem 0', fontSize: '1.1rem' }}>
+                    <div style={{ background: 'rgba(0,0,0,0.3)', padding: '1.25rem 1.35rem', borderRadius: '12px', border: '1px solid var(--border-glass)', display: 'flex', flexDirection: 'column', maxHeight: '360px' }}>
+                      <h3 style={{ color: 'var(--gold-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0 1rem 0', fontSize: '1.08rem', flexShrink: 0 }}>
                         <Trophy size={18} /> Missões Concluídas
                       </h3>
                       
                       {loading ? (
                         <p style={{ color: 'var(--text-secondary)' }}>Carregando dados...</p>
                       ) : (
-                        <div style={{ display: 'grid', gap: '1rem' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                            <span style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem' }}><Crosshair size={16} /> Participações</span>
-                            <strong style={{ fontSize: '1.1rem' }}>{questStats.participations}</strong>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', minHeight: 0, flex: 1 }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.4rem', padding: '0.55rem 0.65rem', borderRadius: '10px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', flexShrink: 0, textAlign: 'center' }}>
+                            <div>
+                              <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>Participações</div>
+                              <strong style={{ fontSize: '1.05rem', color: 'var(--text-primary)' }}>{questStats.participations}</strong>
+                            </div>
+                            <div>
+                              <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>Vitórias</div>
+                              <strong style={{ fontSize: '1.05rem', color: 'var(--accent-green)' }}>{questStats.wins}</strong>
+                            </div>
+                            <div>
+                              <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>Derrotas</div>
+                              <strong style={{ fontSize: '1.05rem', color: 'var(--accent-red)' }}>{questStats.defeats}</strong>
+                            </div>
                           </div>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                            <span style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem' }}><Trophy size={16} /> Vitórias</span>
-                            <strong style={{ color: 'var(--accent-green)', fontSize: '1.1rem' }}>{questStats.wins}</strong>
+
+                          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
+                            Por Tipo de Missão / Jogo
                           </div>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem' }}><Skull size={16} /> Derrotas</span>
-                            <strong style={{ color: 'var(--accent-red)', fontSize: '1.1rem' }}>{questStats.defeats}</strong>
+
+                          <div style={{ overflowY: 'auto', paddingRight: '0.35rem', display: 'flex', flexDirection: 'column', gap: '0.55rem', flex: 1 }}>
+                            {modeStats.map(m => (
+                              <div
+                                key={m.key}
+                                style={{
+                                  padding: '0.55rem 0.7rem',
+                                  borderRadius: '8px',
+                                  background: 'rgba(255,255,255,0.04)',
+                                  border: '1px solid rgba(255,255,255,0.08)',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '0.3rem',
+                                }}
+                              >
+                                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>{m.label}</div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-secondary)', gap: '0.5rem' }}>
+                                  <span>Part.: <strong style={{ color: 'var(--text-primary)' }}>{m.participations}</strong></span>
+                                  <span>Vit.: <strong style={{ color: 'var(--accent-green)' }}>{m.wins}</strong></span>
+                                  <span>Der.: <strong style={{ color: 'var(--accent-red)' }}>{m.defeats}</strong></span>
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         </div>
                       )}

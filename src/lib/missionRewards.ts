@@ -14,6 +14,10 @@ export const GAME_MODE_LABELS: Record<string, string> = {
   rpg: 'RPG Perguntas & Respostas',
   chess: 'Xadrez 3D',
   rubik: 'Cubo Mágico 3D',
+  rubik_3x3: 'Cubo Mágico 3x3',
+  rubik_2x2: 'Cubo Mágico 2x2',
+  rubik_pyraminx: 'Pyraminx',
+  board: 'Banco Imobiliário 3D',
   monopoly: 'Banco Imobiliário 3D',
   arcade: 'Arcade 3D',
 };
