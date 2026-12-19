@@ -537,7 +537,6 @@ function solve2x2Optimal(cubies: CubieRecord[]): string[] | null {
       break;
     }
   }
-  const invDblQ = cubies[dblIdx].mesh.quaternion.clone().invert();
 
   // Qual rotação inteira do cubo leva INIT_POS[dblIdx] -> slot 0 (-0.5,-0.5,-0.5) mantendo DBL em slot 0?
   // Na verdade, no estado resolvido, quando DBL está em slot 0, a orientação do cubo inteiro relativa ao estado
@@ -561,17 +560,17 @@ function solve2x2Optimal(cubies: CubieRecord[]): string[] | null {
     targetPos[i] = cornerPosIndex2x2(v);
   }
 
-  // Estado inicial no referencial de dblIdx (que está no slot 0 com qIdx = 0)
+  // Estado inicial em coordenadas de mundo (mantendo dblIdx fixo em slot 0 com rotação dblQ)
+  const dblQIdx = matchQuatIndex2x2(dblQ);
   const startState = new Uint8Array(16);
   const solvedState = new Uint8Array(16);
   for (let i = 0; i < 8; i++) {
     const c = cubies[i];
     const pIdx = cornerPosIndex2x2(new THREE.Vector3(c.gx, c.gy, c.gz));
-    const relQ = invDblQ.clone().multiply(c.mesh.quaternion);
     startState[i * 2] = pIdx;
-    startState[i * 2 + 1] = matchQuatIndex2x2(relQ);
+    startState[i * 2 + 1] = matchQuatIndex2x2(c.mesh.quaternion);
     solvedState[i * 2] = targetPos[i];
-    solvedState[i * 2 + 1] = 0;
+    solvedState[i * 2 + 1] = dblQIdx;
   }
 
   const encode = (st: Uint8Array): string => {
@@ -629,9 +628,13 @@ function solve2x2Optimal(cubies: CubieRecord[]): string[] | null {
     return [...left, ...right];
   };
 
-  for (let depth = 0; depth < 7; depth++) {
-    // Expande sempre a menor fronteira
-    if (fwdFrontier.length <= bwdFrontier.length) {
+  // Busca bidirecional até 7 passos de cada lado (14 passos totais = Número de Deus do 2x2)
+  let fwdDepth = 0;
+  let bwdDepth = 0;
+  while (fwdDepth < 7 || bwdDepth < 7) {
+    const expandFwd = fwdDepth < 7 && (bwdDepth >= 7 || fwdFrontier.length <= bwdFrontier.length);
+    if (expandFwd) {
+      fwdDepth++;
       const nextFrontier: string[] = [];
       for (const k of fwdFrontier) {
         const node = fwdVisited.get(k)!;
@@ -650,6 +653,7 @@ function solve2x2Optimal(cubies: CubieRecord[]): string[] | null {
       fwdFrontier = nextFrontier;
       if (fwdFrontier.length === 0) break;
     } else {
+      bwdDepth++;
       const nextFrontier: string[] = [];
       for (const k of bwdFrontier) {
         const node = bwdVisited.get(k)!;
@@ -723,6 +727,7 @@ export default function Rubik3DGame({
   const [timerRunning, setTimerRunning] = useState<boolean>(() => Boolean(savedRubikSession?.scrambled && !savedRubikSession?.solvedBanner));
   const [elapsedMs, setElapsedMs] = useState<number>(() => Number(savedRubikSession?.elapsedMs) || 0);
   const [solvedBanner, setSolvedBanner] = useState<string>(() => savedRubikSession?.solvedBanner || '');
+  const [, setSolutionVersion] = useState(0);
   const [opponentWon, setOpponentWon] = useState<boolean>(() => Boolean(savedRubikSession?.opponentWon));
   const scrambleSeqRef = useRef<string[]>(Array.isArray(savedRubikSession?.scrambleSeq) ? savedRubikSession.scrambleSeq : []);
   const restoredSessionMovesRef = useRef<boolean>(false);
@@ -1093,6 +1098,18 @@ export default function Rubik3DGame({
       bestPlayerProgressRef.current = 0;
     }
   }, [scrambled]);
+
+  useEffect(() => {
+    if (category !== '2x2' || !opponentWon) return;
+    if (moveQueueRef.current.length > 0 || activeAnimRef.current) return;
+    if (mainPuzzleRef.current?.cubies) {
+      const opt = solve2x2Optimal(mainPuzzleRef.current.cubies);
+      if (opt) {
+        playerSolutionRef.current = opt;
+        setSolutionVersion(v => v + 1);
+      }
+    }
+  }, [category, opponentWon, movesCount]);
 
   useEffect(() => {
     if (mode !== 'play' || !scrambled || !timerRunning || movesCount === 0) return;
