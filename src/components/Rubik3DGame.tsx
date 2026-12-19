@@ -20,6 +20,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { useBattleMusic } from '../lib/useBattleMusic';
 import { populateThemedEnvironment, resolveSceneTheme } from '../lib/sceneThemes';
+import { solvePyraminxOptimal, solve3x3Optimal } from '../lib/puzzleSolvers';
 
 interface Rubik3DGameProps {
   userData: UserData;
@@ -676,6 +677,16 @@ function solve2x2Optimal(cubies: CubieRecord[]): string[] | null {
   return null;
 }
 
+function computeOptimalSolution(cat: RubikCategory, cubies: CubieRecord[]): string[] | null {
+  if (cat === '2x2') return solve2x2Optimal(cubies);
+  if (cat === 'pyraminx') return solvePyraminxOptimal(cubies);
+  if (cat === '3x3') {
+    const sol = solve3x3Optimal(cubies);
+    return sol ? simplifyMoveStack(sol, '3x3') : null;
+  }
+  return null;
+}
+
 export default function Rubik3DGame({
   userData,
   tenantId,
@@ -942,8 +953,8 @@ export default function Rubik3DGame({
       oppSolvedRef.current = true;
       setTimerRunning(false);
       setScrambled(false);
-      if (category === '2x2' && mainPuzzleRef.current?.cubies) {
-        const opt = solve2x2Optimal(mainPuzzleRef.current.cubies);
+      if (mainPuzzleRef.current?.cubies) {
+        const opt = computeOptimalSolution(category, mainPuzzleRef.current.cubies);
         if (opt) playerSolutionRef.current = opt;
       }
       setOpponentWon(true);
@@ -1100,10 +1111,10 @@ export default function Rubik3DGame({
   }, [scrambled]);
 
   useEffect(() => {
-    if (category !== '2x2' || !opponentWon) return;
+    if (!opponentWon) return;
     if (moveQueueRef.current.length > 0 || activeAnimRef.current) return;
     if (mainPuzzleRef.current?.cubies) {
-      const opt = solve2x2Optimal(mainPuzzleRef.current.cubies);
+      const opt = computeOptimalSolution(category, mainPuzzleRef.current.cubies);
       if (opt) {
         playerSolutionRef.current = opt;
         setSolutionVersion(v => v + 1);
@@ -1212,8 +1223,8 @@ export default function Rubik3DGame({
             oppSolvedRef.current = true;
             setTimerRunning(false);
             setScrambled(false);
-            if (category === '2x2' && mainPuzzleRef.current?.cubies) {
-              const opt = solve2x2Optimal(mainPuzzleRef.current.cubies);
+            if (mainPuzzleRef.current?.cubies) {
+              const opt = computeOptimalSolution(category, mainPuzzleRef.current.cubies);
               if (opt) playerSolutionRef.current = opt;
             }
             setOpponentWon(true);
@@ -1948,8 +1959,8 @@ export default function Rubik3DGame({
 
   const handleStartGuidedSolve = () => {
     if (autoSolving) return;
-    if (category === '2x2' && mainPuzzleRef.current?.cubies) {
-      const opt = solve2x2Optimal(mainPuzzleRef.current.cubies);
+    if (mainPuzzleRef.current?.cubies) {
+      const opt = computeOptimalSolution(category, mainPuzzleRef.current.cubies);
       if (opt) playerSolutionRef.current = opt;
     }
     if (playerSolutionRef.current.length === 0) return;
