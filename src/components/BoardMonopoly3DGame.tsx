@@ -58,6 +58,8 @@ interface BoardPlayer {
   skipTurns: number;
   jailCount?: number;
   habeasCorpus?: number;
+  brokerCards?: number;
+  jailImmunityTurns?: number;
   consecutiveDoubles?: number;
   loanDebt?: number;
   bankrupt: boolean;
@@ -106,12 +108,12 @@ const INITIAL_TILES: BoardTile[] = [
 
 interface ChanceCard {
   text: string;
-  kind: 'money' | 'habeas' | 'jail' | 'advance_start' | 'repairs' | 'birthday';
+  kind: 'money' | 'habeas' | 'broker' | 'jail' | 'advance_start' | 'repairs' | 'birthday';
   delta: number;
 }
 
 const CHANCE_CARDS: ChanceCard[] = [
-  // 12 Cartas de Sorte
+  // 13 Cartas de Sorte
   { text: 'Bônus de Olimpíada de Matemática! Receba +150 moedas.', kind: 'money', delta: 150 },
   { text: 'Prêmio de Destaque do Bimestre! Receba +200 moedas.', kind: 'money', delta: 200 },
   { text: 'Investimento rendeu bem! Receba +120 moedas.', kind: 'money', delta: 120 },
@@ -120,6 +122,7 @@ const CHANCE_CARDS: ChanceCard[] = [
   { text: 'Venceu a Feira de Ciências! Receba +250 moedas.', kind: 'money', delta: 250 },
   { text: 'Bolsa Mérito! Avance até o INÍCIO e receba +200 moedas.', kind: 'advance_start', delta: 200 },
   { text: 'Habeas Corpus! Guarde esta carta para sair da Prisão sem pagar fiança.', kind: 'habeas', delta: 0 },
+  { text: 'Corretor de Imóveis! Se for preso, continua recebendo aluguel até sair da Prisão (expira ao sair).', kind: 'broker', delta: 0 },
   { text: 'Seu aniversário! Receba +40 moedas de cada outro jogador.', kind: 'birthday', delta: 40 },
   { text: 'Venda de apostilas usadas! Receba +75 moedas.', kind: 'money', delta: 75 },
   { text: 'Patrocínio do Clube de Robótica! Receba +140 moedas.', kind: 'money', delta: 140 },
@@ -145,7 +148,7 @@ function getBailCost(player?: Pick<BoardPlayer, 'jailCount'> | null): number {
 
 function isChanceCardLucky(card: ChanceCard): boolean {
   if (card.kind === 'jail' || card.kind === 'repairs') return false;
-  if (card.kind === 'habeas' || card.kind === 'advance_start' || card.kind === 'birthday') return true;
+  if (card.kind === 'habeas' || card.kind === 'broker' || card.kind === 'advance_start' || card.kind === 'birthday') return true;
   return card.delta >= 0;
 }
 
@@ -564,9 +567,9 @@ function TitleDeedCard({ tile, compact = false }: { tile: BoardTile; compact?: b
         <div style={{ fontWeight: 900, fontSize: compact ? '0.78rem' : '0.9rem', marginTop: '0.25rem', textTransform: 'uppercase' }}>{tile.name}</div>
         <hr style={{ borderColor: '#cbd5e1', margin: '0.35rem 0' }} />
         <div style={{ fontSize: compact ? '0.68rem' : '0.75rem', color: '#334155', lineHeight: 1.35 }}>
-          Taxa a cobrar: <strong>Pontos dos dados × ${tile.multiplier || 25}</strong>
+          Taxa pelos dados: <strong>1 Cia: ×8 · 2 Cias: ×14</strong>
           <br />
-          <span style={{ fontSize: '0.64rem', color: '#64748b' }}>(2× se possuir 2+ companhias)</span>
+          <span style={{ fontSize: '0.64rem', color: '#64748b' }}>(3 Cias: ×20 · 4 Cias: ×28)</span>
         </div>
         <div style={{ marginTop: '0.35rem', fontSize: compact ? '0.66rem' : '0.72rem', fontWeight: 800, color: '#059669' }}>
           Venda ao Banco: ${Math.round((tile.price || 200) * 0.75)}
@@ -2767,10 +2770,10 @@ export default function BoardMonopoly3DGame({
 
     if (!pl || pl.money >= 0) return { tiles: nextTiles, players: nextPlayers, soldNotes };
 
-    // 1. CPU tenta pegar empréstimo bancário (25% juros, teto $1.250 de dívida) antes de vender imóveis
-    while (pl.money < 0 && (pl.loanDebt || 0) <= 1000) {
-      const loanAmount = pl.money < -200 && (pl.loanDebt || 0) <= 750 ? 400 : 200;
-      const withInterest = Math.round(loanAmount * 1.25);
+    // 1. CPU tenta pegar empréstimo bancário (20% juros, teto $1.800 de dívida) antes de vender imóveis
+    while (pl.money < 0 && (pl.loanDebt || 0) <= 1560) {
+      const loanAmount = pl.money < -200 && (pl.loanDebt || 0) <= 1320 ? 400 : 200;
+      const withInterest = Math.round(loanAmount * 1.2);
       pl.money += loanAmount;
       pl.loanDebt = (pl.loanDebt || 0) + withInterest;
       soldNotes.push(`pegou empréstimo de $${loanAmount} (dívida +$${withInterest})`);
@@ -2821,7 +2824,7 @@ export default function BoardMonopoly3DGame({
     const currentPl = resolvedPlayers[turnIndex];
     if (currentPl && currentPl.money < 0 && !currentPl.isCpu && !skipDebtModal && !pendingDebt) {
       const ownsAnything = resolvedTiles.some(t => t.ownerIndex === turnIndex);
-      const canBorrow = (currentPl.loanDebt || 0) <= 1000;
+      const canBorrow = (currentPl.loanDebt || 0) <= 1560;
       if (ownsAnything || canBorrow) {
         setTiles(resolvedTiles);
         setPlayers(resolvedPlayers);
@@ -2880,12 +2883,15 @@ export default function BoardMonopoly3DGame({
       });
       onQuestComplete?.(champ.id === userData.uid, Math.max(100, champ.money));
     } else {
-      const nextTurn = keepTurn && !resolvedPlayers[turnIndex].bankrupt ? turnIndex : advanceTurn(turnIndex, resolvedPlayers);
+      const cleanedPlayers = resolvedPlayers.map((p, idx) =>
+        idx === turnIndex && !keepTurn ? { ...p, jailImmunityTurns: 0 } : p
+      );
+      const nextTurn = keepTurn && !cleanedPlayers[turnIndex].bankrupt ? turnIndex : advanceTurn(turnIndex, cleanedPlayers);
       setTurnIndex(nextTurn);
       pushLog(finalLog);
-      broadcastState(resolvedTiles, resolvedPlayers, nextTurn, dice, finalLog);
-      const myIdxNow = resolvedPlayers.findIndex(p => p.id === userData.uid);
-      if (myIdxNow >= 0 && resolvedPlayers[myIdxNow]?.bankrupt) {
+      broadcastState(resolvedTiles, cleanedPlayers, nextTurn, dice, finalLog);
+      const myIdxNow = cleanedPlayers.findIndex(p => p.id === userData.uid);
+      if (myIdxNow >= 0 && cleanedPlayers[myIdxNow]?.bankrupt) {
         if (!isPvp && !humanLostToCpu && !spectatingCpuFinish) {
           setHumanLostToCpu(true);
           setHumanEliminatedChoice({ reason: 'bankrupt' });
@@ -2903,20 +2909,28 @@ export default function BoardMonopoly3DGame({
     const active = players[turnIndex];
     const bail = getBailCost(active);
     if (!active || active.skipTurns <= 0 || active.money < bail) return;
-    const updated = players.map((p, idx) => (idx === turnIndex ? { ...p, money: p.money - bail, skipTurns: 0 } : p));
+    const hadBroker = (active.brokerCards || 0) > 0;
+    const updated = players.map((p, idx) =>
+      idx === turnIndex
+        ? { ...p, money: p.money - bail, skipTurns: 0, brokerCards: Math.max(0, (p.brokerCards || 0) - 1), jailImmunityTurns: 1 }
+        : p
+    );
     setPlayers(updated);
-    pushLog(`${active.name} pagou $${bail} de fiança e saiu da Prisão! Agora role os dados.`);
+    pushLog(`${active.name} pagou $${bail} de fiança e saiu da Prisão${hadBroker ? ' (Corretor expirou)' : ''}! Agora role os dados.`);
   };
 
   const handleUseHabeasCorpus = () => {
     if (rolling || winner || pendingBuyTile || pendingUpgradeTile || pendingChanceCard) return;
     const active = players[turnIndex];
     if (!active || active.skipTurns <= 0 || (active.habeasCorpus || 0) <= 0) return;
+    const hadBroker = (active.brokerCards || 0) > 0;
     const updated = players.map((p, idx) =>
-      idx === turnIndex ? { ...p, habeasCorpus: (p.habeasCorpus || 1) - 1, skipTurns: 0 } : p
+      idx === turnIndex
+        ? { ...p, habeasCorpus: (p.habeasCorpus || 1) - 1, skipTurns: 0, brokerCards: Math.max(0, (p.brokerCards || 0) - 1), jailImmunityTurns: 1 }
+        : p
     );
     setPlayers(updated);
-    pushLog(`${active.name} usou a carta Habeas Corpus e saiu da Prisão! Role os dados.`);
+    pushLog(`${active.name} usou a carta Habeas Corpus e saiu da Prisão${hadBroker ? ' (Corretor expirou)' : ''}! Role os dados.`);
   };
 
   const handleRollDice = () => {
@@ -3014,9 +3028,17 @@ export default function BoardMonopoly3DGame({
         setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'sad', until: Date.now() + 2600 } }));
         if (rigsRef.current[rollerIdx]) triggerAvatarState(rigsRef.current[rollerIdx], 'stunned', 1.2);
       } else if (landed.index === GOTO_JAIL_TILE_INDEX) {
+        if ((nextPlayers[rollerIdx].jailImmunityTurns || 0) > 0) {
+          newMoney -= 50;
+          nextPlayers[rollerIdx] = { ...nextPlayers[rollerIdx], money: newMoney, jailImmunityTurns: 0 };
+          log += `🛡️ Liberdade Condicional! Evitou nova prisão imediata (-$50 multa).`;
+          finalizeTurn(nextTiles, nextPlayers, log, [d1, d2], false);
+          return;
+        }
         const nextJail = (nextPlayers[rollerIdx].jailCount || 0) + 1;
-        nextPlayers[rollerIdx] = { ...nextPlayers[rollerIdx], position: JAIL_TILE_INDEX, skipTurns: nextJail, jailCount: nextJail, consecutiveDoubles: 0 };
-        log += `🚓 Viatura levou para a Prisão (${nextJail} ${nextJail === 1 ? 'rodada' : 'rodadas'})!`;
+        const jailTurns = Math.min(3, nextJail);
+        nextPlayers[rollerIdx] = { ...nextPlayers[rollerIdx], position: JAIL_TILE_INDEX, skipTurns: jailTurns, jailCount: nextJail, consecutiveDoubles: 0 };
+        log += `🚓 Viatura levou para a Prisão (${jailTurns} ${jailTurns === 1 ? 'rodada' : 'rodadas'})!`;
         setPlayerMoods(prev => ({ ...prev, [mover.id]: { mood: 'sad', until: Date.now() + 2600 } }));
         setEventLog(`🚓 ${mover.name} foi pego pela viatura e está indo para a Prisão!`);
         startPoliceEscort(rollerIdx, newPos, () => {
@@ -3070,17 +3092,19 @@ export default function BoardMonopoly3DGame({
         } else if (landed.ownerIndex !== rollerIdx) {
           const ownerPlayer = nextPlayers[landed.ownerIndex];
           const ownerInJail = (ownerPlayer?.skipTurns || 0) > 0 || (playersRef.current[landed.ownerIndex]?.skipTurns || 0) > 0;
-          if (ownerInJail) {
+          const ownerHasBroker = (ownerPlayer?.brokerCards || 0) > 0;
+          if (ownerInJail && !ownerHasBroker) {
             log += `Caiu em ${landed.name}, mas ${ownerPlayer?.name || 'o dono'} está na Prisão e não recebe aluguel!`;
           } else {
             let rent = 0;
             if (landed.type === 'company') {
               const ownerCompanies = latestTiles.filter(t => t.type === 'company' && t.ownerIndex === landed.ownerIndex).length;
-              rent = (landed.multiplier || 25) * total * (ownerCompanies >= 2 ? 2 : 1);
-              log += `Pagou $${rent} de taxa (${total} nos dados) para ${ownerPlayer.name}!`;
+              const companyRates = [0, 8, 14, 20, 28];
+              rent = companyRates[Math.min(4, Math.max(1, ownerCompanies))] * total;
+              log += `Pagou $${rent} de taxa (${total} nos dados · ${ownerCompanies} Cia${ownerCompanies > 1 ? 's' : ''}) para ${ownerPlayer.name}${ownerInJail ? ' (via Corretor)' : ''}!`;
             } else {
               rent = getPropertyRent(landed);
-              log += `Pagou $${rent} de aluguel (${getBuildingLabel(landed.houses)}) para ${ownerPlayer.name}!`;
+              log += `Pagou $${rent} de aluguel (${getBuildingLabel(landed.houses)}) para ${ownerPlayer.name}${ownerInJail ? ' (via Corretor)' : ''}!`;
             }
             newMoney -= rent;
             ownerPlayer.money += rent;
@@ -3153,12 +3177,15 @@ export default function BoardMonopoly3DGame({
           return;
         }
         // Saiu por dupla OU cumpriu a pena na prisão (sem pagar fiança!)
+        const hadBroker = (activePlayer.brokerCards || 0) > 0;
         const freedPlayers = playersRef.current.map((p, idx) =>
-          idx === rollerIdx ? { ...p, skipTurns: 0, consecutiveDoubles: 0 } : p
+          idx === rollerIdx
+            ? { ...p, skipTurns: 0, consecutiveDoubles: 0, brokerCards: Math.max(0, (p.brokerCards || 0) - 1), jailImmunityTurns: 1 }
+            : p
         );
         const prefix = isDoubles
-          ? `🎉 ${activePlayer.name} tirou dupla (${d1}+${d2}) e saiu da Prisão`
-          : `🕊️ ${activePlayer.name} cumpriu sua pena na Prisão e saiu livre (${d1}+${d2})`;
+          ? `🎉 ${activePlayer.name} tirou dupla (${d1}+${d2}) e saiu da Prisão${hadBroker ? ' (Corretor expirou)' : ''}`
+          : `🕊️ ${activePlayer.name} cumpriu sua pena na Prisão e saiu livre (${d1}+${d2})${hadBroker ? ' (Corretor expirou)' : ''}`;
         setEventLog(`${prefix}! Avançando ${total} casas...`);
         const pawnOffsets = PAWN_OFFSETS;
         const steps: { target: THREE.Vector3; onReach?: () => void }[] = [];
@@ -3192,7 +3219,7 @@ export default function BoardMonopoly3DGame({
         const updated = playersRef.current.map((p, idx) => {
           if (idx !== rollerIdx) return p;
           const nextJail = (p.jailCount || 0) + 1;
-          return { ...p, position: JAIL_TILE_INDEX, skipTurns: nextJail, jailCount: nextJail, consecutiveDoubles: 0 };
+          return { ...p, position: JAIL_TILE_INDEX, skipTurns: Math.min(3, nextJail), jailCount: nextJail, consecutiveDoubles: 0 };
         });
         setEventLog(`🚓 ${activePlayer.name} tirou 3 duplas seguidas e foi escoltado pela viatura até a Prisão!`);
         startPoliceEscort(rollerIdx, activePlayer.position, () => {
@@ -3239,12 +3266,19 @@ export default function BoardMonopoly3DGame({
       pl.money += card.delta;
     } else if (card.kind === 'habeas') {
       pl.habeasCorpus = (pl.habeasCorpus || 0) + 1;
+    } else if (card.kind === 'broker') {
+      pl.brokerCards = (pl.brokerCards || 0) + 1;
     } else if (card.kind === 'jail') {
-      const nextJail = (pl.jailCount || 0) + 1;
-      pl.position = JAIL_TILE_INDEX;
-      pl.skipTurns = nextJail;
-      pl.jailCount = nextJail;
-      pl.consecutiveDoubles = 0;
+      if ((pl.jailImmunityTurns || 0) > 0) {
+        pl.money -= 50;
+        pl.jailImmunityTurns = 0;
+      } else {
+        const nextJail = (pl.jailCount || 0) + 1;
+        pl.position = JAIL_TILE_INDEX;
+        pl.skipTurns = Math.min(3, nextJail);
+        pl.jailCount = nextJail;
+        pl.consecutiveDoubles = 0;
+      }
     } else if (card.kind === 'advance_start') {
       pl.position = 0;
       pl.money += 200;
@@ -3268,9 +3302,12 @@ export default function BoardMonopoly3DGame({
       });
     }
 
-    const log = `${baseLog} Carta: ${card.text}`;
+    const avoidedJailByImmunity = card.kind === 'jail' && (nextPlayers[playerIndex]?.jailImmunityTurns || 0) > 0;
+    const log = avoidedJailByImmunity
+      ? `${baseLog} Carta: ${card.text} 🛡️ Liberdade Condicional evitou nova prisão (-$50 multa).`
+      : `${baseLog} Carta: ${card.text}`;
     setPendingChanceCard(null);
-    if (card.kind === 'jail') {
+    if (card.kind === 'jail' && !avoidedJailByImmunity) {
       setEventLog(`🚓 ${pl.name} recebeu Ordem de Detenção! A viatura está levando-o para a Prisão...`);
       startPoliceEscort(playerIndex, originPos, () => {
         finalizeTurn(nextTiles, updatedPlayers, log, diceValues, false);
@@ -3286,7 +3323,7 @@ export default function BoardMonopoly3DGame({
       return;
     }
     if (rigsRef.current[playerIndex]) {
-      const good = card.kind === 'habeas' || card.kind === 'birthday' || card.delta > 0;
+      const good = card.kind === 'habeas' || card.kind === 'broker' || card.kind === 'birthday' || card.delta > 0;
       triggerAvatarState(rigsRef.current[playerIndex], good ? 'celebrate' : 'stunned', 1.2);
     }
     finalizeTurn(nextTiles, updatedPlayers, log, diceValues, !!keepTurn);
@@ -3408,14 +3445,14 @@ export default function BoardMonopoly3DGame({
     const myIdx = curPlayers.findIndex(p => p.id === userData.uid);
     if (myIdx < 0) return;
     const me = curPlayers[myIdx];
-    const withInterest = Math.round(amount * 1.25);
-    if ((me.loanDebt || 0) + withInterest > 1250) return;
+    const withInterest = Math.round(amount * 1.2);
+    if ((me.loanDebt || 0) + withInterest > 1800) return;
     const nextPlayers = curPlayers.map((p, idx) =>
       idx === myIdx ? { ...p, money: p.money + amount, loanDebt: (p.loanDebt || 0) + withInterest } : p
     );
     playersRef.current = nextPlayers;
     setPlayers(nextPlayers);
-    pushLog(`${me.name} pegou empréstimo de $${amount} no Banco (dívida +$${withInterest} c/ 25% juros).`);
+    pushLog(`${me.name} pegou empréstimo de $${amount} no Banco (dívida +$${withInterest} c/ 20% juros).`);
   };
 
   const handleRepayBankLoan = (payAmount: number) => {
@@ -3709,6 +3746,8 @@ export default function BoardMonopoly3DGame({
       skipTurns: 0,
       jailCount: 0,
       habeasCorpus: 0,
+      brokerCards: 0,
+      jailImmunityTurns: 0,
       consecutiveDoubles: 0,
       loanDebt: 0,
       bankrupt: false,
@@ -3808,7 +3847,7 @@ export default function BoardMonopoly3DGame({
       const me = myIdx >= 0 ? playersRef.current[myIdx] : playersRef.current[0];
       if ((me?.money || 0) >= 0) {
         handleResolvePendingDebt(false);
-      } else if ((me?.loanDebt || 0) + 250 <= 1250) {
+      } else if ((me?.loanDebt || 0) + 240 <= 1800) {
         handleTakeBankLoan(200);
       } else {
         const myProps = tilesRef.current.filter(t => t.ownerIndex === myIdx);
@@ -4054,6 +4093,11 @@ export default function BoardMonopoly3DGame({
                   {p.skipTurns > 0 && !p.bankrupt && (
                     <span title="Na Prisão — não recebe aluguel" style={{ fontSize: '0.6rem', fontWeight: 800, color: '#ef4444', background: 'rgba(239,68,68,0.16)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: '999px', padding: '0 0.28rem', flexShrink: 0 }}>
                       🔒{p.skipTurns}
+                    </span>
+                  )}
+                  {(p.brokerCards || 0) > 0 && !p.bankrupt && (
+                    <span title="Corretor de Imóveis ativo — recebe aluguel mesmo na Prisão" style={{ fontSize: '0.62rem', fontWeight: 800, color: '#0284c7', background: 'rgba(56,189,248,0.16)', border: '1px solid rgba(56,189,248,0.4)', borderRadius: '999px', padding: '0 0.25rem', flexShrink: 0 }}>
+                      🤵{p.brokerCards! > 1 ? p.brokerCards : ''}
                     </span>
                   )}
                 </div>
@@ -4611,7 +4655,7 @@ export default function BoardMonopoly3DGame({
                 <button onClick={() => setShowBankModal(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontWeight: 800 }}>✕</button>
               </div>
               <p style={{ fontSize: '0.82rem', color: '#cbd5e1', margin: '0 0 0.9rem 0' }}>
-                Precisa de dinheiro para investir ou pagar dívidas? O Banco empresta com <strong>25% de juros</strong> (teto de $1.250 em dívida). Ao passar pelo Início, até $100 são abatidos automaticamente.
+                Precisa de dinheiro para investir ou pagar dívidas? O Banco empresta com <strong>20% de juros</strong> (teto de $1.800 em dívida). Ao passar pelo Início, até $100 são abatidos automaticamente.
               </p>
               <div style={{ padding: '0.65rem 0.85rem', borderRadius: '8px', background: 'rgba(15,23,42,0.75)', marginBottom: '0.9rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
                 <span>Saldo atual: <strong style={{ color: '#4ade80' }}>${me?.money.toLocaleString('pt-BR')}</strong></span>
@@ -4619,8 +4663,8 @@ export default function BoardMonopoly3DGame({
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
                 {[200, 400, 600].map(amt => {
-                  const cost = Math.round(amt * 1.25);
-                  const allowed = curDebt + cost <= 1250;
+                  const cost = Math.round(amt * 1.2);
+                  const allowed = curDebt + cost <= 1800;
                   return (
                     <button
                       key={amt}
@@ -4656,20 +4700,20 @@ export default function BoardMonopoly3DGame({
         const myProps = tiles.filter(t => t.ownerIndex === myIdx);
         const curDebt = me?.loanDebt || 0;
         const canRecover = (me?.money || 0) >= 0;
-        const _canLoanMore = curDebt + 250 <= 1250;
+        const _canLoanMore = curDebt + 240 <= 1800;
         void _canLoanMore;
         return (
           <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 42, padding: '1rem' }}>
             <div className="glass-panel" style={{ maxWidth: '720px', width: '100%', padding: '1.35rem', border: '2px solid #ef4444', maxHeight: '90vh', overflowY: 'auto' }}>
               <h3 style={{ margin: '0 0 0.35rem 0', color: '#f87171' }}>⚠️ Saldo Negativo: ${me?.money}</h3>
               <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.84rem', color: '#cbd5e1' }}>
-                Analise as cartas de posse abaixo para decidir qual vender ao banco ou faça um empréstimo com juros (25%) para quitar sua dívida:
+                Analise as cartas de posse abaixo para decidir qual vender ao banco ou faça um empréstimo com juros (20%) para quitar sua dívida:
               </p>
 
               <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.85rem', flexWrap: 'wrap' }}>
                 {[200, 400].map(amt => {
-                  const cost = Math.round(amt * 1.25);
-                  const ok = curDebt + cost <= 1250;
+                  const cost = Math.round(amt * 1.2);
+                  const ok = curDebt + cost <= 1800;
                   return (
                     <button
                       key={amt}
