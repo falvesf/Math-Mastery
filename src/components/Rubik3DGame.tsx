@@ -430,9 +430,11 @@ export default function Rubik3DGame({
       : null
   );
   const oppMoveHistoryRef = useRef<string[]>(Array.isArray(savedRubikSession?.oppMoveHistory) ? savedRubikSession.oppMoveHistory : []);
+  const exitingRef = useRef(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
 
   useEffect(() => {
-    if (!scrambled && mode !== 'play') return;
+    if (exitingRef.current || (!scrambled && mode !== 'play')) return;
     try {
       localStorage.setItem(
         rubikSessionKey,
@@ -494,8 +496,17 @@ export default function Rubik3DGame({
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleExitClean = () => {
+    exitingRef.current = true;
     try { localStorage.removeItem(rubikSessionKey); } catch {}
     onExit();
+  };
+
+  const requestExit = () => {
+    if (mode === 'play' && scrambled && !solvedBanner) {
+      setShowExitConfirm(true);
+      return;
+    }
+    handleExitClean();
   };
   const executeMoveRef = useRef<(move: string, recordMove?: boolean) => void>(() => {});
   const mainPuzzleRef = useRef<{ root: THREE.Group; cubies: CubieRecord[] } | null>(null);
@@ -750,7 +761,9 @@ export default function Rubik3DGame({
   }, [scrambled]);
 
   useEffect(() => {
-    if (mode !== 'play' || !scrambled || !timerRunning) return;
+    if (mode !== 'play' || !scrambled || !timerRunning || movesCount === 0) return;
+    if (moveQueueRef.current.length > 0 || activeAnimRef.current) return;
+    if (savedRubikSession?.scrambled && !restoredSessionMovesRef.current) return;
     if (checkIsSolved()) {
       setTimerRunning(false);
       const finalMs = startTimeRef.current ? Date.now() - startTimeRef.current : elapsedMs;
@@ -825,9 +838,11 @@ export default function Rubik3DGame({
         const pool = category === 'pyraminx' ? ['U', 'R', 'L', 'B'] : ['R', 'U', 'F', 'L'];
         const detour = pool[Math.floor(Math.random() * pool.length)];
         oppSolutionRef.current.unshift(invertMove(detour));
+        oppMoveHistoryRef.current.push(detour);
         oppMoveQueueRef.current.push({ move: detour, durationMs: 280, recordMove: false });
       } else {
         const nextMv = oppSolutionRef.current.shift()!;
+        oppMoveHistoryRef.current.push(nextMv);
         oppMoveQueueRef.current.push({ move: nextMv, durationMs: 260, recordMove: false });
 
         if (oppSolutionRef.current.length === 0) {
@@ -1670,7 +1685,7 @@ export default function Rubik3DGame({
       {/* Barra Superior */}
       <div style={{ position: 'fixed', top: '14px', left: '16px', right: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem', zIndex: 10 }}>
         <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
-          <button onClick={handleExitClean} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
+          <button onClick={requestExit} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
             ← Sair
           </button>
 
@@ -1922,6 +1937,25 @@ export default function Rubik3DGame({
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {showExitConfirm && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }} onClick={() => setShowExitConfirm(false)}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '400px', width: '100%', padding: '1.35rem', border: '1px solid var(--border-glass)', background: 'var(--bg-panel)', color: 'var(--text-primary)', textAlign: 'center' }}>
+            <h3 style={{ margin: '0 0 0.45rem 0', fontSize: '1.1rem', color: 'var(--text-primary)' }}>Tem certeza que deseja sair?</h3>
+            <p style={{ margin: '0 0 1.15rem 0', fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              Se sair agora, o progresso desta partida do Cubo Mágico será encerrado.
+            </p>
+            <div style={{ display: 'flex', gap: '0.6rem' }}>
+              <button type="button" onClick={() => setShowExitConfirm(false)} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontWeight: 700, borderRadius: '8px' }}>
+                Continuar Jogando
+              </button>
+              <button type="button" onClick={handleExitClean} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: '#ef4444', border: 'none', color: '#fff', fontWeight: 800, borderRadius: '8px' }}>
+                Sair do Jogo
+              </button>
+            </div>
           </div>
         </div>
       )}

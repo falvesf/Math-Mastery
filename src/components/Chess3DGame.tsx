@@ -469,9 +469,12 @@ export default function Chess3DGame({
     };
   }, [spectators]);
 
+  const exitingRef = useRef(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+
   // Persiste partida em localStorage para nunca perder o estado por recarregamento ou queda de internet
   useEffect(() => {
-    if (isSpectator) return;
+    if (isSpectator || exitingRef.current) return;
     try {
       localStorage.setItem(
         storageKey,
@@ -1148,8 +1151,17 @@ export default function Chess3DGame({
   };
 
   const handleExitClean = () => {
+    exitingRef.current = true;
     try { localStorage.removeItem(storageKey); } catch { /* ignore */ }
     onExit();
+  };
+
+  const requestExit = () => {
+    if (!isSpectator && matchStarted && gameState.status !== 'checkmate' && gameState.status !== 'stalemate') {
+      setShowExitConfirm(true);
+      return;
+    }
+    handleExitClean();
   };
 
   const handleStartMatch = () => {
@@ -1203,7 +1215,7 @@ export default function Chess3DGame({
       {/* HUD Superior */}
       <div style={{ position: 'fixed', top: '14px', left: '16px', right: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', pointerEvents: 'none', zIndex: 10 }}>
         <div style={{ display: 'flex', gap: '0.45rem', pointerEvents: 'auto', flexWrap: 'wrap' }}>
-          <button onClick={handleExitClean} className="login-btn" style={{ padding: '0.5rem 0.85rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
+          <button onClick={requestExit} className="login-btn" style={{ padding: '0.5rem 0.85rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
             ← Sair
           </button>
           {!isSpectator && matchStarted && (
@@ -1369,6 +1381,25 @@ export default function Chess3DGame({
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {showExitConfirm && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }} onClick={() => setShowExitConfirm(false)}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '400px', width: '100%', padding: '1.35rem', border: '1px solid var(--border-glass)', background: 'var(--bg-panel)', color: 'var(--text-primary)', textAlign: 'center' }}>
+            <h3 style={{ margin: '0 0 0.45rem 0', fontSize: '1.1rem', color: 'var(--text-primary)' }}>Tem certeza que deseja sair?</h3>
+            <p style={{ margin: '0 0 1.15rem 0', fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              Se sair agora, o progresso desta partida de Xadrez será encerrado.
+            </p>
+            <div style={{ display: 'flex', gap: '0.6rem' }}>
+              <button type="button" onClick={() => setShowExitConfirm(false)} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontWeight: 700, borderRadius: '8px' }}>
+                Continuar Jogando
+              </button>
+              <button type="button" onClick={handleExitClean} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: '#ef4444', border: 'none', color: '#fff', fontWeight: 800, borderRadius: '8px' }}>
+                Sair do Jogo
+              </button>
+            </div>
           </div>
         </div>
       )}

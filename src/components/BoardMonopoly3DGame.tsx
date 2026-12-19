@@ -1305,10 +1305,12 @@ export default function BoardMonopoly3DGame({
   const matchStartRef = useRef<number | null>(
     savedBoardSession?.matchStarted ? Date.now() - (Number(savedBoardSession?.elapsedMs) || 0) : null
   );
+  const exitingRef = useRef(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
 
   // Persiste sessão em andamento no localStorage (só limpa ao clicar em Sair ou Reiniciar)
   useEffect(() => {
-    if (!matchStarted) return;
+    if (!matchStarted || exitingRef.current) return;
     try {
       localStorage.setItem(
         boardSessionKey,
@@ -1340,8 +1342,17 @@ export default function BoardMonopoly3DGame({
   }, [matchStarted, winner]);
 
   const handleExitClean = () => {
+    exitingRef.current = true;
     try { localStorage.removeItem(boardSessionKey); } catch {}
     onExit();
+  };
+
+  const requestExit = () => {
+    if (matchStarted && !winner) {
+      setShowExitConfirm(true);
+      return;
+    }
+    handleExitClean();
   };
   const [showRanking, setShowRanking] = useState(false);
   const [rankings, setRankings] = useState<BoardRankingEntry[]>([]);
@@ -4045,7 +4056,7 @@ export default function BoardMonopoly3DGame({
       {/* Barra Superior */}
       <div style={{ position: 'fixed', top: isCompactScreen ? '6px' : '14px', left: isCompactScreen ? '8px' : '16px', right: isCompactScreen ? '8px' : '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: isCompactScreen ? '0.3rem' : '0.75rem', flexWrap: 'wrap', zIndex: 10, pointerEvents: 'none' }}>
         <div style={{ display: 'flex', gap: isCompactScreen ? '0.28rem' : '0.45rem', alignItems: 'center', pointerEvents: 'auto' }}>
-          <button onClick={handleExitClean} className="login-btn" style={{ padding: isCompactScreen ? '0.3rem 0.55rem' : '0.5rem 0.9rem', fontSize: isCompactScreen ? '0.72rem' : '0.85rem', background: 'var(--bg-panel)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}>
+          <button onClick={requestExit} className="login-btn" style={{ padding: isCompactScreen ? '0.3rem 0.55rem' : '0.5rem 0.9rem', fontSize: isCompactScreen ? '0.72rem' : '0.85rem', background: 'var(--bg-panel)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}>
             ← Sair
           </button>
           {matchStarted && !winner && !spectatingCpuFinish && !pvpSpectatorMode && (
@@ -5269,6 +5280,25 @@ export default function BoardMonopoly3DGame({
                   <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.48 }}>{entry.a}</div>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showExitConfirm && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }} onClick={() => setShowExitConfirm(false)}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '400px', width: '100%', padding: '1.35rem', border: '1px solid var(--border-glass)', background: 'var(--bg-panel)', color: 'var(--text-primary)', textAlign: 'center' }}>
+            <h3 style={{ margin: '0 0 0.45rem 0', fontSize: '1.1rem', color: 'var(--text-primary)' }}>Tem certeza que deseja sair?</h3>
+            <p style={{ margin: '0 0 1.15rem 0', fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              Se sair agora, o progresso desta partida em andamento será encerrado.
+            </p>
+            <div style={{ display: 'flex', gap: '0.6rem' }}>
+              <button type="button" onClick={() => setShowExitConfirm(false)} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontWeight: 700, borderRadius: '8px' }}>
+                Continuar Jogando
+              </button>
+              <button type="button" onClick={handleExitClean} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: '#ef4444', border: 'none', color: '#fff', fontWeight: 800, borderRadius: '8px' }}>
+                Sair do Jogo
+              </button>
             </div>
           </div>
         </div>

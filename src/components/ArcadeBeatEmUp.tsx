@@ -524,7 +524,11 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
     }
   }, [coopRoomCode, userData?.uid]);
 
+  const exitingRef = useRef(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+
   useEffect(() => {
+    if (exitingRef.current) return;
     try {
       localStorage.setItem(arcadeSessionKey, JSON.stringify({ stageId, score, extraLives, playerHp }));
     } catch {}
@@ -540,11 +544,16 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
   }, []);
 
   const handleExitClean = () => {
+    exitingRef.current = true;
     try {
       localStorage.removeItem(arcadeSessionKey);
       sessionStorage.removeItem(`arcade_room_code_${userData?.uid || 'anon'}`);
     } catch {}
     onExit();
+  };
+
+  const requestExit = () => {
+    setShowExitConfirm(true);
   };
   const [showCoopModal, setShowCoopModal] = useState(false);
   const [coopJoinInput, setCoopJoinInput] = useState('');
@@ -4773,7 +4782,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
     <div style={{ position: 'fixed', inset: 0, width: '100%', height: '100dvh', display: 'flex', flexDirection: 'column', background: '#070912', color: '#fff', overflow: 'hidden', userSelect: 'none' }}>
       <LandscapeGuard />
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: isMobileArcade ? '0.28rem 0.55rem' : '0.5rem 1rem', background: 'rgba(15, 23, 42, 0.92)', borderBottom: '1px solid rgba(255,255,255,0.12)', zIndex: 20, gap: '0.35rem', flexWrap: 'wrap' }}>
-        <button onClick={handleExitClean} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.25rem', fontWeight: 'bold', fontSize: isMobileArcade ? '0.78rem' : '0.9rem' }}>
+        <button onClick={requestExit} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.25rem', fontWeight: 'bold', fontSize: isMobileArcade ? '0.78rem' : '0.9rem' }}>
           <ChevronLeft size={isMobileArcade ? 15 : 18} /> Sair
         </button>
 
@@ -5458,6 +5467,25 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {showExitConfirm && (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }} onClick={() => setShowExitConfirm(false)}>
+            <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '400px', width: '100%', padding: '1.35rem', border: '1px solid var(--border-glass)', background: 'var(--bg-panel)', color: 'var(--text-primary)', textAlign: 'center' }}>
+              <h3 style={{ margin: '0 0 0.45rem 0', fontSize: '1.1rem', color: 'var(--text-primary)' }}>Tem certeza que deseja sair?</h3>
+              <p style={{ margin: '0 0 1.15rem 0', fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                Se sair agora, o progresso desta partida no Arcade será encerrado.
+              </p>
+              <div style={{ display: 'flex', gap: '0.6rem' }}>
+                <button type="button" onClick={() => setShowExitConfirm(false)} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontWeight: 700, borderRadius: '8px' }}>
+                  Continuar Jogando
+                </button>
+                <button type="button" onClick={handleExitClean} className="login-btn" style={{ flex: 1, padding: '0.65rem', background: '#ef4444', border: 'none', color: '#fff', fontWeight: 800, borderRadius: '8px' }}>
+                  Sair do Jogo
+                </button>
+              </div>
             </div>
           </div>
         )}
