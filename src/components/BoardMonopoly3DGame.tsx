@@ -33,6 +33,7 @@ interface BoardMonopoly3DGameProps {
   victoryMusicUrl?: string;
   spectators?: Array<{ uid: string; name: string; avatarConfig?: any }>;
   onExit: () => void;
+  onCoinsUpdated?: (newCoins: number) => void;
   onQuestComplete?: (won: boolean, score: number) => void;
 }
 
@@ -1121,6 +1122,7 @@ export default function BoardMonopoly3DGame({
   victoryMusicUrl,
   spectators = [],
   onExit,
+  onCoinsUpdated,
   onQuestComplete,
 }: BoardMonopoly3DGameProps) {
   const victoryAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -1306,6 +1308,7 @@ export default function BoardMonopoly3DGame({
     savedBoardSession?.matchStarted ? Date.now() - (Number(savedBoardSession?.elapsedMs) || 0) : null
   );
   const exitingRef = useRef(false);
+  const victoryCoinsCreditedRef = useRef(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
 
   // Persiste sessão em andamento no localStorage (só limpa ao clicar em Sair ou Reiniciar)
@@ -3023,6 +3026,19 @@ export default function BoardMonopoly3DGame({
       }).then(() => {
         fetchBoardRanking(tenantId).then(list => setTopRecord(list[0] || null)).catch(() => {});
       });
+      if (champ.id === userData.uid && userData?.uid && !victoryCoinsCreditedRef.current) {
+        const winCoins = Math.max(0, Math.round(myNetWorth));
+        if (winCoins > 0) {
+          victoryCoinsCreditedRef.current = true;
+          supabase.rpc('collect_combat_coin', { p_student_id: userData.uid, p_value: winCoins }).then(({ data }: any) => {
+            if (data?.ok && typeof data?.coins === 'number') {
+              userData.coins = data.coins;
+              onCoinsUpdated?.(data.coins);
+            }
+          }, () => {});
+          pushLog(`🪙 ${champ.name} recebeu +${winCoins.toLocaleString('pt-BR')} moedas na conta (Patrimônio + Caixa)!`);
+        }
+      }
       onQuestComplete?.(champ.id === userData.uid, Math.max(100, champ.money));
     } else {
       const cleanedPlayers = resolvedPlayers.map((p, idx) =>
@@ -3830,6 +3846,7 @@ export default function BoardMonopoly3DGame({
   };
 
   const handleRestartMatch = () => {
+    victoryCoinsCreditedRef.current = false;
     try { localStorage.removeItem(boardSessionKey); } catch {}
     if (ambulanceAnimRef.current?.ambGroup && sceneRef.current) {
       sceneRef.current.remove(ambulanceAnimRef.current.ambGroup);
@@ -4669,35 +4686,35 @@ export default function BoardMonopoly3DGame({
       {/* Modal Ranking do Banco Imobiliário (disponível após finalizar a partida) */}
       {showRanking && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: '1rem' }} onClick={() => setShowRanking(false)}>
-          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '580px', width: '100%', padding: '1.4rem', border: '1px solid rgba(251,191,36,0.45)' }}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '580px', width: '100%', padding: '1.4rem', border: '1px solid rgba(245,158,11,0.5)', background: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0, color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Trophy size={20} /> Ranking — Banco Imobiliário 3D
+              <h3 style={{ margin: 0, color: '#b45309', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Trophy size={20} color="#d97706" /> Ranking — Banco Imobiliário 3D
               </h3>
-              <button onClick={() => setShowRanking(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}><X size={20} /></button>
+              <button onClick={() => setShowRanking(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><X size={20} /></button>
             </div>
             {rankings.length === 0 ? (
-              <p style={{ color: '#94a3b8', textAlign: 'center', padding: '1.5rem 0' }}>Nenhuma partida registrada ainda.</p>
+              <p style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '1.5rem 0' }}>Nenhuma partida registrada ainda.</p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '380px', overflowY: 'auto' }}>
                 {rankings.slice(0, 15).map((r, i) => (
-                  <div key={r.studentId} style={{ padding: '0.65rem 0.85rem', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                  <div key={r.studentId} style={{ padding: '0.65rem 0.85rem', borderRadius: '10px', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                      <span style={{ fontWeight: 800, color: i < 3 ? '#fbbf24' : '#94a3b8', width: '24px' }}>{i + 1}º</span>
+                      <span style={{ fontWeight: 800, color: i < 3 ? '#d97706' : 'var(--text-secondary)', width: '24px' }}>{i + 1}º</span>
                       <div>
-                        <div style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>{r.studentName}</div>
-                        <div style={{ fontSize: '0.73rem', color: '#94a3b8' }}>
+                        <div style={{ fontWeight: 'bold', fontSize: '0.9rem', color: 'var(--text-primary)' }}>{r.studentName}</div>
+                        <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
                           {r.wins}V · {r.propertiesOwned} terrenos · 🏗️ {r.totalBuildings ?? (r.housesBuilt + r.hotelsBuilt + r.shoppingsBuilt)} (🏠{r.housesBuilt} 🏨{r.hotelsBuilt} 🏬{r.shoppingsBuilt})
                           {r.bestTimeMs ? ` · ⏱️ ${formatStopwatchMs(r.bestTimeMs)}` : ''}
                         </div>
                       </div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
-                      <strong style={{ color: '#4ade80', fontSize: '0.92rem', display: 'block' }} title="Patrimônio Total (Saldo + Terrenos + Construções)">
+                      <strong style={{ color: '#15803d', fontSize: '0.92rem', display: 'block' }} title="Patrimônio Total (Saldo + Terrenos + Construções)">
                         Patrimônio: ${r.bestNetWorth.toLocaleString('pt-BR')}
                       </strong>
                       {r.bestCash !== undefined && (
-                        <span style={{ fontSize: '0.72rem', color: '#fbbf24' }}>
+                        <span style={{ fontSize: '0.72rem', color: '#b45309', fontWeight: 700 }}>
                           Caixa: ${r.bestCash.toLocaleString('pt-BR')}
                         </span>
                       )}

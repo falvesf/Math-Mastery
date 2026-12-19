@@ -798,7 +798,17 @@ export default function Rubik3DGame({
       if (isPvp && roomChannelRef.current) {
         roomChannelRef.current.send({ type: 'broadcast', event: 'rubik_solved', payload: { name: displayName, timeMs: finalMs } });
       }
-      onQuestComplete?.(true, Math.max(50, 300 - Math.floor(finalMs / 1000)));
+      const runScore = Math.max(50, 300 - Math.floor(finalMs / 1000));
+      if (userData?.uid) {
+        const winCoins = Math.max(40, Math.round(runScore * 0.4));
+        supabase.rpc('collect_combat_coin', { p_student_id: userData.uid, p_value: winCoins }).then(({ data }: any) => {
+          if (data?.ok && typeof data?.coins === 'number') {
+            userData.coins = data.coins;
+            onCoinsUpdated?.(data.coins);
+          }
+        }, () => {});
+      }
+      onQuestComplete?.(true, runScore);
       return;
     }
 
@@ -1912,27 +1922,27 @@ export default function Rubik3DGame({
       {/* Modal Top 10 Ranking */}
       {showRanking && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: '1rem' }} onClick={() => setShowRanking(false)}>
-          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px', width: '100%', padding: '1.4rem', border: '1px solid rgba(168,85,247,0.5)' }}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '500px', width: '100%', padding: '1.4rem', border: '1px solid rgba(168,85,247,0.5)', background: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0, color: '#e9d5ff', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Trophy size={20} color="#fbbf24" /> Top 10 Cubo Mágico ({category.toUpperCase()})
+              <h3 style={{ margin: 0, color: '#7e22ce', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Trophy size={20} color="#d97706" /> Top 10 Cubo Mágico ({category.toUpperCase()})
               </h3>
-              <button onClick={() => setShowRanking(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}><X size={20} /></button>
+              <button onClick={() => setShowRanking(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><X size={20} /></button>
             </div>
             {rankings.length === 0 ? (
-              <p style={{ color: '#94a3b8', textAlign: 'center', padding: '1.5rem 0' }}>Nenhum tempo registrado nesta categoria ainda.</p>
+              <p style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '1.5rem 0' }}>Nenhum tempo registrado nesta categoria ainda.</p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '360px', overflowY: 'auto' }}>
                 {rankings.map((r, i) => (
-                  <div key={r.studentId} style={{ padding: '0.65rem 0.85rem', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div key={r.studentId} style={{ padding: '0.65rem 0.85rem', borderRadius: '10px', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                      <span style={{ fontWeight: 800, color: i < 3 ? '#fbbf24' : '#94a3b8', width: '24px' }}>{i + 1}º</span>
+                      <span style={{ fontWeight: 800, color: i < 3 ? '#d97706' : 'var(--text-secondary)', width: '24px' }}>{i + 1}º</span>
                       <div>
-                        <div style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>{r.studentName}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>{r.moves} movimentos</div>
+                        <div style={{ fontWeight: 'bold', fontSize: '0.9rem', color: 'var(--text-primary)' }}>{r.studentName}</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{r.moves} movimentos</div>
                       </div>
                     </div>
-                    <strong style={{ color: '#4ade80', fontFamily: 'monospace', fontSize: '0.98rem' }}>{formatStopwatchMs(r.bestTimeMs)}</strong>
+                    <strong style={{ color: '#15803d', fontFamily: 'monospace', fontSize: '0.98rem' }}>{formatStopwatchMs(r.bestTimeMs)}</strong>
                   </div>
                 ))}
               </div>

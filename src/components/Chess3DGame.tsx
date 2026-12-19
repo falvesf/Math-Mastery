@@ -533,7 +533,17 @@ export default function Chess3DGame({
         durationMs: finalMs,
         tenantId,
       });
-      onQuestCompleteRef.current?.(won, myCaptures * 20 + (won ? 100 : 20));
+      const runScore = myCaptures * 20 + (won ? 100 : 20);
+      if (won && userData?.uid) {
+        const winCoins = Math.max(50, Math.round(runScore * 0.5));
+        supabase.rpc('collect_combat_coin', { p_student_id: userData.uid, p_value: winCoins }).then(({ data }: any) => {
+          if (data?.ok && typeof data?.coins === 'number') {
+            userData.coins = data.coins;
+            onCoinsUpdated?.(data.coins);
+          }
+        }, () => {});
+      }
+      onQuestCompleteRef.current?.(won, runScore);
     }
   }, [gameState.status, gameState.winner, myColor, gameState.capturedByWhite.length, gameState.capturedByBlack.length, tenantId, isSpectator]);
 
@@ -1353,30 +1363,30 @@ export default function Chess3DGame({
       {/* Modal Ranking de Xadrez */}
       {showRanking && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: '1rem' }} onClick={() => setShowRanking(false)}>
-          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '520px', width: '100%', padding: '1.4rem', border: '1px solid rgba(251,191,36,0.45)' }}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '520px', width: '100%', padding: '1.4rem', border: '1px solid rgba(245,158,11,0.5)', background: 'var(--bg-panel)', color: 'var(--text-primary)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0, color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Trophy size={20} /> Ranking de Xadrez 3D
+              <h3 style={{ margin: 0, color: '#b45309', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Trophy size={20} color="#d97706" /> Ranking de Xadrez 3D
               </h3>
-              <button onClick={() => setShowRanking(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}><X size={20} /></button>
+              <button onClick={() => setShowRanking(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><X size={20} /></button>
             </div>
             {rankings.length === 0 ? (
-              <p style={{ color: '#94a3b8', textAlign: 'center', padding: '1.5rem 0' }}>Nenhuma partida registrada ainda. Seja o primeiro!</p>
+              <p style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '1.5rem 0' }}>Nenhuma partida registrada ainda. Seja o primeiro!</p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '380px', overflowY: 'auto' }}>
                 {rankings.map((r, i) => (
-                  <div key={r.studentId} style={{ padding: '0.65rem 0.85rem', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div key={r.studentId} style={{ padding: '0.65rem 0.85rem', borderRadius: '10px', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                      <span style={{ fontWeight: 800, color: i < 3 ? '#fbbf24' : '#94a3b8', width: '24px' }}>{i + 1}º</span>
+                      <span style={{ fontWeight: 800, color: i < 3 ? '#d97706' : 'var(--text-secondary)', width: '24px' }}>{i + 1}º</span>
                       <div>
-                        <div style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>{r.studentName}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                        <div style={{ fontWeight: 'bold', fontSize: '0.9rem', color: 'var(--text-primary)' }}>{r.studentName}</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
                           {r.wins} Xeque-Mates • {r.losses}D • {r.captures} capturas
                           {r.bestTimeMs ? ` • Melhor tempo: ${formatStopwatchMs(r.bestTimeMs)}` : r.wins > 0 ? ' • Melhor tempo: —' : ''}
                         </div>
                       </div>
                     </div>
-                    <strong style={{ color: '#38bdf8' }}>{r.score} pts</strong>
+                    <strong style={{ color: '#0284c7' }}>{r.score} pts</strong>
                   </div>
                 ))}
               </div>

@@ -432,6 +432,7 @@ export default function GameModePage() {
           (typeof window !== 'undefined' ? window.localStorage.getItem(`board_victory_music_${tenantId || 'default'}`) || undefined : undefined)
         }
         onExit={handleExit}
+        onCoinsUpdated={(coins) => updateUserDataLocally({ coins })}
         onQuestComplete={handleQuestComplete}
       />
     </>

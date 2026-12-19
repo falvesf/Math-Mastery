@@ -1054,10 +1054,17 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
     killsRef.current = 0;
     setKillsCount(0);
     setCoinsCollected(0);
+    campaignCoinBonusGivenRef.current = false;
   };
 
+  const campaignCoinBonusGivenRef = useRef(false);
   const persistCurrentRunToRanking = (completedCampaign: boolean) => {
     if (completedCampaign) {
+      if (!campaignCoinBonusGivenRef.current && scoreRef.current > 0) {
+        campaignCoinBonusGivenRef.current = true;
+        const winCoins = Math.max(100, Math.round(scoreRef.current * 0.1));
+        creditArcadeCoins(winCoins);
+      }
       onCampaignComplete?.();
     }
     if (!userData?.uid || scoreRef.current <= 0) return;
