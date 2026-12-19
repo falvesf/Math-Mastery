@@ -444,9 +444,9 @@ const FACE_MOVES_BASE: Record<'U' | 'D' | 'R' | 'L' | 'F' | 'B', {
   U: { cp: [3, 0, 1, 2, 4, 5, 6, 7], co: [0, 0, 0, 0, 0, 0, 0, 0], ep: [3, 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   D: { cp: [0, 1, 2, 3, 5, 6, 7, 4], co: [0, 0, 0, 0, 0, 0, 0, 0], ep: [0, 1, 2, 3, 5, 6, 7, 4, 8, 9, 10, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   R: { cp: [4, 1, 2, 0, 7, 5, 6, 3], co: [2, 0, 0, 1, 1, 0, 0, 2], ep: [8, 1, 2, 3, 11, 5, 6, 7, 4, 9, 10, 0], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
-  L: { cp: [0, 2, 6, 3, 4, 1, 5, 7], co: [0, 2, 1, 0, 0, 1, 2, 0], ep: [0, 1, 10, 3, 4, 5, 9, 7, 8, 2, 6, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  L: { cp: [0, 2, 6, 3, 4, 1, 5, 7], co: [0, 1, 2, 0, 0, 2, 1, 0], ep: [0, 1, 10, 3, 4, 5, 9, 7, 8, 2, 6, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   F: { cp: [1, 5, 2, 3, 0, 4, 6, 7], co: [1, 2, 0, 0, 2, 1, 0, 0], ep: [0, 9, 2, 3, 4, 8, 6, 7, 1, 5, 10, 11], eo: [0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0] },
-  B: { cp: [0, 1, 3, 7, 4, 5, 2, 6], co: [0, 0, 2, 1, 0, 0, 1, 2], ep: [0, 1, 2, 11, 4, 5, 6, 10, 8, 9, 3, 7], eo: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1] },
+  B: { cp: [0, 1, 3, 7, 4, 5, 2, 6], co: [0, 0, 1, 2, 0, 0, 2, 1], ep: [0, 1, 2, 11, 4, 5, 6, 10, 8, 9, 3, 7], eo: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1] },
 };
 
 function applyBase3(s: Cube3State, face: 'U' | 'D' | 'R' | 'L' | 'F' | 'B', times: number): Cube3State {
@@ -903,11 +903,14 @@ function solvePhaseBidirectional(start: Cube3State, phase: number, maxHalfDepth:
 export function solve3x3Optimal(cubies: SolverCubie[]): string[] | null {
   if (!cubies || cubies.length !== 27) return null;
 
-  // Find the center cubie at (+1, 0, 0) and (0, +1, 0) to get whole-cube orientation T
-  // Note: if M/E/S weren't used, centers are at their initial positions with identity quaternion.
-  const centerPlusY = cubies.find(c => Math.abs(c.gx) < 0.2 && c.gy > 0.8 && Math.abs(c.gz) < 0.2);
-  if (!centerPlusY) return null;
-  const T = centerPlusY.mesh.quaternion.clone();
+  // Determine whole-cube orientation T from the POSITIONS of the +X center (idx 22) and +Y center (idx 16)
+  // (immune to face turns spinning centers around their own normal axis!)
+  const cX = cubies[22]; // originally (1, 0, 0)
+  const cY = cubies[16]; // originally (0, 1, 0)
+  const vx = new THREE.Vector3(cX.gx, cX.gy, cX.gz).normalize();
+  const vy = new THREE.Vector3(cY.gx, cY.gy, cY.gz).normalize();
+  const vz = new THREE.Vector3().crossVectors(vx, vy).normalize();
+  const T = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(vx, vy, vz));
   const invT = T.clone().invert();
 
   // Map initial cubies (built in ix, iy, iz order -1..1) to their current slots
@@ -956,8 +959,8 @@ export function solve3x3Optimal(cubies: SolverCubie[]): string[] | null {
         state.co[curSlot] = 0;
       } else {
         const [sx, sy, sz] = C_POS[curSlot];
-        const sign = (Math.abs(upDir.x) > 0.7 ? upDir.x : upDir.z) * sx * sy * sz;
-        state.co[curSlot] = sign > 0 ? 1 : 2;
+        const p = sx * sy * sz;
+        state.co[curSlot] = Math.abs(upDir.x) > 0.7 ? (p > 0 ? 1 : 2) : (p > 0 ? 2 : 1);
       }
     } else if (absSum === 2) {
       // Edge
