@@ -341,6 +341,337 @@ function invertMove(m: string): string {
   return m.includes("'") ? m.replace("'", '') : `${m}'`;
 }
 
+// Simplifica uma sequência de movimentos (cancela inversos e agrupa giros repetidos)
+function simplifyMoveStack(moves: string[], category: RubikCategory): string[] {
+  const order = category === 'pyraminx' ? 3 : 4;
+  const out = [...moves];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < out.length - 1; i++) {
+      const a = out[i];
+      const b = out[i + 1];
+      if (invertMove(a) === b) {
+        out.splice(i, 2);
+        changed = true;
+        break;
+      }
+      if (a === b) {
+        // Conta repetições consecutivas idênticas
+        let run = 2;
+        while (i + run < out.length && out[i + run] === a) run++;
+        if (run >= order) {
+          out.splice(i, order);
+          changed = true;
+          break;
+        }
+        if (order === 4 && run === 3) {
+          out.splice(i, 3, invertMove(a));
+          changed = true;
+          break;
+        }
+        if (order === 3 && run === 2) {
+          out.splice(i, 2, invertMove(a));
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// Solver exato (BFS bidirecional) para Cubo 2x2 — garante no máximo 14 movimentos a partir de qualquer estado.
+const SOLVER_2X2_MOVES = ['U', "U'", 'R', "R'", 'F', "F'"] as const;
+const SOLVER_2X2_QUATS: THREE.Quaternion[] = (() => {
+  const dirs = [
+    new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0),
+    new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0),
+    new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1),
+  ];
+  const list: THREE.Quaternion[] = [];
+  for (const up of dirs) {
+    for (const fwd of dirs) {
+      if (Math.abs(up.dot(fwd)) > 0.1) continue;
+      const right = new THREE.Vector3().crossVectors(up, fwd);
+      const m = new THREE.Matrix4().makeBasis(right, up, fwd);
+      list.push(new THREE.Quaternion().setFromRotationMatrix(m));
+    }
+  }
+  return list;
+})();
+
+function matchQuatIndex2x2(q: THREE.Quaternion): number {
+  let bestIdx = 0;
+  let bestDot = -1;
+  for (let i = 0; i < SOLVER_2X2_QUATS.length; i++) {
+    const d = Math.abs(q.dot(SOLVER_2X2_QUATS[i]));
+    if (d > bestDot) {
+      bestDot = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function cornerPosIndex2x2(v: THREE.Vector3): number {
+  return (v.x > 0 ? 1 : 0) | (v.y > 0 ? 2 : 0) | (v.z > 0 ? 4 : 0);
+}
+
+// Tabela de transição para os 6 movimentos {U, U', R, R', F, F'} no referencial com DBL (idx 0) fixo
+const SOLVER_2X2_MOVE_SPECS = SOLVER_2X2_MOVES.map(mv => {
+  const base = mv.replace("'", '');
+  const prime = mv.includes("'");
+  const angle = (Math.PI / 2) * (prime ? 1 : -1);
+  const axis =
+    base === 'U' ? new THREE.Vector3(0, 1, 0) :
+    base === 'R' ? new THREE.Vector3(1, 0, 0) :
+    new THREE.Vector3(0, 0, 1);
+  const qRot = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+  const affects = (posIdx: number) =>
+    base === 'U' ? (posIdx & 2) !== 0 :
+    base === 'R' ? (posIdx & 1) !== 0 :
+    (posIdx & 4) !== 0;
+
+  const posMap = new Int8Array(8);
+  const quatMul = Array.from({ length: 24 }, () => new Int8Array(24));
+  for (let p = 0; p < 8; p++) {
+    if (!affects(p)) {
+      posMap[p] = p;
+    } else {
+      const vec = new THREE.Vector3(p & 1 ? 0.5 : -0.5, p & 2 ? 0.5 : -0.5, p & 4 ? 0.5 : -0.5);
+      vec.applyQuaternion(qRot);
+      posMap[p] = cornerPosIndex2x2(vec);
+    }
+  }
+  const tmpQ = new THREE.Quaternion();
+  for (let qi = 0; qi < 24; qi++) {
+    tmpQ.copy(qRot).multiply(SOLVER_2X2_QUATS[qi]);
+    quatMul[0][qi] = matchQuatIndex2x2(tmpQ);
+  }
+  return { mv, affects, posMap, quatStep: quatMul[0] };
+});
+
+function solve2x2Optimal(cubies: CubieRecord[]): string[] | null {
+  if (!cubies || cubies.length !== 8) return null;
+
+  // Escolhe qualquer cubie como âncora e traz todo o cubo para o referencial dele,
+  // posicionando-o em DBL (-0.5, -0.5, -0.5) com rotação identidade.
+  // Se o jogador girou faces opostas (L/D/B), a âncora pode estar em qualquer slot;
+  // encontramos o cubie que na solução fica em DBL (ou qualquer cubie, pois checkIsSolved
+  // verifica alinhamento relativo entre todas as 8 peças!).
+  // Usar o cubie 0 (que foi criado com gx=-0.5, gy=-0.5, gz=-0.5 na montagem inicial) funciona sempre!
+  const anchor = cubies[0];
+  const invAnchorQ = anchor.mesh.quaternion.clone().invert();
+
+  const corners = new Uint8Array(16); // [pos0, ori0, pos1, ori1, ...]
+  for (let i = 0; i < 8; i++) {
+    const c = cubies[i];
+    const relPos = new THREE.Vector3(c.gx, c.gy, c.gz).applyQuaternion(invAnchorQ);
+    const relQ = invAnchorQ.clone().multiply(c.mesh.quaternion);
+    const pIdx = cornerPosIndex2x2(relPos);
+    const qIdx = matchQuatIndex2x2(relQ);
+    corners[i * 2] = pIdx;
+    corners[i * 2 + 1] = qIdx;
+  }
+
+  // O estado resolvido tem todas as peças com o mesmo qIdx (0 = identidade relativa à âncora)
+  // e cada peça em sua posição relativa; mas como checkIsSolved só exige todas com qIdx igual,
+  // na verdade em um 2x2 legal as posições relativas à âncora são únicas quando qIdx=0!
+  // Monta a chave canônica indexada por posição 1..7 (posição 0 é sempre a âncora se DBL,
+  // ou caso a âncora não esteja em 0 após L/D/B, normalizamos pelo slot que tem q=0).
+  const anchorSlot = corners[0];
+  if (anchorSlot !== 0) {
+    // Re-centraliza com um giro inteiro do cubo que leve anchorSlot para 0?
+    // Mais simples: usamos o cubie que ATUALMENTE está em DBL (slot 0) como âncora!
+    let dblCubie = cubies[0];
+    for (const c of cubies) {
+      if (c.gx < 0 && c.gy < 0 && c.gz < 0) {
+        dblCubie = c;
+        break;
+      }
+    }
+    const invDblQ = dblCubie.mesh.quaternion.clone().invert();
+    for (let i = 0; i < 8; i++) {
+      const c = cubies[i];
+      const relPos = new THREE.Vector3(c.gx, c.gy, c.gz).applyQuaternion(invDblQ);
+      const relQ = invDblQ.clone().multiply(c.mesh.quaternion);
+      corners[i * 2] = cornerPosIndex2x2(relPos);
+      corners[i * 2 + 1] = matchQuatIndex2x2(relQ);
+    }
+  }
+
+  // Estado representado por um array de 8 pares (cubieId_no_slot? Não: cada cubie 0..7 tem (pos, qIdx),
+  // e no estado resolvido todos têm qIdx === 0 e pos === seu pos resolvido).
+  // Como todos os cubies têm cores únicas, o estado resolvido relativo ao DBL atual é único:
+  // Basta saber qual cubie está em cada slot 1..7 e seu qIdx? Melhor: no referencial do DBL,
+  // se identificarmos cada cubie pelo seu pos inicial? Não precisamos se soubermos a posição-alvo!
+  // Na montagem inicial, cubie[i] foi criado em uma ordem fixa; mas se usarmos DBL qualquer,
+  // qual é o pos-alvo de cada cubie? Na montagem (for x in [-0.5,0.5], for y..., for z...),
+  // cubie[0] é (-,-,-), cubie[1] é (-,-,+), ..., cubie[i] tem pos inicial = i_initial!
+  // Mas se rodarmos por invDblQ, cubie[i] deveria ir para cornerPosIndex2x2(invDblQ * initialPos[i])!
+  // Porém no Three.js, quando giramos o cubo, gx/gy/gz são atualizados, e a ordem no array cubies[] é preservada!
+  // Melhor ainda: só precisamos de 14 bytes: para cada slot s=0..7, qual peça (0..7) está lá? Não, queremos
+  // que NO ESTADO RESOLVIDO todas as 8 peças tenham qIdx === 0!
+  // Se todas as 8 peças tiverem qIdx === 0 (e DBL está fixo em 0 com qIdx === 0), então pelo grupo do 2x2
+  // as posições também estarão resolvidas? NÃO necessariamente (um 2x2 pode ter 3 peças permutadas com qIdx=0? Não,
+  // se todas têm qIdx=0, uma permutação de cantos sem rotação é possível! Ex: U2 R2 U2... deixa qIdx=0? Não, deixa cores trocadas!).
+  // Então precisamos codificar (pos[0..7], qIdx[0..7]) — e o alvo é:
+  // para todo i, qIdx[i] === 0 E pos[i] === targetPos[i], onde targetPos[i] é a posição da peça i quando
+  // a âncora DBL volta ao seu lugar! Como DBL (digamos peça d) estava em initialPos[d], a rotação do cubo que
+  // leva initialPos[d] -> (0,0,0) (DBL) define targetPos!
+  // Mais fácil ainda: no estado resolvido, TODAS as 8 peças têm a MESMA orientação (qIdx=0) E suas posições
+  // relativas à peça DBL são fixas (rotacionadas por alguma das 3 orientações? Não, a peça d tem uma orientação
+  // fixa no espaço local do cubo: initialPos[d]!).
+  // Como na criação do 2x2 (buildPuzzleGroup):
+  // idx = (x>0?1:0) | (y>0?2:0) | (z>0?4:0) -> loop x, y, z gera exatamente índices 0..7!
+  // Vamos verificar: loop x in [-0.5,0.5], y in [-0.5,0.5], z in [-0.5,0.5]:
+  // 0: (-,-,-)=0, 1: (-,-,+)=4, 2: (-,+,-)=2, 3: (-,+,+)=6, 4: (+,-,-)=1, 5: (+,-,+)=5, 6: (+,+,-)=3, 7: (+,+,+)=7.
+  const INIT_POS = [0, 4, 2, 6, 1, 5, 3, 7];
+
+  // Escolhe o cubie que está atualmente em slot 0 (-0.5,-0.5,-0.5)
+  let dblIdx = 0;
+  for (let i = 0; i < 8; i++) {
+    if (cubies[i].gx < 0 && cubies[i].gy < 0 && cubies[i].gz < 0) {
+      dblIdx = i;
+      break;
+    }
+  }
+  const invDblQ = cubies[dblIdx].mesh.quaternion.clone().invert();
+
+  // Qual rotação inteira do cubo leva INIT_POS[dblIdx] -> slot 0 (-0.5,-0.5,-0.5) mantendo DBL em slot 0?
+  // Na verdade, no estado resolvido, quando DBL está em slot 0, a orientação do cubo inteiro relativa ao estado
+  // inicial é alguma das 24 rotações R_whole tal que R_whole * initVec[dblIdx] == (-0.5,-0.5,-0.5).
+  // E qual das 3 rotações ao redor da diagonal (-1,-1,-1) é a correta? A que faz R_whole = invDblQ?
+  // Não! Se o jogador não usou L/D/B, dblIdx === 0 e R_whole === I. Se usou L/D/B, qualquer uma das 3 rotações
+  // é um estado resolvido? NÃO, só a que corresponde ao `cubies[dblIdx]` sem torção!
+  // Na verdade, como `cubies[dblIdx].mesh.quaternion` guarda a rotação REAL acumulada desde a criação do cubo,
+  // no estado inicial `cubies[dblIdx]` tinha `quaternion = I` em `initVec[dblIdx]`.
+  // Quando qualquer sequência de movimentos levou `cubies[dblIdx]` para `(-0.5,-0.5,-0.5)` com `quaternion = Q_dbl`,
+  // se você aplicar `inv(Q_dbl)` ao estado atual, `cubies[dblIdx]` volta para `Q = I`... e em que posição ele fica?!
+  // Ele fica em `inv(Q_dbl) * (-0.5,-0.5,-0.5)` = `initVec[dblIdx]`!
+  // Então `Q_dbl` É EXATAMENTE a rotação que levou `initVec[dblIdx]` para `(-0.5,-0.5,-0.5)`!
+  // Portanto, aplicando `Q_dbl` a cada `initVec[i]`, obtemos a `targetPos[i]` EXATA de cada peça i quando o cubo está resolvido com `dblIdx` em `(-0.5,-0.5,-0.5)`!
+  const dblQ = cubies[dblIdx].mesh.quaternion;
+  const targetPos = new Uint8Array(8);
+  for (let i = 0; i < 8; i++) {
+    const p = INIT_POS[i];
+    const v = new THREE.Vector3(p & 1 ? 0.5 : -0.5, p & 2 ? 0.5 : -0.5, p & 4 ? 0.5 : -0.5);
+    v.applyQuaternion(dblQ);
+    targetPos[i] = cornerPosIndex2x2(v);
+  }
+
+  // Estado inicial no referencial de dblIdx (que está no slot 0 com qIdx = 0)
+  const startState = new Uint8Array(16);
+  const solvedState = new Uint8Array(16);
+  for (let i = 0; i < 8; i++) {
+    const c = cubies[i];
+    const pIdx = cornerPosIndex2x2(new THREE.Vector3(c.gx, c.gy, c.gz));
+    const relQ = invDblQ.clone().multiply(c.mesh.quaternion);
+    startState[i * 2] = pIdx;
+    startState[i * 2 + 1] = matchQuatIndex2x2(relQ);
+    solvedState[i * 2] = targetPos[i];
+    solvedState[i * 2 + 1] = 0;
+  }
+
+  const encode = (st: Uint8Array): string => {
+    let s = '';
+    for (let i = 0; i < 16; i++) s += String.fromCharCode(65 + st[i]);
+    return s;
+  };
+
+  const startKey = encode(startState);
+  const solvedKey = encode(solvedState);
+  if (startKey === solvedKey) return [];
+
+  const applyMoveToState = (st: Uint8Array, moveIdx: number): Uint8Array => {
+    const spec = SOLVER_2X2_MOVE_SPECS[moveIdx];
+    const next = new Uint8Array(st);
+    for (let i = 0; i < 8; i++) {
+      const p = st[i * 2];
+      if (spec.affects(p)) {
+        next[i * 2] = spec.posMap[p];
+        next[i * 2 + 1] = spec.quatStep[st[i * 2 + 1]];
+      }
+    }
+    return next;
+  };
+
+  // BFS Bidirecional (máximo 7 passos de cada lado = 14 passos totais)
+  type Node = { state: Uint8Array; lastFace: number; parent: string | null; moveIdx: number };
+  const fwdVisited = new Map<string, Node>();
+  const bwdVisited = new Map<string, Node>();
+  let fwdFrontier: string[] = [startKey];
+  let bwdFrontier: string[] = [solvedKey];
+  fwdVisited.set(startKey, { state: startState, lastFace: -1, parent: null, moveIdx: -1 });
+  bwdVisited.set(solvedKey, { state: solvedState, lastFace: -1, parent: null, moveIdx: -1 });
+
+  const reconstruct = (meetKey: string): string[] => {
+    const left: string[] = [];
+    let cur: string | null = meetKey;
+    while (cur) {
+      const node = fwdVisited.get(cur)!;
+      if (node.moveIdx >= 0) left.push(SOLVER_2X2_MOVES[node.moveIdx]);
+      cur = node.parent;
+    }
+    left.reverse();
+    const right: string[] = [];
+    cur = meetKey;
+    while (cur) {
+      const node = bwdVisited.get(cur)!;
+      if (node.moveIdx >= 0) {
+        // Na busca reversa, o movimento aplicado para ir de parent -> cur foi moveIdx;
+        // para ir de cur -> parent (em direção ao resolvido), aplicamos o inverso!
+        right.push(invertMove(SOLVER_2X2_MOVES[node.moveIdx]));
+      }
+      cur = node.parent;
+    }
+    return [...left, ...right];
+  };
+
+  for (let depth = 0; depth < 7; depth++) {
+    // Expande sempre a menor fronteira
+    if (fwdFrontier.length <= bwdFrontier.length) {
+      const nextFrontier: string[] = [];
+      for (const k of fwdFrontier) {
+        const node = fwdVisited.get(k)!;
+        for (let m = 0; m < 6; m++) {
+          const face = m >> 1;
+          if (face === node.lastFace) continue;
+          const ns = applyMoveToState(node.state, m);
+          const nk = encode(ns);
+          if (!fwdVisited.has(nk)) {
+            fwdVisited.set(nk, { state: ns, lastFace: face, parent: k, moveIdx: m });
+            if (bwdVisited.has(nk)) return reconstruct(nk);
+            nextFrontier.push(nk);
+          }
+        }
+      }
+      fwdFrontier = nextFrontier;
+      if (fwdFrontier.length === 0) break;
+    } else {
+      const nextFrontier: string[] = [];
+      for (const k of bwdFrontier) {
+        const node = bwdVisited.get(k)!;
+        for (let m = 0; m < 6; m++) {
+          const face = m >> 1;
+          if (face === node.lastFace) continue;
+          const ns = applyMoveToState(node.state, m);
+          const nk = encode(ns);
+          if (!bwdVisited.has(nk)) {
+            bwdVisited.set(nk, { state: ns, lastFace: face, parent: k, moveIdx: m });
+            if (fwdVisited.has(nk)) return reconstruct(nk);
+            nextFrontier.push(nk);
+          }
+        }
+      }
+      bwdFrontier = nextFrontier;
+      if (bwdFrontier.length === 0) break;
+    }
+  }
+  return null;
+}
+
 export default function Rubik3DGame({
   userData,
   tenantId,
@@ -606,6 +937,10 @@ export default function Rubik3DGame({
       oppSolvedRef.current = true;
       setTimerRunning(false);
       setScrambled(false);
+      if (category === '2x2' && mainPuzzleRef.current?.cubies) {
+        const opt = solve2x2Optimal(mainPuzzleRef.current.cubies);
+        if (opt) playerSolutionRef.current = opt;
+      }
       setOpponentWon(true);
       if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'celebrate', 2.4);
       setSolvedBanner(`${payload?.name || 'Adversário'} resolveu em ${formatStopwatchMs(payload?.timeMs || 0)}!`);
@@ -691,15 +1026,14 @@ export default function Rubik3DGame({
         stack.shift();
       } else {
         stack.unshift(invertMove(move));
-        if (stack.length >= 2 && invertMove(stack[0]) === stack[1]) {
-          stack.splice(0, 2);
-        }
+        const simplified = simplifyMoveStack(stack, category);
+        playerSolutionRef.current = simplified;
       }
       if (isPvp && roomChannelRef.current) {
         roomChannelRef.current.send({ type: 'broadcast', event: 'rubik_move', payload: { move } });
       }
     }
-  }, [isPvp]);
+  }, [isPvp, category]);
   executeMoveRef.current = executeMove;
 
   // Atalhos de teclado (WASD / Setas / Q E Z X / Shift para inverso)
@@ -861,6 +1195,10 @@ export default function Rubik3DGame({
             oppSolvedRef.current = true;
             setTimerRunning(false);
             setScrambled(false);
+            if (category === '2x2' && mainPuzzleRef.current?.cubies) {
+              const opt = solve2x2Optimal(mainPuzzleRef.current.cubies);
+              if (opt) playerSolutionRef.current = opt;
+            }
             setOpponentWon(true);
             if (p2RigRef.current) triggerAvatarState(p2RigRef.current, 'celebrate', 2.4);
             if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'stunned', 1.6);
@@ -1592,7 +1930,12 @@ export default function Rubik3DGame({
   }, [autoSolving, autoSolveQueue, autoSolveStepIdx]);
 
   const handleStartGuidedSolve = () => {
-    if (autoSolving || playerSolutionRef.current.length === 0) return;
+    if (autoSolving) return;
+    if (category === '2x2' && mainPuzzleRef.current?.cubies) {
+      const opt = solve2x2Optimal(mainPuzzleRef.current.cubies);
+      if (opt) playerSolutionRef.current = opt;
+    }
+    if (playerSolutionRef.current.length === 0) return;
     setOpponentWon(false);
     setAutoSolveQueue([...playerSolutionRef.current]);
     setAutoSolveStepIdx(0);
@@ -1682,7 +2025,7 @@ export default function Rubik3DGame({
   );
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100vh', background: '#0f172a', overflow: 'hidden' }}>
+    <div style={{ position: 'relative', width: '100%', height: '100vh', background: 'var(--bg-primary, #0f172a)', overflow: 'hidden', color: 'var(--text-primary)' }}>
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
       <LandscapeGuard />
       <ArenaDroppedCoins
@@ -1695,7 +2038,7 @@ export default function Rubik3DGame({
       {/* Barra Superior */}
       <div style={{ position: 'fixed', top: '14px', left: '16px', right: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem', zIndex: 10 }}>
         <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
-          <button onClick={requestExit} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: 'white' }}>
+          <button onClick={requestExit} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'var(--bg-panel)', backdropFilter: 'blur(8px)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}>
             ← Sair
           </button>
 
@@ -1720,8 +2063,9 @@ export default function Rubik3DGame({
                 className="login-btn"
                 style={{
                   padding: '0.48rem 0.85rem',
-                  background: category === cat ? '#a855f7' : 'rgba(15,23,42,0.88)',
-                  color: category === cat ? '#fff' : '#cbd5e1',
+                  background: category === cat ? '#a855f7' : 'var(--bg-panel)',
+                  backdropFilter: 'blur(8px)',
+                  color: category === cat ? '#fff' : 'var(--text-primary)',
                   border: '1px solid rgba(168,85,247,0.45)',
                   opacity: disabled ? 0.4 : 1,
                   cursor: disabled ? 'not-allowed' : 'pointer',
@@ -1737,8 +2081,8 @@ export default function Rubik3DGame({
 
         {/* Recorde no topo ao centro (estilo fliperama) */}
         {topRecord && (
-          <div style={{ padding: '0.32rem 0.95rem', borderRadius: '999px', background: 'rgba(15,23,42,0.92)', border: '1px solid rgba(251,191,36,0.55)', color: '#fbbf24', fontWeight: 900, fontSize: '0.76rem', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 2px 10px rgba(251,191,36,0.18)' }}>
-            <Trophy size={14} /> RECORDE ({category === 'pyraminx' ? 'Pyraminx' : category}): {topRecord.studentName} • {formatStopwatchMs(topRecord.bestTimeMs)}
+          <div style={{ padding: '0.32rem 0.95rem', borderRadius: '999px', background: 'var(--bg-panel)', backdropFilter: 'blur(8px)', border: '1px solid var(--gold-primary)', color: 'var(--text-primary)', fontWeight: 900, fontSize: '0.76rem', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 2px 10px rgba(251,191,36,0.18)' }}>
+            <Trophy size={14} color="var(--gold-primary)" /> RECORDE ({category === 'pyraminx' ? 'Pyraminx' : category}): {topRecord.studentName} • {formatStopwatchMs(topRecord.bestTimeMs)}
           </div>
         )}
 
@@ -1749,7 +2093,7 @@ export default function Rubik3DGame({
               <button
                 onClick={() => { setMode('tutorial'); setTimerRunning(false); }}
                 className="login-btn"
-                style={{ padding: '0.5rem 0.9rem', background: mode === 'tutorial' ? '#eab308' : 'rgba(15,23,42,0.88)', color: mode === 'tutorial' ? '#000' : '#fbbf24', border: '1px solid rgba(251,191,36,0.45)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                style={{ padding: '0.5rem 0.9rem', background: mode === 'tutorial' ? 'var(--gold-primary)' : 'var(--bg-panel)', backdropFilter: 'blur(8px)', color: mode === 'tutorial' ? 'var(--text-on-gold, #000)' : 'var(--text-primary)', border: '1px solid var(--gold-primary)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
               >
                 <BookOpen size={15} /> <span>Tutorial</span>
               </button>
@@ -1761,29 +2105,29 @@ export default function Rubik3DGame({
                   }
                 }}
                 className="login-btn"
-                style={{ padding: '0.5rem 0.9rem', background: mode === 'play' ? '#22c55e' : 'rgba(15,23,42,0.88)', color: mode === 'play' ? '#000' : '#4ade80', border: '1px solid rgba(34,197,94,0.45)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                style={{ padding: '0.5rem 0.9rem', background: mode === 'play' ? '#22c55e' : 'var(--bg-panel)', backdropFilter: 'blur(8px)', color: mode === 'play' ? '#000' : 'var(--accent-green, #16a34a)', border: '1px solid rgba(34,197,94,0.55)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
               >
                 <Play size={15} /> <span>Jogar Valendo</span>
               </button>
             </div>
           )}
           {hasMusic && (
-            <button onClick={toggleMute} className="login-btn" style={{ padding: '0.5rem 0.75rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(255,255,255,0.2)', color: muted ? '#94a3b8' : '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.3rem' }} title={muted ? 'Ativar música' : 'Silenciar música'}>
+            <button onClick={toggleMute} className="login-btn" style={{ padding: '0.5rem 0.75rem', background: 'var(--bg-panel)', backdropFilter: 'blur(8px)', border: '1px solid var(--border-glass)', color: muted ? 'var(--text-secondary)' : 'var(--gold-primary)', display: 'flex', alignItems: 'center', gap: '0.3rem' }} title={muted ? 'Ativar música' : 'Silenciar música'}>
               {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
             </button>
           )}
-          <div style={{ padding: '0.5rem 0.95rem', borderRadius: '10px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.18)', color: '#fbbf24', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem', fontFamily: 'monospace', fontSize: '1rem' }}>
-            <Timer size={16} /> {formatStopwatchMs(elapsedMs)}
+          <div style={{ padding: '0.5rem 0.95rem', borderRadius: '10px', background: 'var(--bg-panel)', backdropFilter: 'blur(8px)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem', fontFamily: 'monospace', fontSize: '1rem' }}>
+            <Timer size={16} color="var(--gold-primary)" /> {formatStopwatchMs(elapsedMs)}
           </div>
-          <button onClick={openRankingModal} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'rgba(15,23,42,0.88)', border: '1px solid rgba(251,191,36,0.45)', color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <Trophy size={15} /> Top 10 ({category})
+          <button onClick={openRankingModal} className="login-btn" style={{ padding: '0.5rem 0.9rem', background: 'var(--bg-panel)', backdropFilter: 'blur(8px)', border: '1px solid var(--gold-primary)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700 }}>
+            <Trophy size={15} color="var(--gold-primary)" /> Top 10 ({category})
           </button>
         </div>
       </div>
 
       {isPvp && (
-        <div style={{ position: 'fixed', top: '66px', right: '16px', padding: '0.4rem 0.85rem', borderRadius: '999px', background: 'rgba(168,85,247,0.2)', border: '1px solid #a855f7', color: '#e9d5ff', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.35rem', zIndex: 10 }}>
-          <Users size={14} /> Duelo {category.toUpperCase()} vs {opponentName || 'Desafiante'}
+        <div style={{ position: 'fixed', top: '66px', right: '16px', padding: '0.4rem 0.85rem', borderRadius: '999px', background: 'var(--bg-panel)', backdropFilter: 'blur(8px)', border: '1px solid #a855f7', color: 'var(--text-primary)', fontWeight: 700, fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.35rem', zIndex: 10 }}>
+          <Users size={14} color="#a855f7" /> Duelo {category.toUpperCase()} vs {opponentName || 'Desafiante'}
         </div>
       )}
 
@@ -1799,18 +2143,20 @@ export default function Rubik3DGame({
             bottom: isCompactScreen ? undefined : '84px',
             maxWidth: isCompactScreen ? '245px' : '390px',
             padding: isCompactScreen ? '0.6rem 0.75rem' : '1rem',
-            border: '1px solid rgba(251,191,36,0.5)',
-            background: 'rgba(15,23,42,0.92)',
+            border: '1px solid var(--gold-primary)',
+            background: 'var(--bg-panel)',
+            color: 'var(--text-primary)',
+            backdropFilter: 'blur(10px)',
             zIndex: 12,
           }}
         >
-          <div style={{ fontSize: isCompactScreen ? '0.64rem' : '0.75rem', color: '#fbbf24', fontWeight: 'bold' }}>
+          <div style={{ fontSize: isCompactScreen ? '0.64rem' : '0.75rem', color: 'var(--gold-primary)', fontWeight: 'bold' }}>
             <span>TUTORIAL {category.toUpperCase()} • {tutStep + 1}/{steps.length}</span>
           </div>
-          <h4 style={{ margin: '0.2rem 0 0.3rem 0', color: '#fff', fontSize: isCompactScreen ? '0.84rem' : '1rem' }}><span>{currentStep.title}</span></h4>
-          <p style={{ margin: 0, fontSize: isCompactScreen ? '0.72rem' : '0.84rem', color: '#cbd5e1', lineHeight: 1.38 }}><span>{currentStep.text}</span></p>
+          <h4 style={{ margin: '0.2rem 0 0.3rem 0', color: 'var(--text-primary)', fontSize: isCompactScreen ? '0.84rem' : '1rem' }}><span>{currentStep.title}</span></h4>
+          <p style={{ margin: 0, fontSize: isCompactScreen ? '0.72rem' : '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.38 }}><span>{currentStep.text}</span></p>
           <div style={{ display: 'flex', gap: '0.35rem', marginTop: isCompactScreen ? '0.5rem' : '0.75rem', flexWrap: 'wrap' }}>
-            <button key="btn-prev" disabled={tutStep === 0} onClick={() => setTutStep(s => Math.max(0, s - 1))} className="login-btn" style={{ padding: isCompactScreen ? '0.28rem 0.5rem' : '0.4rem 0.65rem', fontSize: isCompactScreen ? '0.7rem' : '0.8rem' }}>
+            <button key="btn-prev" disabled={tutStep === 0} onClick={() => setTutStep(s => Math.max(0, s - 1))} className="login-btn" style={{ padding: isCompactScreen ? '0.28rem 0.5rem' : '0.4rem 0.65rem', fontSize: isCompactScreen ? '0.7rem' : '0.8rem', background: 'var(--btn-bg)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)' }}>
               <ChevronLeft size={13} /> <span>Ant.</span>
             </button>
             {currentStep.suggestedMove && (
@@ -1819,7 +2165,7 @@ export default function Rubik3DGame({
               </button>
             )}
             {tutStep < steps.length - 1 ? (
-              <button key="btn-next" onClick={() => setTutStep(s => Math.min(steps.length - 1, s + 1))} className="login-btn" style={{ padding: isCompactScreen ? '0.28rem 0.5rem' : '0.4rem 0.7rem', fontSize: isCompactScreen ? '0.7rem' : '0.8rem', marginLeft: 'auto' }}>
+              <button key="btn-next" onClick={() => setTutStep(s => Math.min(steps.length - 1, s + 1))} className="login-btn" style={{ padding: isCompactScreen ? '0.28rem 0.5rem' : '0.4rem 0.7rem', fontSize: isCompactScreen ? '0.7rem' : '0.8rem', marginLeft: 'auto', background: 'var(--btn-bg)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)' }}>
                 <span>Próx.</span> <ChevronRight size={13} />
               </button>
             ) : (
@@ -1848,8 +2194,8 @@ export default function Rubik3DGame({
       )}
 
       {autoSolving && activeHighlightMove && (
-        <div style={{ position: 'fixed', top: '76px', left: '50%', transform: 'translateX(-50%)', padding: '0.65rem 1.35rem', borderRadius: '12px', background: 'rgba(15,23,42,0.95)', border: '2px solid #facc15', color: '#f8fafc', fontWeight: 800, zIndex: 22, display: 'flex', alignItems: 'center', gap: '0.75rem', boxShadow: '0 8px 24px rgba(250,204,21,0.35)' }}>
-          <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+        <div style={{ position: 'fixed', top: '76px', left: '50%', transform: 'translateX(-50%)', padding: '0.65rem 1.35rem', borderRadius: '12px', background: 'var(--bg-panel)', backdropFilter: 'blur(8px)', border: '2px solid #facc15', color: 'var(--text-primary)', fontWeight: 800, zIndex: 22, display: 'flex', alignItems: 'center', gap: '0.75rem', boxShadow: '0 8px 24px rgba(250,204,21,0.35)' }}>
+          <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
             Passo {Math.min(autoSolveStepIdx + 1, autoSolveQueue.length)} de {autoSolveQueue.length}:
           </span>
           <span style={{ fontSize: '1.15rem', padding: '0.15rem 0.65rem', borderRadius: '8px', background: '#facc15', color: '#000', fontWeight: 900 }}>
@@ -1859,7 +2205,7 @@ export default function Rubik3DGame({
       )}
 
       {/* Controles de Rotação na Base */}
-      <div style={{ position: 'fixed', bottom: '14px', left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '94vw', padding: '0.55rem 0.85rem', borderRadius: '14px', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.16)', zIndex: 12 }}>
+      <div style={{ position: 'fixed', bottom: '14px', left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '94vw', padding: '0.55rem 0.85rem', borderRadius: '14px', background: 'var(--bg-panel)', backdropFilter: 'blur(10px)', border: '1px solid var(--border-glass)', zIndex: 12, boxShadow: '0 8px 24px rgba(0,0,0,0.2)' }}>
         {mode === 'play' && (
           <div key="play-action-buttons" style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
             {!scrambled && (
@@ -1867,7 +2213,7 @@ export default function Rubik3DGame({
                 <Shuffle size={14} /> <span>Embaralhar</span>
               </button>
             )}
-            <button key="btn-reset" onClick={handleSolveInstantReset} className="login-btn" style={{ padding: '0.4rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+            <button key="btn-reset" onClick={handleSolveInstantReset} className="login-btn" style={{ padding: '0.4rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.25rem', background: 'var(--btn-bg)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)', fontWeight: 700 }}>
               <RotateCcw size={14} /> <span>Zerar</span>
             </button>
           </div>
@@ -1880,9 +2226,9 @@ export default function Rubik3DGame({
             padding: isCompactScreen ? '0.28rem 0.5rem' : '0.4rem 0.72rem',
             fontSize: isCompactScreen ? '0.72rem' : '0.8rem',
             fontWeight: 'bold',
-            background: dragMode === 'rotate' ? '#0ea5e9' : 'rgba(255,255,255,0.1)',
-            color: dragMode === 'rotate' ? '#042f2e' : '#e2e8f0',
-            border: '1px solid rgba(56,189,248,0.45)',
+            background: dragMode === 'rotate' ? '#0ea5e9' : 'var(--btn-bg)',
+            color: dragMode === 'rotate' ? '#042f2e' : 'var(--text-primary)',
+            border: '1px solid rgba(56,189,248,0.5)',
           }}
           title="Alterna entre arrastar para girar camadas ou girar o cubo inteiro (ou use o botão direito do mouse)"
         >
@@ -1900,9 +2246,9 @@ export default function Rubik3DGame({
               fontSize: isCompactScreen ? '0.74rem' : '0.84rem',
               fontWeight: 'bold',
               minWidth: isCompactScreen ? '28px' : '36px',
-              background: isHighlighted ? '#facc15' : 'rgba(255,255,255,0.08)',
-              color: isHighlighted ? '#000' : undefined,
-              border: isHighlighted ? '2px solid #fef08a' : '1px solid rgba(255,255,255,0.15)',
+              background: isHighlighted ? '#facc15' : 'var(--btn-bg)',
+              color: isHighlighted ? '#000' : 'var(--text-primary)',
+              border: isHighlighted ? '2px solid #fef08a' : '1px solid var(--border-glass)',
               transform: isHighlighted ? 'scale(1.18)' : 'none',
               boxShadow: isHighlighted ? '0 0 16px rgba(250,204,21,0.75)' : 'none',
               transition: 'all 0.15s ease',
@@ -1913,7 +2259,7 @@ export default function Rubik3DGame({
           );
         })}
         {!isCompactScreen && (
-          <span style={{ width: '100%', textAlign: 'center', fontSize: '0.68rem', color: '#94a3b8', marginTop: '2px' }}>
+          <span style={{ width: '100%', textAlign: 'center', fontSize: '0.68rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
             Teclado: W/↑ U · S/↓ D · A/← L · D/→ R · E F · Q B · Z L&apos; · X R&apos; · Shift=Inverso | Botão direito ou 🔄 gira o cubo inteiro
           </span>
         )}

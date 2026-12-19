@@ -23,6 +23,26 @@ interface InteractiveModelPreviewProps {
 
 const clampZoom = (v: number) => Math.max(0.1, Math.min(5, v));
 
+class PreviewErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean }> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '1rem', color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+          Erro ao carregar modelo 3D
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 // Renderiza o modelo com a MESMA transformação que a premiação usa
 // (baseline fit + chestZoom + offsets + giro), câmera idêntica -> WYSIWYG.
 function PreviewModel({ modelUrl, zoom, offsetX, offsetY, rotY, open, openOffsetX, openOffsetY, swapSides }: {
@@ -35,7 +55,7 @@ function PreviewModel({ modelUrl, zoom, offsetX, offsetY, rotY, open, openOffset
   const { scene: originalScene, animations } = useGLTF(safeModelUrl);
   const scene = useMemo(() => originalScene.clone(), [originalScene]);
   const { actions, mixer } = useAnimations(animations, scene);
-  const isChest = modelUrl.includes('chest');
+  const isChest = true;
   const hasOpenAnim = animations.some(a => /open/i.test(a.name));
 
   // Encaixe calculado UMA vez (estável, independente de giro/zoom em runtime)
@@ -64,7 +84,7 @@ function PreviewModel({ modelUrl, zoom, offsetX, offsetY, rotY, open, openOffset
   const offY = open ? (openOffsetY ?? offsetY) : offsetY;
   const rotRad = ((((rotY % 360) + 360) % 360) * Math.PI) / 180;
   return (
-    <group position={[offX, fit.posY + offY, 0]} scale={fit.scale * clampZoom(zoom)} rotation={[0, rotRad, 0]}>
+    <group position={[(fit.posX || 0) + offX, fit.posY + offY, fit.posZ || 0]} scale={fit.scale * clampZoom(zoom)} rotation={[0, rotRad, 0]}>
       <group position={[slideX, 0, 0]}>
         <primitive object={scene} rotation={[0, Math.PI, 0]} />
       </group>
@@ -96,6 +116,10 @@ function PreviewCanvas({ modelUrl, zoom, offsetX, offsetY, rotY, open, openOffse
     onZoomChange(clampZoom(zoom * factor));
   };
 
+  const activeOffX = open ? (openOffsetX ?? offsetX) : offsetX;
+  const activeOffY = open ? (openOffsetY ?? offsetY) : offsetY;
+  const isOutOfFrame = Math.abs(activeOffX) > 3.8 || Math.abs(activeOffY) > 3.8;
+
   return (
     <div
       onPointerDown={onPointerDown}
@@ -105,13 +129,21 @@ function PreviewCanvas({ modelUrl, zoom, offsetX, offsetY, rotY, open, openOffse
       onWheel={onWheel}
       style={{ width: '100%', height: '100%', cursor: 'grab', touchAction: 'none', position: 'relative' }}
     >
-      <Canvas camera={{ position: [0, 3, 10], fov: 45 }} style={{ width: '100%', height: '100%' }}>
-        <ambientLight intensity={1.5} />
-        <directionalLight position={[5, 10, 5]} intensity={0.5} />
-        <React.Suspense fallback={null}>
-          <PreviewModel modelUrl={modelUrl} zoom={zoom} offsetX={offsetX} offsetY={offsetY} rotY={rotY} open={open} openOffsetX={openOffsetX} openOffsetY={openOffsetY} swapSides={swapSides} />
-        </React.Suspense>
-      </Canvas>
+      <PreviewErrorBoundary key={modelUrl}>
+        <Canvas camera={{ position: [0, 3, 10], fov: 45 }} style={{ width: '100%', height: '100%' }}>
+          <ambientLight intensity={1.5} />
+          <directionalLight position={[5, 10, 5]} intensity={0.5} />
+          <React.Suspense fallback={null}>
+            <PreviewModel modelUrl={modelUrl} zoom={zoom} offsetX={offsetX} offsetY={offsetY} rotY={rotY} open={open} openOffsetX={openOffsetX} openOffsetY={openOffsetY} swapSides={swapSides} />
+          </React.Suspense>
+        </Canvas>
+      </PreviewErrorBoundary>
+      {isOutOfFrame && (
+        <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', textAlign: 'center', pointerEvents: 'none', background: 'rgba(15,23,42,0.75)', padding: '0.35rem 0.6rem', borderRadius: '8px', border: '1px solid rgba(251,191,36,0.4)' }}>
+          <div style={{ fontSize: '0.68rem', color: '#fbbf24', fontWeight: 'bold' }}>Fora da área visível</div>
+          <div style={{ fontSize: '0.6rem', color: '#e2e8f0' }}>Ajuste Posição X/Y para 0.0</div>
+        </div>
+      )}
       <div style={{ position: 'absolute', bottom: 4, left: 0, right: 0, textAlign: 'center', fontSize: '0.6rem', color: 'var(--text-secondary)', pointerEvents: 'none' }}>
         Arraste p/ girar o objeto · scroll p/ zoom
       </div>

@@ -14,6 +14,7 @@ import { fetchEconomySettings } from '../lib/economy';
 import { useDialog } from '../contexts/DialogContext';
 import { RANKS, getRankForXp, getMaxAddsLimit, getMinRankIndex, resolveMinRankName } from '../lib/ranks';
 import MemoryChestsModal from './MemoryChestsModal';
+import { loadStudentMemoryChests, type YearMemoryChest } from '../lib/yearRollover';
 // @ts-ignore
 import { ATTRIBUTE_LABELS, rollExactAttributes, type ItemCategory, type AttributeType, type ItemAdd, calculateTotalStats, fetchGlobalGachaConfig, isStackableItemType, areItemsStackableMatch, getStackableItemSignature } from '../lib/gacha';
 import { BAZAR_LICENSE_EFFECT, processMyExpiredSales } from '../lib/bazar';
@@ -43,6 +44,9 @@ interface UserItem {
   sellerName?: string;
   itemCategory?: ItemCategory;
   baseAttributeType?: AttributeType;
+  isMemoryChest?: boolean;
+  memoryChestYear?: number;
+  memoryChestData?: YearMemoryChest;
   baseAttributeValue?: number;
   adds?: ItemAdd[];
   minSalePrice?: number; // Preço mínimo definido pelo admin
@@ -87,7 +91,61 @@ const RARITY_COLORS: Record<string, string> = {
 };
 
 
-export default function StudentInventory({ userData, onEquip, inventoryRefresh }: { userData: UserData, onEquip?: () => void, inventoryRefresh?: number }) {
+function MemoryChestIcon({ year, size = 48 }: { year: number; size?: number }) {
+  return (
+    <div style={{ position: 'relative', width: size, height: size, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <svg viewBox="0 0 64 64" width={size} height={size} style={{ filter: 'drop-shadow(0 2px 5px rgba(0,0,0,0.45))' }}>
+        <defs>
+          <linearGradient id={`chestWood_${year}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#b45309" />
+            <stop offset="55%" stopColor="#78350f" />
+            <stop offset="100%" stopColor="#451a03" />
+          </linearGradient>
+          <linearGradient id={`chestGold_${year}`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fde68a" />
+            <stop offset="50%" stopColor="#f59e0b" />
+            <stop offset="100%" stopColor="#b45309" />
+          </linearGradient>
+        </defs>
+        {/* Tampa arredondada */}
+        <path d="M10 26 C10 15, 54 15, 54 26 L54 31 L10 31 Z" fill={`url(#chestWood_${year})`} stroke="#fbbf24" strokeWidth="2" />
+        {/* Corpo do baú */}
+        <rect x="10" y="30" width="44" height="24" rx="4" fill={`url(#chestWood_${year})`} stroke="#fbbf24" strokeWidth="2" />
+        {/* Faixas metálicas douradas */}
+        <rect x="17" y="18" width="5" height="36" rx="1.5" fill={`url(#chestGold_${year})`} />
+        <rect x="42" y="18" width="5" height="36" rx="1.5" fill={`url(#chestGold_${year})`} />
+        <rect x="9" y="28" width="46" height="4.5" rx="1.5" fill={`url(#chestGold_${year})`} />
+        {/* Fechadura central */}
+        <rect x="27" y="26" width="10" height="11" rx="2.5" fill={`url(#chestGold_${year})`} stroke="#78350f" strokeWidth="1.2" />
+        <circle cx="32" cy="31.5" r="1.8" fill="#451a03" />
+      </svg>
+      <span
+        style={{
+          position: 'absolute',
+          bottom: '-2px',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          background: 'linear-gradient(135deg, #fbbf24, #d97706)',
+          color: '#1e1b4b',
+          fontSize: size <= 34 ? '0.5rem' : '0.58rem',
+          fontWeight: 900,
+          padding: '0 4px',
+          borderRadius: '4px',
+          lineHeight: 1.2,
+          border: '1px solid #fef3c7',
+          boxShadow: '0 1px 4px rgba(0,0,0,0.6)',
+          letterSpacing: '0.3px',
+          pointerEvents: 'none',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {year}
+      </span>
+    </div>
+  );
+}
+
+export default function StudentInventory({ userData, onEquip, inventoryRefresh, highlightMemoryChestYear }: { userData: UserData, onEquip?: () => void, inventoryRefresh?: number, highlightMemoryChestYear?: number | null }) {
   const { showAlert, showConfirm, showConfirmWithCheckbox, showToast, showPrompt } = useDialog();
   const { tenantId } = useTenant();
   const { updateUserDataLocally } = useAuth();
@@ -113,6 +171,8 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isMemoryChestsOpen, setIsMemoryChestsOpen] = useState(false);
+  const [memoryChestInitialYear, setMemoryChestInitialYear] = useState<number | null>(null);
+  const [memoryChests, setMemoryChests] = useState<YearMemoryChest[]>([]);
   const [filterRarity, setFilterRarity] = useState<string>(userData.inventoryPreferences?.filterRarity || 'all');
   
   const [activeCategory, setActiveCategory] = useState<string>(sessionStorage.getItem('pendingCategory') || userData.inventoryPreferences?.activeCategory || 'Todos');
@@ -209,24 +269,46 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
   const currentRankIndex = RANKS.findIndex(r => r.name === currentRank.name) || 0;
   const totalEquippedStats = calculateTotalStats(items.filter(i => i.equipped), userData?.distributedStats);
   const extraSlotsFromFortitude = Math.floor(totalEquippedStats.fortitude / 1);
-  const maxInventorySpace = computeMaxInventorySpace(userData, extraSlotsFromFortitude);
+  // Cada Baú de Lembranças concede +1 slot extra na mochila para não prejudicar a capacidade pós-virada de ano
+  const maxInventorySpace = computeMaxInventorySpace(userData, extraSlotsFromFortitude) + memoryChests.length;
+  const memoryChestVirtualItems: UserItem[] = memoryChests.map((c) => ({
+    id: `memory_chest_${c.year}`,
+    itemId: `memory_chest_${c.year}`,
+    itemTitle: `Baú de Lembranças ${c.year}`,
+    itemType: 'other',
+    itemImageUrl: '',
+    quantity: 1,
+    equipped: false,
+    rarity: 'legendary',
+    isMemoryChest: true,
+    memoryChestYear: c.year,
+    memoryChestData: c,
+  }));
   // Itens BLOQUEADOS (mochila cheia): como se não existissem — não podem ser usados/equipados.
   const lockedItemIdsRef = useRef<Set<string>>(new Set());
   lockedItemIdsRef.current = getLockedItemIds(items.filter(i => !i.equipped), slotMap, maxInventorySpace);
-  const currentSpaceOccupied = items.filter(i => !i.equipped).length;
+  const currentSpaceOccupied = items.filter(i => !i.equipped).length + memoryChestVirtualItems.length;
 
   // Licenças de venda no bazar (usadas/consumidas ao colocar um item à venda)
   const bazarLicenses = items.filter(i => i.gameEffect === BAZAR_LICENSE_EFFECT);
 
   useEffect(() => {
     fetchInventory();
-  }, [userData.uid, inventoryRefresh]);
+    if (userData?.uid && tenantId) {
+      loadStudentMemoryChests(userData.uid, tenantId).then(setMemoryChests).catch(() => {});
+    }
+  }, [userData.uid, tenantId, inventoryRefresh]);
 
   useEffect(() => {
-    const handleRefresh = () => { fetchInventory(true); };
+    const handleRefresh = () => {
+      fetchInventory(true);
+      if (userData?.uid && tenantId) {
+        loadStudentMemoryChests(userData.uid, tenantId).then(setMemoryChests).catch(() => {});
+      }
+    };
     window.addEventListener('refresh-inventory', handleRefresh);
     return () => window.removeEventListener('refresh-inventory', handleRefresh);
-  }, []);
+  }, [userData?.uid, tenantId]);
 
   useEffect(() => {
     const handleEquipEvent = (e: any) => {
@@ -1238,7 +1320,10 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
 
   if (loading) return <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Carregando Mochila...</div>;
 
-  const fullBag = items.filter(i => !i.equipped).filter(i => !isHiddenByRanchLock(i, ranchUnlocked));
+  const fullBag = [
+    ...memoryChestVirtualItems,
+    ...items.filter(i => !i.equipped).filter(i => !isHiddenByRanchLock(i, ranchUnlocked)),
+  ];
   const totalBagCount = fullBag.length;
 
   // Posição REAL de cada item na mochila (como aparece na guia "Todos") — define se o
@@ -1493,26 +1578,6 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
               {tab.icon} <span className="inventory-tab-text">{tab.id}</span>
             </button>
           ))}
-          <button
-            type="button"
-            onClick={() => setIsMemoryChestsOpen(true)}
-            className="inventory-tab-btn"
-            style={{
-              display: 'flex', alignItems: 'center', gap: '0.3rem',
-              padding: '0.35rem 0.75rem',
-              borderRadius: '999px',
-              border: '1px solid rgba(251, 191, 36, 0.45)',
-              cursor: 'pointer',
-              fontWeight: 600,
-              fontSize: '0.8rem',
-              whiteSpace: 'nowrap',
-              background: 'rgba(251, 191, 36, 0.12)',
-              color: 'var(--gold-primary)',
-            }}
-            title="Baús de Lembranças dos anos anteriores"
-          >
-            <Archive size={14} /> <span className="inventory-tab-text">Baús</span>
-          </button>
         </div>
 
         <MemoryChestsModal
@@ -1522,8 +1587,12 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
           tenantId={tenantId || ''}
           studentXp={userData?.xp || 0}
           studentClassId={userData?.classId}
+          initialYear={memoryChestInitialYear}
           onItemRedeemed={() => {
             fetchInventory();
+            if (userData?.uid && tenantId) {
+              loadStudentMemoryChests(userData.uid, tenantId).then(setMemoryChests).catch(() => {});
+            }
             if (onEquip) onEquip();
           }}
         />
@@ -1581,6 +1650,12 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
               return (
                 <div key={item.id || index} 
                   className={`inventory-item-card ${isFullyDragged ? '' : `rarity-${item.rarity || 'common'}`}`}
+                  onClick={() => {
+                    if (item.isMemoryChest && !isOverflow) {
+                      setMemoryChestInitialYear(item.memoryChestYear ?? null);
+                      setIsMemoryChestsOpen(true);
+                    }
+                  }}
                   onMouseEnter={(e) => {
                     if (!isOverflow && !draggedItem) {
                       setHoveredItem(item.id);
@@ -1615,6 +1690,7 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
                   onDragEnd={(e) => {
                     setHoveredItem(null);
                     setDraggedItem(null);
+                    if (item.isMemoryChest) return;
                     if (inventoryRef.current) {
                       const rect = inventoryRef.current.getBoundingClientRect();
                       const isOutside = e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
@@ -1640,16 +1716,22 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
                   background: isFullyDragged ? 'var(--btn-bg)' : 'var(--bg-card)', 
                   padding: viewMode === 'icons' ? '2px' : (viewMode === 'list' ? '0.4rem 0.5rem' : (viewMode === 'grid-small' ? '0.35rem' : '0.5rem')), 
                   borderRadius: '8px', 
-                  animation: (cascadeAnimationTrigger && item) ? `highlight-cascade 1.2s ease-out ${0.2 + index * 0.15}s` : undefined,
-                  border: isFullyDragged ? '2px dashed rgba(255,255,255,0.3)' : undefined,
+                  animation: (item.isMemoryChest && highlightMemoryChestYear === item.memoryChestYear)
+                    ? 'pulse 1.1s ease-in-out infinite'
+                    : ((cascadeAnimationTrigger && item) ? `highlight-cascade 1.2s ease-out ${0.2 + index * 0.15}s` : undefined),
+                  border: isFullyDragged
+                    ? '2px dashed rgba(255,255,255,0.3)'
+                    : ((item.isMemoryChest && highlightMemoryChestYear === item.memoryChestYear) ? '2px solid #fbbf24' : undefined),
                   display: 'flex', 
                   flexDirection: viewMode === 'list' ? 'row' : 'column', 
                   alignItems: viewMode === 'list' ? 'center' : 'stretch',
                   gap: viewMode === 'list' ? '0.5rem' : '0.25rem', 
                   position: 'relative',
-                  zIndex: hoveredItem === item.id ? 100 : 1,
-                  cursor: isOverflow ? 'not-allowed' : 'grab',
-                  boxShadow: isFullyDragged ? 'none' : undefined,
+                  zIndex: hoveredItem === item.id ? 100 : ((item.isMemoryChest && highlightMemoryChestYear === item.memoryChestYear) ? 20 : 1),
+                  cursor: isOverflow ? 'not-allowed' : (item.isMemoryChest ? 'pointer' : 'grab'),
+                  boxShadow: isFullyDragged
+                    ? 'none'
+                    : ((item.isMemoryChest && highlightMemoryChestYear === item.memoryChestYear) ? '0 0 22px rgba(251, 191, 36, 0.9), inset 0 0 12px rgba(251, 191, 36, 0.35)' : undefined),
                   opacity: isFullyDragged ? 0.5 : 1,
                   filter: isOverflow ? 'grayscale(100%)' : (isPartiallyDragged ? 'brightness(0.8)' : 'none'),
                   boxSizing: 'border-box',
@@ -1663,6 +1745,21 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
                     
                     {hoveredItem === item.id && viewMode !== 'list' && (
                       <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(20, 20, 30, 0.85)', backdropFilter: 'blur(4px)', borderRadius: '8px', display: 'flex', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: viewMode === 'icons' ? '2px' : '6px', zIndex: 1000, padding: viewMode === 'icons' ? '2px' : '0.25rem' }}>
+                        {item.isMemoryChest ? (
+                          <button
+                            title={`Abrir Baú ${item.memoryChestYear}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setMemoryChestInitialYear(item.memoryChestYear ?? null);
+                              setIsMemoryChestsOpen(true);
+                            }}
+                            style={{ background: 'rgba(251, 191, 36, 0.25)', color: '#fbbf24', border: '1px solid rgba(251, 191, 36, 0.6)', padding: '0.25rem 0.45rem', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.25rem', fontSize: viewMode === 'icons' ? '0.55rem' : '0.68rem', fontWeight: 700 }}
+                          >
+                            <Archive size={viewMode === 'icons' ? 11 : 14} />
+                            {viewMode !== 'icons' && 'Abrir'}
+                          </button>
+                        ) : (
+                          <>
                         {item.itemType === 'equippable' && (!item.gameEffect || item.gameEffect === 'none') ? (
                           <button 
                             title={item.equipped ? '✔ Equipado' : 'Equipar'}
@@ -1702,6 +1799,8 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
                           style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#F87171', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '0.2rem', borderRadius: '4px', cursor: isOverflow ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: isOverflow ? 0.5 : 1, width: viewMode === 'icons' ? '18px' : (viewMode === 'grid-small' ? '24px' : '28px'), height: viewMode === 'icons' ? '18px' : (viewMode === 'grid-small' ? '24px' : '28px') }}>
                           <Trash2 size={viewMode === 'icons' ? 10 : (viewMode === 'grid-small' ? 12 : 14)} />
                         </button>
+                          </>
+                        )}
                       </div>
                     )}
                     
@@ -1721,7 +1820,9 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
                     margin: viewMode === 'list' ? '2px 0 0 0' : '0 auto', 
                     flexShrink: 0 
                   }}>
-                    {item.gameEffect === 'unlock_skin' && item.unlockedSkinId ? (
+                    {item.isMemoryChest && item.memoryChestYear ? (
+                      <MemoryChestIcon year={item.memoryChestYear} size={viewMode === 'icons' ? 38 : (viewMode === 'grid-small' ? 36 : (viewMode === 'list' ? 28 : 48))} />
+                    ) : item.gameEffect === 'unlock_skin' && item.unlockedSkinId ? (
                       <SkinBuffIcon skinUrl={item.unlockedSkinId} durationDays={item.buffDurationDays || 7} size={viewMode === 'icons' ? 38 : (viewMode === 'grid-small' ? 36 : (viewMode === 'list' ? 28 : 48))} />
                     ) : (
                       <ItemIcon item={item} size={viewMode === 'icons' ? 38 : (viewMode === 'grid-small' ? 36 : (viewMode === 'list' ? 28 : 48))} />
@@ -1758,9 +1859,23 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
                           borderRadius: '4px',
                           border: '1px solid var(--border-glass)'
                         }}>
-                          {item.itemType === 'consumable' ? 'Consumível' : item.itemType === 'other' ? 'Material' : item.itemType === 'ranch' ? 'Rancho' : 'Equipável'}
+                          {item.isMemoryChest ? 'Baú de Lembrança' : (item.itemType === 'consumable' ? 'Consumível' : item.itemType === 'other' ? 'Material' : item.itemType === 'ranch' ? 'Rancho' : 'Equipável')}
                         </span>
                         <div style={{ display: 'flex', gap: '2px', marginLeft: 'auto', alignItems: 'center' }}>
+                          {item.isMemoryChest ? (
+                            <button
+                              title={`Abrir Baú ${item.memoryChestYear}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setMemoryChestInitialYear(item.memoryChestYear ?? null);
+                                setIsMemoryChestsOpen(true);
+                              }}
+                              style={{ background: 'rgba(251, 191, 36, 0.22)', color: '#fbbf24', border: '1px solid rgba(251, 191, 36, 0.5)', padding: '0.15rem 0.4rem', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.65rem', fontWeight: 700 }}
+                            >
+                              <Archive size={11} /> Abrir
+                            </button>
+                          ) : (
+                            <>
                           {item.itemType === 'equippable' && (!item.gameEffect || item.gameEffect === 'none') ? (
                             <button 
                               title={item.equipped ? '✔ Equipado' : 'Equipar'}
@@ -1800,6 +1915,8 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
                             style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#F87171', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '0.2rem', borderRadius: '4px', cursor: isOverflow ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: isOverflow ? 0.5 : 1, width: '22px', height: '22px' }}>
                             <Trash2 size={12} />
                           </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1809,7 +1926,7 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh }
                     <div style={{ textAlign: 'center', position: 'relative' }}>
                       <h4 style={{ margin: '0 0 0.15rem 0', fontSize: viewMode === 'grid-small' ? '0.6rem' : '0.8rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={item.itemTitle}>{item.itemType === 'equippable' ? forgeItemName(item.itemTitle, item.forgeLevel || 0) : item.itemTitle}</h4>
                       <span style={{ fontSize: viewMode === 'grid-small' ? '0.55rem' : '0.7rem', color: 'var(--text-secondary)' }}>
-                        {item.itemType === 'consumable' ? 'Consumível' : item.itemType === 'other' ? 'Material' : item.itemType === 'ranch' ? 'Rancho' : 'Equipável'}
+                        {item.isMemoryChest ? 'Baú de Lembrança' : (item.itemType === 'consumable' ? 'Consumível' : item.itemType === 'other' ? 'Material' : item.itemType === 'ranch' ? 'Rancho' : 'Equipável')}
                       </span>
                       
 

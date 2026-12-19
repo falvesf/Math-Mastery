@@ -16,6 +16,7 @@ interface MemoryChestsModalProps {
   tenantId: string;
   studentXp: number;
   studentClassId?: string;
+  initialYear?: number | null;
   onItemRedeemed?: () => void;
 }
 
@@ -26,6 +27,7 @@ export default function MemoryChestsModal({
   tenantId,
   studentXp,
   studentClassId,
+  initialYear,
   onItemRedeemed,
 }: MemoryChestsModalProps) {
   const [chests, setChests] = useState<YearMemoryChest[]>([]);
@@ -39,8 +41,12 @@ export default function MemoryChestsModal({
     setLoading(true);
     const list = await loadStudentMemoryChests(studentId, tenantId);
     setChests(list);
-    if (list.length > 0 && (selectedYear === null || !list.some(c => c.year === selectedYear))) {
-      setSelectedYear(list[0].year);
+    if (list.length > 0) {
+      if (initialYear && list.some(c => c.year === initialYear)) {
+        setSelectedYear(initialYear);
+      } else if (selectedYear === null || !list.some(c => c.year === selectedYear)) {
+        setSelectedYear(list[0].year);
+      }
     }
     setLoading(false);
   };
@@ -295,6 +301,9 @@ export default function MemoryChestsModal({
                         <h3 style={{ margin: 0, fontSize: '1.4rem', fontFamily: 'serif', color: '#78350f' }}>
                           {activeChest.scroll.title}
                         </h3>
+                        <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.76rem', color: '#92400e', fontWeight: 600 }}>
+                          Acessível desde o início • Item de lembrança não vendável
+                        </p>
                         <p style={{ margin: '0.3rem 0 0 0', fontSize: '0.9rem', color: '#92400e' }}>
                           Turma: <strong>{activeChest.scroll.className}</strong> • Patente Alcançada: <strong>{activeChest.scroll.finalRank}</strong> • Total: <strong>{Math.round(activeChest.scroll.finalXp).toLocaleString('pt-BR')} XP</strong>
                         </p>

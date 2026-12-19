@@ -146,7 +146,7 @@ export function computeChestSlide(scene: THREE.Object3D): { closedX: number; ope
 // preencher ~78% da área visível com zoom=1. Retorna { scale, posY }.
 // Com zoom/offsets manuais, o usuário ajusta por cima (WYSIWYG com o preview).
 // Usa CÓPIA da cena (matrizes locais) para ficar estável durante giro/zoom.
-export function computeChestBaselineFit(scene: THREE.Object3D, twoState: { closedX: number; openX: number } | null, swapSides = false): { scale: number; posY: number } {
+export function computeChestBaselineFit(scene: THREE.Object3D, twoState: { closedX: number; openX: number } | null, swapSides = false): { scale: number; posX: number; posY: number; posZ: number } {
   const s = scene.clone();
   s.updateMatrixWorld(true);
   const box = new THREE.Box3();
@@ -167,15 +167,22 @@ export function computeChestBaselineFit(scene: THREE.Object3D, twoState: { close
     box.setFromObject(s);
   }
 
-  if (box.isEmpty()) return { scale: 2.8, posY: -1 };
+  if (box.isEmpty()) return { scale: 2.8, posX: 0, posY: -1, posZ: 0 };
 
   const h = Math.max(0.001, box.max.y - box.min.y);
   const w = Math.max(0.001, box.max.x - box.min.x);
+  const cx = (box.max.x + box.min.x) / 2;
   const cy = (box.max.y + box.min.y) / 2;
+  const cz = (box.max.z + box.min.z) / 2;
   // Clamp largo para permitir encolher modelos grandes (ex.: autorados enormes)
   const fitScale = Math.max(0.001, Math.min(20, 6.5 / Math.max(h, w)));
-  // Centraliza na altura do alvo da câmera (y=1.5) para não cortar
-  return { scale: fitScale, posY: 1.5 - cy * fitScale };
+  // Centraliza na altura do alvo da câmera (y=1.5) e no eixo X/Z para baús únicos fora do centro
+  return {
+    scale: fitScale,
+    posX: twoState ? 0 : cx * fitScale,
+    posY: 1.5 - cy * fitScale,
+    posZ: twoState ? 0 : cz * fitScale,
+  };
 }
 
 // Encaixe automático para ENTIDADES (jogadores/monstros):
@@ -480,7 +487,7 @@ function Model({ modelUrl, textureUrl, animationName, role, chestSwapSides, conf
   // Baú "de dois estados" (fechado | aberto no mesmo arquivo, SEM animação de ossos):
   // quando o arquivo tem animação 'open' de verdade, deixamos a animação rodar.
   // Quando NÃO tem, usamos o deslize horizontal para revelar o baú aberto.
-  const isChest = modelUrl.includes('chest');
+  const isChest = modelUrl.includes('chest') || modelUrl.toLowerCase().includes('bau') || chestZoom !== undefined || chestOffsetX !== undefined;
   const hasOpenAnimation = Object.keys(actions).some(name => /open/i.test(name));
   const chestSlide = React.useMemo(() => {
     if (!isChest || hasOpenAnimation) return null;
@@ -527,7 +534,7 @@ function ModelGroup({ modelUrl, textureUrl, animationName, role, zoom = 1, chest
 }) {
   const safeModelUrl = resolveModelUrl(modelUrl);
   const { scene, animations } = useGLTF(safeModelUrl);
-  const isChest = modelUrl.includes('chest');
+  const isChest = modelUrl.includes('chest') || modelUrl.toLowerCase().includes('bau') || chestZoom !== undefined || chestOffsetX !== undefined;
 
   const hasOpenAnim = animations.some(a => /open/i.test(a.name));
 
@@ -571,7 +578,7 @@ function ModelGroup({ modelUrl, textureUrl, animationName, role, zoom = 1, chest
   const chestZoomEff = Math.max(0.1, Math.min(5, chestZoom ?? 1));
   const rotRad = ((((chestRotY ?? 0) % 360) + 360) % 360) * Math.PI / 180;
   return (
-    <group position={[offX, fit.posY + offY, 0]} scale={fit.scale * chestZoomEff} rotation={[0, rotRad, 0]}>
+    <group position={[(fit as any).posX ? (fit as any).posX + offX : offX, fit.posY + offY, (fit as any).posZ || 0]} scale={fit.scale * chestZoomEff} rotation={[0, rotRad, 0]}>
       {content}
     </group>
   );
@@ -619,7 +626,7 @@ export default React.memo(function CustomModelViewer({
   onCanvasReady,
   cameraDistance = 10
 }: CustomModelViewerProps) {
-  const isChest = modelUrl.includes('chest');
+  const isChest = modelUrl.includes('chest') || modelUrl.toLowerCase().includes('bau') || chestZoom !== undefined || chestOffsetX !== undefined;
   
   // Interação (girar/zoom) habilitada explicitamente pelo chamador (editores).
   // Em batalha (role preenchido sem interactive) fica travado.

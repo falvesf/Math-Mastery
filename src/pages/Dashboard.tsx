@@ -26,8 +26,9 @@ import AvatarCustomizationModal from '../components/AvatarCustomizationModal';
 import RanchModal from '../components/RanchModal';
 import MonsterBestiaryModal from '../components/MonsterBestiaryModal';
 import { getProfileAvatarState, hasProfanity } from '../lib/avatarState';
-import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2, Landmark } from 'lucide-react';
+import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2, Landmark, Archive } from 'lucide-react';
 import { isBankUnlockedForStudent } from '../lib/bank';
+import { loadStudentMemoryChests, type YearMemoryChest } from '../lib/yearRollover';
 import StudentBankView from '../components/StudentBankView';
 import { GAME_MODES, resolveMissionGameMode } from '../lib/gameModes';
 import { sessionCache, CACHE_KEYS, CACHE_TTL } from '../lib/sessionCache';
@@ -481,6 +482,15 @@ export default function Dashboard() {
   const [showRankUpChest, setShowRankUpChest] = useState(false);
   const [rankUpChestItems, setRankUpChestItems] = useState<any[]>([]);
   const [rankUpChestModel, setRankUpChestModel] = useState<any>(null);
+
+  // Memory Chest (Virada de Ano) First Login Intro & Highlight
+  const [memoryChestIntro, setMemoryChestIntro] = useState<YearMemoryChest | null>(null);
+  const [showMemoryChestIntro, setShowMemoryChestIntro] = useState(false);
+  const [highlightMemoryChestYear, setHighlightMemoryChestYear] = useState<number | null>(null);
+  const memoryChestCheckRef = useRef<string | null>(null);
+
+  // Bank Tab First Gold+ Unlock Highlight
+  const [highlightBankTab, setHighlightBankTab] = useState(false);
 
   // Quests State
   const [activeQuests, setActiveQuests] = useState<any[]>([]);
@@ -1564,6 +1574,68 @@ export default function Dashboard() {
     focusProfileStatus();
   };
 
+  // Verificar Baú de Lembranças no primeiro login após a virada de ano
+  useEffect(() => {
+    if (!userData || userData.role !== 'student' || !tenantId) return;
+    const key = `${userData.uid}:${tenantId}`;
+    if (memoryChestCheckRef.current === key) return;
+    memoryChestCheckRef.current = key;
+
+    loadStudentMemoryChests(userData.uid, tenantId).then((chests) => {
+      if (!chests || chests.length === 0) return;
+      const seenYears: number[] = Array.isArray((userData.inventoryPreferences as any)?.seenMemoryChestYears)
+        ? (userData.inventoryPreferences as any).seenMemoryChestYears
+        : [];
+      const unseen = chests.find(c => !seenYears.includes(c.year));
+      if (unseen) {
+        setMemoryChestIntro(unseen);
+        setShowMemoryChestIntro(true);
+      }
+    }).catch(() => {});
+  }, [userData?.uid, userData?.role, tenantId]);
+
+  const handleCloseMemoryChestIntro = async () => {
+    const chest = memoryChestIntro;
+    setShowMemoryChestIntro(false);
+    if (userData && chest) {
+      const prevSeen: number[] = Array.isArray((userData.inventoryPreferences as any)?.seenMemoryChestYears)
+        ? (userData.inventoryPreferences as any).seenMemoryChestYears
+        : [];
+      const nextSeen = Array.from(new Set([...prevSeen, chest.year]));
+      const newPrefs = { ...(userData.inventoryPreferences || {}), seenMemoryChestYears: nextSeen };
+      await supabase.from('users').update({ inventory_preferences: newPrefs }).eq('id', userData.uid);
+      updateUserDataLocally({ inventoryPreferences: newPrefs });
+
+      // Redireciona somente desta primeira vez para a Mochila e destaca o Baú
+      setActiveTab('profile');
+      setProfileTab('inventory');
+      setHighlightMemoryChestYear(chest.year);
+      setTimeout(() => setHighlightMemoryChestYear(null), 8000);
+    }
+  };
+
+  // Destacar a guia Banco na primeira vez que o jogador logar com patente Ouro ou superior
+  useEffect(() => {
+    if (!userData || userData.role !== 'student' || !ranksLoaded) return;
+    const unlocked = isBankUnlockedForStudent(userData.xp || 0, userData.classId);
+    const seen = Boolean((userData.inventoryPreferences as any)?.bankUnlockHighlightSeen);
+    if (unlocked && !seen) {
+      setHighlightBankTab(true);
+    } else if (!unlocked) {
+      setHighlightBankTab(false);
+    }
+  }, [userData?.uid, userData?.role, userData?.xp, userData?.classId, (userData?.inventoryPreferences as any)?.bankUnlockHighlightSeen, ranksLoaded]);
+
+  const handleOpenBankTab = () => {
+    setActiveTab('bank');
+    if (highlightBankTab && userData) {
+      setHighlightBankTab(false);
+      const newPrefs = { ...(userData.inventoryPreferences || {}), bankUnlockHighlightSeen: true };
+      supabase.from('users').update({ inventory_preferences: newPrefs }).eq('id', userData.uid).then(() => {});
+      updateUserDataLocally({ inventoryPreferences: newPrefs });
+    }
+  };
+
   const handleLogout = async () => {
     await supabase.auth.signOut();
   };
@@ -2280,6 +2352,56 @@ export default function Dashboard() {
           avatarConfig={liveAvatarConfig || userData.avatarConfig}
           equippedItems={equippedItems}
         />
+      )}
+
+      {showMemoryChestIntro && memoryChestIntro && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10002, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(6px)' }} onClick={handleCloseMemoryChestIntro} />
+          <div
+            className="glass-panel"
+            style={{
+              position: 'relative',
+              zIndex: 1,
+              width: '100%',
+              maxWidth: '480px',
+              padding: '2rem 1.75rem',
+              textAlign: 'center',
+              borderRadius: '20px',
+              border: '2px solid rgba(251, 191, 36, 0.7)',
+              boxShadow: '0 0 40px rgba(251, 191, 36, 0.35)',
+              animation: 'fadeIn 0.35s ease-out',
+            }}
+          >
+            <div style={{ width: '92px', height: '92px', margin: '0 auto 1rem auto', borderRadius: '50%', background: 'radial-gradient(circle, rgba(251,191,36,0.3) 0%, rgba(251,191,36,0.05) 70%)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
+              <Archive size={48} color="#fbbf24" />
+              <span style={{ position: 'absolute', bottom: '-4px', background: 'linear-gradient(135deg, #fbbf24, #d97706)', color: '#1e1b4b', fontWeight: 900, fontSize: '0.78rem', padding: '0.1rem 0.5rem', borderRadius: '8px', border: '1px solid #fef3c7' }}>
+                {memoryChestIntro.year}
+              </span>
+            </div>
+            <h2 style={{ margin: '0 0 0.5rem 0', fontSize: '1.45rem', color: 'var(--gold-primary)' }}>
+              Baú de Lembranças {memoryChestIntro.year}!
+            </h2>
+            <p style={{ margin: '0 0 1rem 0', fontSize: '0.92rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Bem-vindo ao novo ano! Todo o seu histórico, conquistas e itens do ano passado foram guardados com segurança no seu <strong style={{ color: 'var(--text-primary)' }}>Baú {memoryChestIntro.year}</strong> dentro da sua Mochila (+1 slot extra gratuito).
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1.25rem', fontSize: '0.82rem' }}>
+              <span style={{ padding: '0.35rem 0.7rem', borderRadius: '999px', background: 'rgba(251, 191, 36, 0.14)', border: '1px solid rgba(251, 191, 36, 0.35)', color: '#fbbf24', fontWeight: 700 }}>
+                📦 {memoryChestIntro.items.length} item(ns) guardado(s)
+              </span>
+              <span style={{ padding: '0.35rem 0.7rem', borderRadius: '999px', background: 'rgba(245, 158, 11, 0.14)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#f59e0b', fontWeight: 700 }}>
+                📜 Pergaminho {memoryChestIntro.year}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCloseMemoryChestIntro}
+              className="login-btn"
+              style={{ width: '100%', padding: '0.8rem 1.2rem', fontSize: '1rem', fontWeight: 800, background: 'var(--gold-primary)', color: '#000', border: 'none', borderRadius: '12px', cursor: 'pointer' }}
+            >
+              Ver na Minha Mochila
+            </button>
+          </div>
+        </div>
       )}
 
       {showRankUpChest && rankUpChestItems.length > 0 && (
@@ -3201,11 +3323,33 @@ export default function Dashboard() {
               </button>
               {isBankUnlockedForStudent(userData?.xp || 0, userData?.classId) && (
                 <button
-                  onClick={() => setActiveTab('bank')}
+                  onClick={handleOpenBankTab}
                   title="Banco Central Math Mastery"
-                  style={{ borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', background: activeTab === 'bank' ? '#10b981' : 'var(--bg-card)', color: activeTab === 'bank' ? '#022c22' : 'var(--text-primary)', border: activeTab === 'bank' ? 'none' : '1px solid rgba(16, 185, 129, 0.35)', cursor: 'pointer', fontWeight: 'bold', transition: 'all 0.2s', padding: '0.75rem 1rem', whiteSpace: 'nowrap' }}
+                  style={{
+                    borderRadius: '12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '0.4rem',
+                    background: activeTab === 'bank' ? '#10b981' : (highlightBankTab ? 'rgba(16, 185, 129, 0.22)' : 'var(--bg-card)'),
+                    color: activeTab === 'bank' ? '#022c22' : 'var(--text-primary)',
+                    border: highlightBankTab ? '2px solid #10b981' : (activeTab === 'bank' ? 'none' : '1px solid rgba(16, 185, 129, 0.35)'),
+                    boxShadow: highlightBankTab ? '0 0 18px rgba(16, 185, 129, 0.75)' : undefined,
+                    animation: highlightBankTab ? 'pulse 1.2s ease-in-out infinite' : undefined,
+                    cursor: 'pointer',
+                    fontWeight: 'bold',
+                    transition: 'all 0.2s',
+                    padding: '0.75rem 1rem',
+                    whiteSpace: 'nowrap',
+                    position: 'relative',
+                  }}
                 >
                   <Landmark size={18} /> <span className="tab-text">Banco</span>
+                  {highlightBankTab && (
+                    <span style={{ fontSize: '0.62rem', background: '#10b981', color: '#022c22', padding: '0.1rem 0.35rem', borderRadius: '999px', fontWeight: 900 }}>
+                      NOVO!
+                    </span>
+                  )}
                 </button>
               )}
             </>
@@ -4114,7 +4258,7 @@ export default function Dashboard() {
 
               {profileTab === 'inventory' && (
                 <div className="glass-panel" style={{ flex: '2 1 450px', width: '100%', padding: '1.25rem', display: 'flex', flexDirection: 'column', minHeight: '450px', maxHeight: '80vh', overflow: 'hidden' }}>
-                  {userData && <StudentInventory userData={userData} onEquip={() => {
+                  {userData && <StudentInventory userData={userData} highlightMemoryChestYear={highlightMemoryChestYear} onEquip={() => {
                     invalidateEquippedItems(userData.uid);
                     setInventoryRefresh(r => r + 1);
                     setCubeRotation(prev => prev % 360 !== 0 ? Math.round(prev / 360) * 360 : prev);

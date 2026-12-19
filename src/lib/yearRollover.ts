@@ -402,29 +402,32 @@ export async function executeTenantYearRollover(params: {
 
       const studentGradeInfo = gradesByStudentId.get(st.id) || gradesByName.get(normName(st.name || ''));
 
-      const existingChests = await loadStudentMemoryChests(st.id, tenantId);
-      const newChest: YearMemoryChest = {
-        year: closingYear,
-        chestName: `Baú ${closingYear}`,
-        archivedAt: new Date().toISOString(),
-        className: st.class_id || 'Sem Turma',
-        finalXp: currentXp,
-        finalRank: currentRank,
-        items: chestItems,
-        scroll: {
-          title: `Pergaminho de Conquistas ${closingYear}`,
+      const hadClassInClosingYear = !!st.class_id && String(st.class_id).trim() !== '' && st.class_id !== 'Sem Turma';
+      if (hadClassInClosingYear) {
+        const existingChests = await loadStudentMemoryChests(st.id, tenantId);
+        const newChest: YearMemoryChest = {
           year: closingYear,
+          chestName: `Baú ${closingYear}`,
+          archivedAt: new Date().toISOString(),
           className: st.class_id || 'Sem Turma',
           finalXp: currentXp,
           finalRank: currentRank,
-          achievements,
-          grades: studentGradeInfo?.record || null,
-          gradeWeights: studentGradeInfo?.weights,
-        },
-      };
+          items: chestItems,
+          scroll: {
+            title: `Pergaminho de Conquistas ${closingYear}`,
+            year: closingYear,
+            className: st.class_id || 'Sem Turma',
+            finalXp: currentXp,
+            finalRank: currentRank,
+            achievements,
+            grades: studentGradeInfo?.record || null,
+            gradeWeights: studentGradeInfo?.weights,
+          },
+        };
 
-      const filteredChests = existingChests.filter(c => c.year !== closingYear);
-      await saveStudentMemoryChests(st.id, tenantId, [newChest, ...filteredChests]);
+        const filteredChests = existingChests.filter(c => c.year !== closingYear);
+        await saveStudentMemoryChests(st.id, tenantId, [newChest, ...filteredChests]);
+      }
 
       // Remove os itens do inventário ativo (ficam guardados no Baú [Ano])
       if (userItems && userItems.length > 0) {
@@ -459,6 +462,7 @@ export async function executeTenantYearRollover(params: {
             ...prevPrefs,
             lastSeenRank: baseRank.name,
             highestRankIndex: 0,
+            bankUnlockHighlightSeen: false,
           },
         })
         .eq('id', st.id);
