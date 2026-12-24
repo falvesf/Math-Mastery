@@ -170,7 +170,37 @@ export async function loadStudentMemoryChests(
 
     const chests = (data?.data as any)?.chests;
     if (!Array.isArray(chests)) return [];
-    return [...chests].sort((a, b) => b.year - a.year);
+    const sorted: YearMemoryChest[] = [...chests].sort((a, b) => b.year - a.year);
+
+    // Enriquece minRank (e metadados ausentes) a partir do catálogo store_items
+    // para garantir que baús de viradas anteriores também respeitem a patente mínima.
+    const itemIdsToEnrich = Array.from(new Set(
+      sorted.flatMap(c => (c.items || []).filter(i => i.itemId && (!i.minRank || i.minRank === 0)).map(i => i.itemId))
+    ));
+    if (itemIdsToEnrich.length > 0) {
+      const { data: storeRows } = await supabase
+        .from('store_items')
+        .select('id, data')
+        .in('id', itemIdsToEnrich);
+      if (storeRows && storeRows.length > 0) {
+        const sMap = new Map<string, any>();
+        storeRows.forEach((r: any) => sMap.set(r.id, r.data || {}));
+        sorted.forEach(c => {
+          (c.items || []).forEach(it => {
+            const sm = sMap.get(it.itemId);
+            if (!sm) return;
+            const resolvedRank = it.rawData?.minRank ?? it.rawData?.minRankRequired ?? sm.minRankRequired ?? sm.minRank ?? 0;
+            if (resolvedRank) {
+              it.minRank = resolvedRank;
+              if (it.rawData && !it.rawData.minRank) {
+                it.rawData = { ...it.rawData, minRank: resolvedRank };
+              }
+            }
+          });
+        });
+      }
+    }
+    return sorted;
   } catch (err) {
     console.error('Erro ao carregar baús de lembranças:', err);
     return [];
@@ -228,27 +258,39 @@ export async function redeemItemFromMemoryChest(params: {
     return { ok: false, message: 'Este item já foi resgatado para o seu inventário.' };
   }
 
-  // Verifica patente mínima exigida no novo ano
-  const minRankIdx = getMinRankIndex(targetItem.minRank);
+  // Verifica patente mínima exigida no novo ano (inclui fallback do catálogo store_items)
+  let effectiveMinRank = targetItem.minRank ?? targetItem.rawData?.minRank ?? targetItem.rawData?.minRankRequired ?? 0;
+  if ((!effectiveMinRank || effectiveMinRank === 0) && targetItem.itemId) {
+    const { data: storeRow } = await supabase
+      .from('store_items')
+      .select('data')
+      .eq('id', targetItem.itemId)
+      .maybeSingle();
+    const sd = (storeRow?.data as any) || {};
+    effectiveMinRank = sd.minRankRequired ?? sd.minRank ?? 0;
+  }
+
+  const minRankIdx = getMinRankIndex(effectiveMinRank);
   const currentRank = getRankForXp(studentXp, studentClassId);
   const currentRankIdx = RANKS.findIndex(r => r.name === currentRank.name);
   const effectiveCurrentIdx = currentRankIdx < 0 ? 0 : currentRankIdx;
 
   if (minRankIdx > 0 && effectiveCurrentIdx < minRankIdx) {
-    const reqName = resolveMinRankName(targetItem.minRank) || 'superior';
+    const reqName = resolveMinRankName(effectiveMinRank) || 'superior';
     return {
       ok: false,
       message: `Este item exige a patente "${reqName}" no novo ano para ser resgatado. Itens que não exigem patente podem ser resgatados agora.`,
     };
   }
 
-  // Restaura o item para user_items (desequipado)
+  // Restaura o item para user_items (desequipado) preservando minRank
   const { error: insErr } = await supabase.from('user_items').insert({
     student_id: studentId,
     item_id: targetItem.itemId,
     equipped: false,
     data: {
       ...(targetItem.rawData || {}),
+      ...(effectiveMinRank ? { minRank: effectiveMinRank } : {}),
       equipped: false,
       redeemedFromYearChest: year,
     },
@@ -312,9 +354,9 @@ export async function executeTenantYearRollover(params: {
     // Busca catálogo da loja para enriquecer títulos/imagens/minRank de itens
     const { data: storeSnap } = await supabase
       .from('store_items')
-      .select('id, title, image_url, rarity, type, avatar_part, min_rank');
+      .select('id, data');
     const storeMap = new Map<string, any>();
-    (storeSnap || []).forEach((s: any) => storeMap.set(s.id, s));
+    (storeSnap || []).forEach((s: any) => storeMap.set(s.id, s.data || {}));
 
     // Carrega Planilhas de Notas atuais do tenant para arquivar e incluir no Pergaminho de cada aluno
     onProgress?.('Lendo Planilhas de Notas do ano...', 8);
@@ -389,14 +431,19 @@ export async function executeTenantYearRollover(params: {
           chestItemId: `${closingYear}_${row.id || idx}`,
           itemId: row.item_id || d.itemId || '',
           itemTitle: d.itemTitle || d.title || d.name || storeMeta.title || 'Item',
-          itemImageUrl: d.itemImageUrl || d.imageUrl || d.image_url || storeMeta.image_url || '',
+          itemImageUrl: d.itemImageUrl || d.imageUrl || d.image_url || storeMeta.imageUrl || storeMeta.image_url || '',
           rarity: d.rarity || storeMeta.rarity || 'common',
           itemType: d.itemType || d.type || storeMeta.type || 'other',
-          avatarPart: d.avatarPart || storeMeta.avatar_part || '',
-          minRank: d.minRank ?? storeMeta.min_rank ?? 0,
+          avatarPart: d.avatarPart || storeMeta.avatarPart || storeMeta.avatar_part || '',
+          minRank: d.minRank ?? d.minRankRequired ?? storeMeta.minRankRequired ?? storeMeta.minRank ?? storeMeta.min_rank ?? 0,
           quantity: d.quantity ?? 1,
           adds: d.adds || [],
-          rawData: d,
+          rawData: {
+            ...d,
+            ...((d.minRank ?? d.minRankRequired ?? storeMeta.minRankRequired ?? storeMeta.minRank ?? storeMeta.min_rank) ? {
+              minRank: d.minRank ?? d.minRankRequired ?? storeMeta.minRankRequired ?? storeMeta.minRank ?? storeMeta.min_rank,
+            } : {}),
+          },
           redeemed: false,
         };
       });
@@ -441,12 +488,25 @@ export async function executeTenantYearRollover(params: {
         await depositYearRolloverCoins(st.id, tenantId, currentCoins, closingYear);
       }
 
-      // Determina próxima turma (ou null se última série)
+      // Determina próxima turma (ou 'Ex-alunos' se última série / formado)
       let nextClass: string | null = st.class_id || null;
+      let graduated = false;
       if (st.class_id && promoByName.has(st.class_id)) {
-        nextClass = promoByName.get(st.class_id) ?? null;
+        const mapped = promoByName.get(st.class_id) ?? null;
+        if (mapped === null) {
+          nextClass = 'Ex-alunos';
+          graduated = true;
+        } else {
+          nextClass = mapped;
+        }
       } else if (st.class_id && promoById.has(st.class_id)) {
-        nextClass = promoById.get(st.class_id) ?? null;
+        const mapped = promoById.get(st.class_id) ?? null;
+        if (mapped === null) {
+          nextClass = 'Ex-alunos';
+          graduated = true;
+        } else {
+          nextClass = mapped;
+        }
       }
 
       const prevPrefs = st.inventory_preferences || {};
@@ -464,6 +524,7 @@ export async function executeTenantYearRollover(params: {
             lastSeenRank: baseRank.name,
             highestRankIndex: 0,
             bankUnlockHighlightSeen: false,
+            ...(graduated ? { isAlumni: true, graduatedYear: closingYear } : {}),
           },
         })
         .eq('id', st.id);

@@ -399,18 +399,41 @@ export default function Dashboard() {
   // Quando o usuário clica em "Voltar" para a seleção de escola, NÃO deixa o efeito
   // de auto-pulo (tenantId presente) forçá-lo de volta à escolha de turma.
   const schoolBackRef = useRef(false);
+  const [checkingAlumni, setCheckingAlumni] = useState(false);
 
   // Se o usuário já tem uma escola vinculada (ex: conta local criada pelo admin),
   // pula a seleção de escola e vai direto para a escolha da turma.
+  // Porém, se for ex-aluno (tem Baú de Lembranças de ano anterior e está sem turma após a virada),
+  // vincula automaticamente à turma 'Ex-alunos' para não atrapalhar as turmas ativas do novo ano.
   useEffect(() => {
     if (schoolBackRef.current) return; // usuário voltou manualmente p/ seleção de escola
     if (userData?.tenantId && !userData?.classId && enrollmentStep === 'school') {
       let active = true;
+      setCheckingAlumni(true);
       (async () => {
-        const { data } = await supabase.from('tenants').select('name').eq('id', userData.tenantId).maybeSingle();
-        if (!active) return;
-        setSelectedSchool({ id: userData.tenantId, name: data?.name || 'Sua Escola' });
-        setEnrollmentStep('class');
+        try {
+          if (userData.role === 'student') {
+            const isMarkedAlumni = Boolean((userData.inventoryPreferences as any)?.isAlumni);
+            const chests = isMarkedAlumni ? [] : await loadStudentMemoryChests(userData.uid, userData.tenantId!);
+            if (isMarkedAlumni || chests.length > 0) {
+              const newPrefs = { ...(userData.inventoryPreferences || {}), isAlumni: true };
+              await supabase
+                .from('users')
+                .update({ class_id: 'Ex-alunos', inventory_preferences: newPrefs })
+                .eq('id', userData.uid);
+              if (active) {
+                updateUserDataLocally({ classId: 'Ex-alunos', inventoryPreferences: newPrefs });
+              }
+              return;
+            }
+          }
+          const { data } = await supabase.from('tenants').select('name').eq('id', userData.tenantId).maybeSingle();
+          if (!active) return;
+          setSelectedSchool({ id: userData.tenantId, name: data?.name || 'Sua Escola' });
+          setEnrollmentStep('class');
+        } finally {
+          if (active) setCheckingAlumni(false);
+        }
       })();
       return () => { active = false; };
     }
@@ -2189,6 +2212,13 @@ export default function Dashboard() {
 
   // Novo aluno - precisa selecionar escola e turma
   if (userData?.role === 'student' && (!userData?.tenantId || !userData?.classId)) {
+    if (checkingAlumni) {
+      return (
+        <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
+          Verificando turma...
+        </div>
+      );
+    }
     if (enrollmentStep === 'school') {
       return (
         <SchoolSelectorModal

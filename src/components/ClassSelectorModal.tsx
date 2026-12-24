@@ -35,7 +35,8 @@ export default function ClassSelectorModal({ tenantId, schoolName, onSelect, onB
       
       const { data, error } = await query;
       if (error) throw error;
-      setClasses(data || []);
+      const filtered = (data || []).filter((c: ClassDef) => (c.name || '').trim().toLowerCase() !== 'ex-alunos');
+      setClasses(filtered);
     } catch (err) {
       console.error('Erro ao carregar turmas:', err);
     } finally {
