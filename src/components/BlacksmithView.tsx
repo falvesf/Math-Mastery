@@ -2308,7 +2308,17 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                     return (
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.4rem' }}>
                         <div 
-                          onMouseEnter={() => resultItemInfo && setHoveredTooltipItem({ ...resultItemInfo, forgeLevel: 0 })}
+                          onMouseEnter={() => {
+                            if (!resultItemInfo) return;
+                            const baseAdds: any[] = Array.isArray((resultItemInfo as any).adds) ? [...(resultItemInfo as any).adds] : [];
+                            const inheritedAdds: any[] = Array.isArray(selectedTransmuteItem?.adds) ? selectedTransmuteItem.adds : [];
+                            const mergedAdds = [...baseAdds];
+                            inheritedAdds.forEach((add: any) => {
+                              const exists = mergedAdds.some((e: any) => e?.type === add?.type && Number(e?.value) === Number(add?.value));
+                              if (!exists) mergedAdds.push(add);
+                            });
+                            setHoveredTooltipItem({ ...resultItemInfo, forgeLevel: 0, adds: mergedAdds });
+                          }}
                           onMouseMove={(e) => setTooltipMousePos({ x: e.clientX, y: e.clientY })}
                           onMouseLeave={() => setHoveredTooltipItem(null)}
                           style={{ width: '90px', height: '90px', background: 'rgba(139,92,246,0.15)', border: `2px solid ${resultItemInfo ? '#a855f7' : '#555'}`, borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative', boxShadow: resultItemInfo ? '0 0 16px rgba(168,85,247,0.4)' : 'none', cursor: resultItemInfo ? 'pointer' : 'default' }}
