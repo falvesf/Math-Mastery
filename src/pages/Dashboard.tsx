@@ -3578,7 +3578,7 @@ export default function Dashboard() {
                               </div>
                             );
                           })()}
-                          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexShrink: 0 }}>
                             {isCompleted && !claimedChestIds.has(quest.id) && ((quest.chestConfig?.itemIds?.some((id: string) => id) || quest.chestConfig?.maxCoins) || (quest as any).liveChest1stPlace) && (
                               <button
                                 className="login-btn"
@@ -3608,8 +3608,10 @@ export default function Dashboard() {
                                 background: (isCompleted || (quest.mode === 'live' && !activeLiveQuests[quest.id] && !isCompleted)) ? 'var(--btn-bg)' : 'var(--gold-primary)',
                                 color: (isCompleted || (quest.mode === 'live' && !activeLiveQuests[quest.id] && !isCompleted)) ? 'var(--text-primary)' : 'var(--text-on-gold, #000000)',
                                 border: (isCompleted || (quest.mode === 'live' && !activeLiveQuests[quest.id] && !isCompleted)) ? '1px solid var(--border-glass)' : 'none',
-                                padding: '0.5rem 1.2rem',
-                                fontSize: '1rem',
+                                padding: '0.48rem 0.95rem',
+                                fontSize: '0.92rem',
+                                whiteSpace: 'nowrap',
+                                flexShrink: 0,
                                 opacity: (quest.mode === 'live' && (!activeLiveQuests[quest.id] && !isCompleted)) ? 0.6 : 1,
                                 cursor: (quest.mode === 'live' && (!activeLiveQuests[quest.id] && !isCompleted)) ? 'not-allowed' : 'pointer'
                               }}
