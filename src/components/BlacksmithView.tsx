@@ -822,11 +822,16 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
     const confirmMsg = `Deseja tentar transmutar este item?\nItem Resultado: ${resultItemInfo?.title || 'Item Transmutado'}\nChance de Sucesso: ${config.successChance}%\nCusto: ${config.coinsCost} moedas\nConsome ${requiredMats.length} material(is).\nSe falhar, o item voltará para o +8!`;
     if (!await showConfirm(confirmMsg, "Altar de Transmutação")) return;
 
+    const sourceItemDocId = selectedTransmuteItem.docId;
+    const inheritedAdds: any[] = Array.isArray(selectedTransmuteItem.adds)
+      ? selectedTransmuteItem.adds.map((a: any) => ({ ...a }))
+      : [];
+
     setForgeDuration(4000);
     setIsForging(true);
     pauseTabMusic(600);
     if (forgeSounds.transmuteEffectUrl) playSound(forgeSounds.transmuteEffectUrl, 0.9);
-    const rpcPromise = supabase.rpc('transmute_item', { p_item_id: selectedTransmuteItem.docId });
+    const rpcPromise = supabase.rpc('transmute_item', { p_item_id: sourceItemDocId });
     await new Promise(r => setTimeout(r, 4000));
     setIsForging(false);
 
@@ -838,6 +843,35 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
       return;
     }
     if (data.success) {
+      // Transfere os Atributos Adicionais (adds) da arma anterior para a nova arma transmutada,
+      // preservando os Atributos Fixos (fixedAttributes) próprios da nova arma.
+      if (inheritedAdds.length > 0 && sourceItemDocId) {
+        try {
+          const { data: updatedRow } = await supabase
+            .from('user_items')
+            .select('id, data')
+            .eq('id', sourceItemDocId)
+            .maybeSingle();
+          if (updatedRow) {
+            const curData = updatedRow.data || {};
+            const existingAdds: any[] = Array.isArray(curData.adds) ? curData.adds : [];
+            const mergedAdds = [...existingAdds];
+            inheritedAdds.forEach((add: any) => {
+              const alreadyExists = mergedAdds.some(
+                (e: any) => e?.type === add?.type && Number(e?.value) === Number(add?.value)
+              );
+              if (!alreadyExists) mergedAdds.push(add);
+            });
+            await supabase
+              .from('user_items')
+              .update({ data: { ...curData, adds: mergedAdds } })
+              .eq('id', sourceItemDocId);
+          }
+        } catch (err) {
+          console.error('Erro ao transferir atributos adicionais na transmutação:', err);
+        }
+      }
+
       playSound(forgeSounds.successSoundUrl, 0.9);
       const resultTitle = data.newTitle || resultItemInfo?.title || 'Item Transmutado';
       showToast(`✨ SUCESSO ESPETACULAR! O item foi transmutado para "${resultTitle}"!`, 'success');
