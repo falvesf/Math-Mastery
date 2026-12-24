@@ -28,7 +28,7 @@ import MonsterBestiaryModal from '../components/MonsterBestiaryModal';
 import { getProfileAvatarState, hasProfanity } from '../lib/avatarState';
 import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2, Landmark, Archive } from 'lucide-react';
 import { isBankUnlockedForStudent } from '../lib/bank';
-import { resolveClassEntry, resolveClassName, type SimpleClassInfo } from '../lib/classResolution';
+import { resolveClassEntry, resolveClassName, getClassBadgeStyle, type SimpleClassInfo } from '../lib/classResolution';
 import { loadStudentMemoryChests, needsTenantYearRollover, type YearMemoryChest } from '../lib/yearRollover';
 import StudentBankView from '../components/StudentBankView';
 import { GAME_MODES, resolveMissionGameMode } from '../lib/gameModes';
@@ -2151,12 +2151,23 @@ export default function Dashboard() {
                   (<span className="student-name-desktop">{student.name}</span><span className="student-name-mobile">{student.name && student.name.length > 24 ? formatFirstAndLastName(student.name) : student.name}</span>)
                 </div>
               )}
-              <div style={{ fontSize: '0.75rem', color: sRank.color, fontWeight: 'bold', textShadow: '0 1px 2px rgba(0,0,0,0.8)' }}>
-                {sRank.name} {student.classId && (() => {
+              <div style={{ fontSize: '0.75rem', color: sRank.color, fontWeight: 'bold', textShadow: '0 1px 2px rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                <span>{sRank.name}</span>
+                {student.classId && (() => {
                   const clsEntry = resolveClassEntry(student.classId, tenantClasses);
+                  const badgeStyle = clsEntry?.color
+                    ? getClassBadgeStyle(clsEntry.color, 'soft')
+                    : { background: 'rgba(148,163,184,0.16)', color: 'var(--text-secondary)', border: '1px solid rgba(148,163,184,0.35)', textShadow: 'none' };
                   return (
-                    <span style={{ color: clsEntry?.color || 'var(--text-secondary)', fontWeight: clsEntry?.color ? 'bold' : 'normal', textShadow: 'none' }}>
-                      | {clsEntry?.name || student.classId}
+                    <span style={{
+                      ...badgeStyle,
+                      padding: '1px 8px',
+                      borderRadius: '10px',
+                      fontSize: '0.68rem',
+                      fontWeight: 'bold',
+                      lineHeight: 1.35,
+                    }}>
+                      {clsEntry?.name || student.classId}
                     </span>
                   );
                 })()}

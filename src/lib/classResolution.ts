@@ -105,3 +105,68 @@ export async function healOrphanStudentClassesInDb(
 
   return migrations;
 }
+
+export function getColorLuminance(hex?: string | null): number | null {
+  if (!hex) return null;
+  const clean = hex.trim().replace(/^#/, '');
+  let r: number, g: number, b: number;
+  if (clean.length === 3) {
+    r = parseInt(clean[0] + clean[0], 16);
+    g = parseInt(clean[1] + clean[1], 16);
+    b = parseInt(clean[2] + clean[2], 16);
+  } else if (clean.length === 6) {
+    r = parseInt(clean.slice(0, 2), 16);
+    g = parseInt(clean.slice(2, 4), 16);
+    b = parseInt(clean.slice(4, 6), 16);
+  } else {
+    return null;
+  }
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
+export function isVeryDarkColor(hex?: string | null): boolean {
+  const lum = getColorLuminance(hex);
+  return lum !== null && lum < 0.16;
+}
+
+export function getContrastTextForColor(hex?: string | null): string {
+  const lum = getColorLuminance(hex);
+  if (lum === null) return '#ffffff';
+  return lum > 0.55 ? '#0f172a' : '#ffffff';
+}
+
+/**
+ * Estilo para badges/pills de turma mantendo a identidade da cor (ex.: preto do 9º ano)
+ * com contraste garantido tanto em temas escuros quanto claros.
+ */
+export function getClassBadgeStyle(color?: string | null, variant: 'solid' | 'soft' = 'solid') {
+  const raw = (color || '').trim() || '#64748b';
+  const veryDark = isVeryDarkColor(raw);
+
+  if (variant === 'soft') {
+    if (veryDark) {
+      return {
+        background: raw,
+        color: '#ffffff',
+        border: '1px solid rgba(255, 255, 255, 0.35)',
+        textShadow: 'none',
+      };
+    }
+    return {
+      background: `${raw}22`,
+      color: raw,
+      border: `1px solid ${raw}55`,
+      textShadow: 'none',
+    };
+  }
+
+  // solid
+  return {
+    background: raw,
+    color: getContrastTextForColor(raw),
+    border: veryDark ? '1px solid rgba(255, 255, 255, 0.38)' : `1px solid ${raw}`,
+    textShadow: getContrastTextForColor(raw) === '#ffffff' ? '0 1px 2px rgba(0,0,0,0.45)' : 'none',
+  };
+}
+

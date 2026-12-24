@@ -8,7 +8,7 @@ import { sessionCache } from '../lib/sessionCache';
 import { GAME_MODES, resolveMissionGameMode, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
 import { getRankForXp } from '../lib/ranks';
 import { DEFAULT_EVALUATIONS, type EvaluationType } from '../lib/evaluations';
-import { resolveClassEntry, resolveClassName, healOrphanStudentClassesInDb } from '../lib/classResolution';
+import { resolveClassEntry, resolveClassName, healOrphanStudentClassesInDb, getClassBadgeStyle, isVeryDarkColor } from '../lib/classResolution';
 import ImageGalleryModal from '../components/ImageGalleryModal';
 import DirectUploadButton from '../components/DirectUploadButton';
 import AdminStoreManager from '../components/AdminStoreManager';
@@ -3142,15 +3142,31 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                   >
                     Equipe (Prof/Admin)
                   </button>
-                  {schoolClasses.map(cls => (
-                    <button 
-                      key={cls.id}
-                      onClick={() => setSelectedClassTab(cls.name)}
-                      style={{ padding: '0.25rem 1rem', borderRadius: '16px', border: `1px solid ${cls.color}`, background: selectedClassTab === cls.name ? cls.color : 'var(--btn-bg)', color: selectedClassTab === cls.name ? '#fff' : 'var(--text-primary)', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: 'bold', fontSize: '0.85rem', textShadow: selectedClassTab === cls.name ? '0 1px 2px rgba(0,0,0,0.5)' : 'none' }}
-                    >
-                      {cls.name}
-                    </button>
-                  ))}
+                  {schoolClasses.map(cls => {
+                    const isSel = selectedClassTab === cls.name;
+                    const solidStyle = getClassBadgeStyle(cls.color, 'solid');
+                    const darkCls = isVeryDarkColor(cls.color);
+                    return (
+                      <button 
+                        key={cls.id}
+                        onClick={() => setSelectedClassTab(cls.name)}
+                        style={{
+                          padding: '0.25rem 1rem',
+                          borderRadius: '16px',
+                          border: isSel ? solidStyle.border : (darkCls ? '1px solid rgba(255,255,255,0.35)' : `1px solid ${cls.color}`),
+                          background: isSel ? solidStyle.background : 'var(--btn-bg)',
+                          color: isSel ? solidStyle.color : 'var(--text-primary)',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          fontWeight: 'bold',
+                          fontSize: '0.85rem',
+                          textShadow: isSel ? solidStyle.textShadow : 'none'
+                        }}
+                      >
+                        {cls.name}
+                      </button>
+                    );
+                  })}
                   <button 
                     onClick={() => setSelectedClassTab('unassigned')}
                     style={{ padding: '0.25rem 1rem', borderRadius: '16px', border: `1px solid ${selectedClassTab === 'unassigned' ? 'var(--text-secondary)' : 'var(--border-glass)'}`, background: selectedClassTab === 'unassigned' ? 'var(--text-secondary)' : 'var(--btn-bg)', color: selectedClassTab === 'unassigned' ? '#fff' : 'var(--text-primary)', cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: 'bold', fontSize: '0.85rem', textShadow: selectedClassTab === 'unassigned' ? '0 1px 2px rgba(0,0,0,0.5)' : 'none' }}
@@ -3333,10 +3349,12 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                     borderRadius: '12px', 
                                     fontSize: '0.8rem',
                                     fontWeight: 'bold',
-                                    background: classColor || 'var(--text-secondary)',
-                                    color: '#fff',
-                                    textShadow: '0 1px 2px rgba(0,0,0,0.5)',
-                                    border: `1px solid ${classColor || 'var(--border-glass)'}`
+                                    ...(sClass ? getClassBadgeStyle(classColor, 'solid') : {
+                                      background: 'var(--text-secondary)',
+                                      color: '#fff',
+                                      textShadow: '0 1px 2px rgba(0,0,0,0.5)',
+                                      border: '1px solid var(--border-glass)'
+                                    })
                                   }}>
                                     <BookOpen size={12} /> {resolvedClassName || 'Sem Turma'}
                                   </span>
@@ -3511,6 +3529,8 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                             {schoolClasses.map(cls => {
                               const isSelected = selectedQuestClassTab === cls.name;
                               const countForClass = allowedQuests.filter(q => isQuestForAllClasses(q) || (q.targetClasses && q.targetClasses.includes(cls.name))).length;
+                              const solidStyle = getClassBadgeStyle(cls.color, 'solid');
+                              const darkCls = isVeryDarkColor(cls.color);
                               return (
                                 <button 
                                   key={cls.id}
@@ -3518,9 +3538,9 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                   style={{ 
                                     padding: '0.35rem 1.1rem', 
                                     borderRadius: '20px', 
-                                    border: `1px solid ${cls.color}`, 
-                                    background: isSelected ? cls.color : 'var(--btn-bg)', 
-                                    color: isSelected ? '#ffffff' : 'var(--text-primary)', 
+                                    border: isSelected ? solidStyle.border : (darkCls ? '1px solid rgba(255,255,255,0.35)' : `1px solid ${cls.color}`), 
+                                    background: isSelected ? solidStyle.background : 'var(--btn-bg)', 
+                                    color: isSelected ? solidStyle.color : 'var(--text-primary)', 
                                     cursor: 'pointer', 
                                     whiteSpace: 'nowrap', 
                                     fontWeight: 'bold', 
@@ -3528,8 +3548,8 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                     display: 'flex',
                                     alignItems: 'center',
                                     gap: '0.45rem',
-                                    boxShadow: isSelected ? `0 0 14px ${cls.color}66` : 'none',
-                                    textShadow: isSelected ? '0 1px 2px rgba(0,0,0,0.5)' : 'none',
+                                    boxShadow: isSelected ? (darkCls ? '0 0 12px rgba(255,255,255,0.22)' : `0 0 14px ${cls.color}66`) : 'none',
+                                    textShadow: isSelected ? solidStyle.textShadow : 'none',
                                     transition: 'all 0.2s ease',
                                   }}
                                 >
@@ -3538,8 +3558,9 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                     width: '8px',
                                     height: '8px',
                                     borderRadius: '50%',
-                                    backgroundColor: isSelected ? '#ffffff' : cls.color,
-                                    boxShadow: `0 0 6px ${cls.color}`,
+                                    backgroundColor: isSelected ? solidStyle.color : cls.color,
+                                    border: darkCls && !isSelected ? '1px solid rgba(255,255,255,0.55)' : 'none',
+                                    boxShadow: darkCls ? 'none' : `0 0 6px ${cls.color}`,
                                   }} />
                                   <span>{cls.name}</span>
                                   <span style={{ 
@@ -3724,11 +3745,9 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                                   style={{ 
                                                     padding: '0.15rem 0.55rem', 
                                                     borderRadius: '12px', 
-                                                    background: `${badgeColor}22`, 
-                                                    color: badgeColor, 
                                                     fontSize: '0.78rem', 
                                                     fontWeight: 'bold', 
-                                                    border: `1px solid ${badgeColor}55` 
+                                                    ...getClassBadgeStyle(badgeColor, 'soft')
                                                   }}
                                                 >
                                                   {displayClsName}
@@ -3926,11 +3945,15 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                         <div>
                           <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Turmas Alvo (Deixe vazio para todas)</label>
                           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', padding: '0.5rem', background: 'rgba(0,0,0,0.2)', borderRadius: '8px', border: '1px solid var(--border-glass)' }}>
-                            {schoolClasses.length === 0 ? <span style={{ color: 'var(--text-secondary)' }}>Nenhuma turma cadastrada</span> : schoolClasses.map(cls => (
+                            {schoolClasses.length === 0 ? <span style={{ color: 'var(--text-secondary)' }}>Nenhuma turma cadastrada</span> : schoolClasses.map(cls => {
+                              const isTarget = questTargetClasses.includes(cls.name);
+                              const solidStyle = getClassBadgeStyle(cls.color, 'solid');
+                              const darkCls = isVeryDarkColor(cls.color);
+                              return (
                               <button
                                 key={cls.id}
                                 onClick={() => {
-                                  if (questTargetClasses.includes(cls.name)) {
+                                  if (isTarget) {
                                     setQuestTargetClasses(questTargetClasses.filter(c => c !== cls.name));
                                   } else {
                                     setQuestTargetClasses([...questTargetClasses, cls.name]);
@@ -3939,9 +3962,9 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                 style={{
                                   padding: '0.5rem 1rem',
                                   borderRadius: '20px',
-                                  border: `1px solid ${cls.color}`,
-                                  background: questTargetClasses.includes(cls.name) ? cls.color : 'var(--btn-bg)',
-                                  color: questTargetClasses.includes(cls.name)  ? 'var(--text-on-gold, #000000)' : 'var(--text-primary)',
+                                  border: isTarget ? solidStyle.border : (darkCls ? '1px solid rgba(255,255,255,0.35)' : `1px solid ${cls.color}`),
+                                  background: isTarget ? solidStyle.background : 'var(--btn-bg)',
+                                  color: isTarget ? solidStyle.color : 'var(--text-primary)',
                                   cursor: 'pointer',
                                   fontWeight: 'bold',
                                   fontSize: '0.9rem'
@@ -3949,7 +3972,8 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                               >
                                 {cls.name}
                               </button>
-                            ))}
+                              );
+                            })}
                           </div>
                         </div>
                       </div>
@@ -4155,10 +4179,15 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                 {schoolClasses.length === 0 ? (
                   <p style={{ color: 'var(--text-secondary)' }}>Nenhuma turma criada.</p>
                 ) : (
-                  schoolClasses.map(cls => (
-                    <div key={cls.id} className="glass-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1.5rem', borderLeft: `4px solid ${cls.color}` }}>
+                  schoolClasses.map(cls => {
+                    const darkCls = isVeryDarkColor(cls.color);
+                    return (
+                    <div key={cls.id} className="glass-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1.5rem', borderLeft: `4px solid ${darkCls ? 'rgba(255,255,255,0.45)' : cls.color}` }}>
                       <h4 style={{ fontSize: '1.2rem', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <BookOpen size={20} color={cls.color} /> {cls.name}
+                        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '30px', height: '30px', borderRadius: '8px', background: darkCls ? cls.color : 'transparent', border: darkCls ? '1px solid rgba(255,255,255,0.38)' : 'none' }}>
+                          <BookOpen size={20} color={darkCls ? '#ffffff' : cls.color} />
+                        </span>
+                        {cls.name}
                       </h4>
                       <div style={{ display: 'flex', gap: '0.5rem' }}>
                         <button onClick={() => { setEditingClassId(cls.id); setEditClassName(cls.name); setEditClassCode(cls.code || ''); setEditClassColor(cls.color); setIsClassModalOpen(true); }} style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', padding: '0.5rem' }} title="Editar Turma">
@@ -4169,7 +4198,8 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                         </button>
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
