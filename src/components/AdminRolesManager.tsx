@@ -1,9 +1,27 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
 import { useDialog } from '../contexts/DialogContext';
-import { Plus, Edit2, Trash2, ShieldCheck, Globe, Building2, Save, X, UserCheck } from 'lucide-react';
-import { AREAS, ensureStandardRoles, fetchRoles, saveRole, deleteRole, fetchUserRoles, assignRoleToUser, removeRoleFromUser, type RoleDef, type PermAction } from '../lib/permissions';
+import { Plus, Edit2, Trash2, ShieldCheck, Globe, Building2, Save, X, UserCheck, Lock } from 'lucide-react';
+import {
+  AREAS,
+  ensureStandardRoles,
+  fetchRoles,
+  saveRole,
+  deleteRole,
+  fetchUserRoles,
+  assignRoleToUser,
+  removeRoleFromUser,
+  usePermissions,
+  getActorHierarchyLevel,
+  getRoleHierarchyLevel,
+  canManageTargetRole,
+  canAssignTargetRole,
+  getMinLevelToGrantArea,
+  type RoleDef,
+  type PermAction,
+} from '../lib/permissions';
 
 const ACTIONS: { key: keyof PermAction; label: string }[] = [
   { key: 'view', label: 'Ver' },
@@ -13,11 +31,23 @@ const ACTIONS: { key: keyof PermAction; label: string }[] = [
 ];
 
 export default function AdminRolesManager() {
+  const { userData } = useAuth();
   const { tenantId, isSuperAdmin } = useTenant();
   const { showAlert, showConfirm } = useDialog();
+  const { can, roleIds: actorRoleIds } = usePermissions();
   const [roles, setRoles] = useState<RoleDef[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const actorAssignedRoles = roles.filter(r => actorRoleIds.includes(r.id));
+  const actorLevel = getActorHierarchyLevel(userData?.role, isSuperAdmin, actorAssignedRoles);
+
+  const canGrantPermission = (areaKey: string, action: keyof PermAction): boolean => {
+    if (isSuperAdmin) return true;
+    const minLvl = getMinLevelToGrantArea(areaKey);
+    if (actorLevel < minLvl) return false;
+    return can(areaKey, action);
+  };
 
   const [showEdit, setShowEdit] = useState(false);
   const [editingRole, setEditingRole] = useState<RoleDef | null>(null);
@@ -60,6 +90,10 @@ export default function AdminRolesManager() {
   };
 
   const openEdit = (role: RoleDef) => {
+    if (!canManageTargetRole(actorLevel, role, isSuperAdmin)) {
+      showAlert('Acesso Restrito', `Você não tem nível hierárquico para editar a função "${role.name}".`);
+      return;
+    }
     setEditingRole(role);
     setRoleName(role.name);
     setRoleDesc(role.description || '');
@@ -71,6 +105,24 @@ export default function AdminRolesManager() {
 
   const handleSave = async () => {
     if (!roleName.trim()) { showAlert('Erro', 'Informe o nome da função.'); return; }
+    if (editingRole && !canManageTargetRole(actorLevel, editingRole, isSuperAdmin)) {
+      showAlert('Acesso Restrito', 'Você não tem permissão para editar esta função.');
+      return;
+    }
+    // Impede escalação de privilégio: mantém apenas permissões que o usuário atual pode conceder
+    // (preservando eventuais permissões já existentes em áreas restritas caso esteja apenas editando outra área)
+    const sanitizedMatrix: Record<string, PermAction> = {};
+    AREAS.forEach(a => {
+      const requested = matrix[a.key] || { view: false, create: false, update: false, delete: false };
+      const existing = editingRole?.permissions?.[a.key] || { view: false, create: false, update: false, delete: false };
+      sanitizedMatrix[a.key] = {
+        view: canGrantPermission(a.key, 'view') ? requested.view : existing.view,
+        create: canGrantPermission(a.key, 'create') ? requested.create : existing.create,
+        update: canGrantPermission(a.key, 'update') ? requested.update : existing.update,
+        delete: canGrantPermission(a.key, 'delete') ? requested.delete : existing.delete,
+      };
+    });
+
     const id = editingRole?.id || `role_custom_${Date.now()}`;
     const ok = await saveRole({
       id,
@@ -78,7 +130,7 @@ export default function AdminRolesManager() {
       description: roleDesc,
       tenant_id: tenantId || null,
       is_system: editingRole?.is_system || false,
-      permissions: matrix
+      permissions: sanitizedMatrix
     }, isSuperAdmin);
     if (ok) {
       showAlert('Sucesso', `Função "${roleName.trim()}" salva!`);
@@ -91,6 +143,10 @@ export default function AdminRolesManager() {
 
   const handleDelete = async (role: RoleDef) => {
     if (role.is_system) { showAlert('Erro', 'Funções padrão não podem ser excluídas.'); return; }
+    if (!canManageTargetRole(actorLevel, role, isSuperAdmin)) {
+      showAlert('Acesso Restrito', `Você não tem nível hierárquico para excluir "${role.name}".`);
+      return;
+    }
     const ok = await showConfirm('Excluir função?', `Excluir "${role.name}"? Os usuários vinculados perderão essas permissões.`);
     if (!ok) return;
     await deleteRole(role.id);
@@ -108,6 +164,15 @@ export default function AdminRolesManager() {
 
   const handleToggleAssignment = async (roleId: string, checked: boolean) => {
     if (!selectedUser) return;
+    const targetRole = roles.find(r => r.id === roleId);
+    if (targetRole && !canAssignTargetRole(actorLevel, targetRole, isSuperAdmin)) {
+      showAlert('Acesso Restrito', `Apenas usuários de nível maior podem atribuir/remover a função "${targetRole.name}".`);
+      return;
+    }
+    if (!isSuperAdmin && selectedUser === userData?.uid) {
+      showAlert('Acesso Restrito', 'Você não pode alterar suas próprias funções.');
+      return;
+    }
     const ok = checked
       ? await assignRoleToUser(selectedUser, roleId, tenantId)
       : await removeRoleFromUser(selectedUser, roleId, tenantId);
@@ -140,22 +205,35 @@ export default function AdminRolesManager() {
         <>
           {/* Lista de funções */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '0.75rem' }}>
-            {roles.map(role => (
+            {roles.map(role => {
+              const canManage = canManageTargetRole(actorLevel, role, isSuperAdmin);
+              const rLevel = getRoleHierarchyLevel(role);
+              return (
               <div key={role.id} style={{ background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-glass)', borderRadius: '10px', padding: '1rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem', flexWrap: 'wrap' }}>
                   {role.tenant_id ? <Building2 size={16} color="#10b981" /> : <Globe size={16} color="var(--text-secondary)" />}
                   <strong style={{ color: 'var(--text-primary)' }}>{role.name}</strong>
                   {role.is_system && <span style={{ fontSize: '0.65rem', background: 'rgba(139,92,246,0.2)', color: '#a78bfa', padding: '0.1rem 0.4rem', borderRadius: '8px' }}>Padrão</span>}
+                  <span style={{ fontSize: '0.65rem', background: 'rgba(148,163,184,0.15)', color: 'var(--text-secondary)', padding: '0.1rem 0.4rem', borderRadius: '8px', marginLeft: 'auto' }}>Nível {rLevel}</span>
                 </div>
                 {role.description && <p style={{ margin: '0 0 0.75rem 0', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>{role.description}</p>}
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <button onClick={() => openEdit(role)} style={{ padding: '0.35rem 0.6rem', background: 'rgba(59,130,246,0.2)', color: '#60a5fa', border: '1px solid rgba(59,130,246,0.3)', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.8rem' }}><Edit2 size={13} /> Editar</button>
-                  {!role.is_system && (
-                    <button onClick={() => handleDelete(role)} style={{ padding: '0.35rem 0.6rem', background: 'rgba(239,68,68,0.2)', color: '#f87171', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.8rem' }}><Trash2 size={13} /> Excluir</button>
+                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                  {canManage ? (
+                    <>
+                      <button onClick={() => openEdit(role)} style={{ padding: '0.35rem 0.6rem', background: 'rgba(59,130,246,0.2)', color: '#60a5fa', border: '1px solid rgba(59,130,246,0.3)', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.8rem' }}><Edit2 size={13} /> Editar</button>
+                      {!role.is_system && (
+                        <button onClick={() => handleDelete(role)} style={{ padding: '0.35rem 0.6rem', background: 'rgba(239,68,68,0.2)', color: '#f87171', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.8rem' }}><Trash2 size={13} /> Excluir</button>
+                      )}
+                    </>
+                  ) : (
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.3rem 0.5rem', borderRadius: '6px', background: 'rgba(148,163,184,0.1)', border: '1px solid var(--border-glass)' }}>
+                      <Lock size={12} /> {rLevel >= 80 ? 'Edição restrita ao Superadmin' : 'Nível igual ou superior ao seu'}
+                    </span>
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Atribuição de funções a usuários */}
@@ -169,7 +247,9 @@ export default function AdminRolesManager() {
               style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', marginBottom: '0.75rem' }}
             >
               <option value="">Selecione um usuário...</option>
-              {users.map(u => (
+              {users
+                .filter(u => isSuperAdmin || (u.id !== userData?.uid && getActorHierarchyLevel(u.role, false) < actorLevel))
+                .map(u => (
                 <option key={u.id} value={u.id}>{u.name} ({u.role})</option>
               ))}
             </select>
@@ -177,10 +257,30 @@ export default function AdminRolesManager() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                 {roles.map(role => {
                   const checked = !!userRolesMap[role.id];
+                  const canAssign = canAssignTargetRole(actorLevel, role, isSuperAdmin);
                   return (
-                    <label key={role.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.9rem', color: 'var(--text-primary)' }}>
-                      <input type="checkbox" checked={checked} onChange={e => handleToggleAssignment(role.id, e.target.checked)} style={{ accentColor: 'var(--gold-primary)', width: '18px', height: '18px' }} />
-                      {role.name}
+                    <label
+                      key={role.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        cursor: canAssign ? 'pointer' : 'not-allowed',
+                        fontSize: '0.9rem',
+                        color: canAssign ? 'var(--text-primary)' : 'var(--text-secondary)',
+                        opacity: canAssign ? 1 : 0.6,
+                      }}
+                      title={canAssign ? '' : 'Apenas níveis hierárquicos maiores podem atribuir esta função'}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!canAssign}
+                        onChange={e => handleToggleAssignment(role.id, e.target.checked)}
+                        style={{ accentColor: 'var(--gold-primary)', width: '18px', height: '18px' }}
+                      />
+                      <span>{role.name}</span>
+                      {!canAssign && <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>(Requer nível maior)</span>}
                     </label>
                   );
                 })}
@@ -226,16 +326,27 @@ export default function AdminRolesManager() {
                       <td style={{ padding: '0.4rem 0.5rem', color: 'var(--text-primary)' }}>{area.label}</td>
                       {ACTIONS.map(a => {
                         const cur = matrix[area.key]?.[a.key] || false;
+                        const minLvl = getMinLevelToGrantArea(area.key);
+                        const canGrant = canGrantPermission(area.key, a.key);
+                        const lockTip = !canGrant
+                          ? (actorLevel < minLvl
+                              ? (minLvl >= 100 ? 'Direito restrito ao Superadmin' : `Requer nível ${minLvl}+ para atribuir`)
+                              : 'Você não possui esta permissão para delegar')
+                          : '';
                         return (
-                          <td key={a.key} style={{ padding: '0.4rem', textAlign: 'center' }}>
+                          <td key={a.key} style={{ padding: '0.4rem', textAlign: 'center' }} title={lockTip}>
                             <input
                               type="checkbox"
                               checked={cur}
-                              onChange={e => setMatrix(prev => ({
-                                ...prev,
-                                [area.key]: { ...(prev[area.key] || { view: false, create: false, update: false, delete: false }), [a.key]: e.target.checked }
-                              }))}
-                              style={{ accentColor: 'var(--gold-primary)', width: '18px', height: '18px' }}
+                              disabled={!canGrant}
+                              onChange={e => {
+                                if (!canGrant) return;
+                                setMatrix(prev => ({
+                                  ...prev,
+                                  [area.key]: { ...(prev[area.key] || { view: false, create: false, update: false, delete: false }), [a.key]: e.target.checked }
+                                }));
+                              }}
+                              style={{ accentColor: 'var(--gold-primary)', width: '18px', height: '18px', cursor: canGrant ? 'pointer' : 'not-allowed', opacity: canGrant ? 1 : 0.4 }}
                             />
                           </td>
                         );

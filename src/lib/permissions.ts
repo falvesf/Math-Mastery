@@ -102,6 +102,59 @@ const STANDARD_ROLE_NAMES: Record<string, string> = {
 
 export const STANDARD_ROLE_NAMES_SET = new Set(['Administrador', 'Coordenador', 'Professor', 'Aluno']);
 
+/** Nível hierárquico de uma função (Superadmin = 100). */
+export function getRoleHierarchyLevel(role: Pick<RoleDef, 'name' | 'is_system'>): number {
+  const n = (role.name || '').trim();
+  if (role.is_system) {
+    if (n === 'Administrador') return 80;
+    if (n === 'Coordenador') return 60;
+    if (n === 'Professor') return 40;
+    if (n === 'Aluno') return 10;
+    return 30;
+  }
+  // Funções customizadas são menores que as funções padrão de equipe por padrão
+  return 20;
+}
+
+/** Nível hierárquico do usuário atual. */
+export function getActorHierarchyLevel(
+  baseRole?: string | null,
+  isSuperAdmin?: boolean,
+  assignedRoles: RoleDef[] = []
+): number {
+  if (isSuperAdmin || baseRole === 'superadmin') return 100;
+  let baseLevel = 10;
+  if (baseRole === 'admin') baseLevel = 80;
+  else if (baseRole === 'coordinator') baseLevel = 60;
+  else if (baseRole === 'teacher') baseLevel = 40;
+
+  // Se o usuário recebeu uma função padrão maior, considera o maior nível; funções customizadas ficam em 20
+  for (const r of assignedRoles) {
+    const lvl = getRoleHierarchyLevel(r);
+    if (lvl > baseLevel) baseLevel = lvl;
+  }
+  return baseLevel;
+}
+
+/** Nível mínimo necessário para poder delegar/atribuir permissões de uma área. */
+export function getMinLevelToGrantArea(areaKey: string): number {
+  if (areaKey === 'tenants') return 100; // Apenas Superadmin
+  if (areaKey === 'roles' || areaKey === 'rollover') return 80; // Admin ou Superadmin
+  if (['economy', 'ranks', 'gala', 'users', 'approvals', 'pre_authorized', 'config'].includes(areaKey)) return 60; // Coordenador+
+  return 20;
+}
+
+export function canManageTargetRole(actorLevel: number, targetRole: RoleDef, isSuperAdmin: boolean): boolean {
+  if (isSuperAdmin) return true;
+  // Só pode editar/excluir funções de nível estritamente menor que o seu
+  return getRoleHierarchyLevel(targetRole) < actorLevel;
+}
+
+export function canAssignTargetRole(actorLevel: number, targetRole: RoleDef, isSuperAdmin: boolean): boolean {
+  if (isSuperAdmin) return true;
+  return getRoleHierarchyLevel(targetRole) < actorLevel;
+}
+
 /** Rótulo do painel pela função base (quando não há função de hierarquia). */
 export function baseRolePanelLabel(role?: string): string {
   switch (role) {
