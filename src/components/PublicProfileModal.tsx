@@ -64,11 +64,29 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
 
   // Função de hierarquia (customizada) — badge discreto, ex: Designer
   useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
     if (!isOpen || !user.uid) { setCustomRoleName(''); return; }
     let active = true;
     getCustomRoleName(user.uid, tenantId).then(name => { if (active) setCustomRoleName(name); });
     return () => { active = false; };
   }, [isOpen, user.uid, tenantId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || !user.uid) {
@@ -337,7 +355,8 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(5px)', padding: '1rem' }}
+      onWheel={(e) => e.stopPropagation()}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(5px)', padding: '1rem', overscrollBehavior: 'contain' }}
     >
       <div 
         className="glass-panel" 
@@ -349,7 +368,8 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
           padding: '0',
           display: 'flex',
           flexDirection: 'column',
-          overflow: 'hidden'
+          overflow: 'hidden',
+          overscrollBehavior: 'contain'
         }}
       >
         <button 
@@ -552,7 +572,7 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
                             Por Tipo de Missão / Jogo
                           </div>
 
-                          <div style={{ overflowY: 'auto', paddingRight: '0.35rem', display: 'flex', flexDirection: 'column', gap: '0.55rem', flex: 1 }}>
+                          <div style={{ overflowY: 'auto', overscrollBehavior: 'contain', paddingRight: '0.35rem', display: 'flex', flexDirection: 'column', gap: '0.55rem', flex: 1, minHeight: 0 }}>
                             {modeStats.map(m => (
                               <div
                                 key={m.key}
@@ -600,7 +620,7 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
                         Atributos Totais (Pontos + Itens)
                       </div>
 
-                      <div style={{ overflowY: 'auto', paddingRight: '0.35rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: '0.4rem', flex: 1, alignContent: 'start' }}>
+                      <div style={{ overflowY: 'auto', overscrollBehavior: 'contain', paddingRight: '0.35rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: '0.4rem', flex: 1, minHeight: 0, alignContent: 'start' }}>
                         {(Object.keys(ATTRIBUTE_LABELS) as AttributeType[])
                           .filter((k) => k !== 'attack' && k !== 'defense' && k !== 'none')
                           .map((k) => {
