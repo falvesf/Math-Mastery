@@ -628,6 +628,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
             itemTitle: itemData.itemTitle || storeItemData.title || 'Equipamento',
             itemImageUrl: itemData.itemImageUrl || storeItemData.imageUrl || '',
             itemType: 'equippable',
+            rarity: storeItemData.rarity || itemData.rarity || 'common',
             avatarPart: itemData.avatarPart || storeItemData.avatarPart,
             isTransmutable: !!isTransmutable,
             isTransmuted: !!isTransmuted,
@@ -2251,12 +2252,15 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
 
                   {/* Slot 1 – Item a transmutar (+9) */}
+                  {(() => {
+                    const sourceRarityColor = selectedTransmuteItem ? (RARITY_COLORS[selectedTransmuteItem.rarity || 'common'] || 'var(--gold-primary)') : 'var(--border-glass)';
+                    return (
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.4rem' }}>
                     <div 
                       onMouseEnter={() => selectedTransmuteItem && setHoveredTooltipItem(selectedTransmuteItem)}
                       onMouseMove={(e) => setTooltipMousePos({ x: e.clientX, y: e.clientY })}
                       onMouseLeave={() => setHoveredTooltipItem(null)}
-                      style={{ width: '90px', height: '90px', background: 'var(--bg-card)', border: `2px solid ${selectedTransmuteItem ? 'var(--gold-primary)' : 'var(--border-glass)'}`, borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative', boxShadow: selectedTransmuteItem ? '0 0 16px rgba(255,215,0,0.4)' : 'none', cursor: selectedTransmuteItem ? 'pointer' : 'default' }}
+                      style={{ width: '90px', height: '90px', background: selectedTransmuteItem ? `${sourceRarityColor}20` : 'var(--bg-card)', border: `2px solid ${sourceRarityColor}`, borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative', boxShadow: selectedTransmuteItem ? `0 0 16px ${sourceRarityColor}66` : 'none', cursor: selectedTransmuteItem ? 'pointer' : 'default' }}
                     >
                       {selectedTransmuteItem ? (
                         <>
@@ -2273,6 +2277,8 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                     </div>
                     <span style={{ color: 'var(--text-secondary)', fontSize: '0.7rem', fontWeight: 'bold' }}>ITEM +9</span>
                   </div>
+                    );
+                  })()}
 
                   <span style={{ color: '#8b5cf6', fontSize: '1.5rem', fontWeight: 'bold' }}>+</span>
 
