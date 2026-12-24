@@ -1312,6 +1312,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
           imageUrl: itemData.imageUrl || '',
           gameImage2dUrl: itemData.gameImage2dUrl || '',
           itemType: itemData.type || 'consumable',
+          rarity: itemData.rarity || currentData?.rarity || 'common',
           gameEffect: itemData.gameEffect || 'none',
           gameModelUrl: itemData.gameModelUrl || '',
           modelTextureUrl: itemData.modelTextureUrl || '',

@@ -10,7 +10,7 @@ import { supabase } from '../lib/supabase';
 // @ts-ignore
 import { X, Hammer, ShieldAlert, Sparkles, Coins, Lock, CheckCircle2, AlertTriangle, ArrowRight, ChevronUp, ChevronDown, Layers, Package } from 'lucide-react';
 import CachedImage from './CachedImage';
-import ItemTooltip from './ItemTooltip';
+import ItemTooltip, { RARITY_COLORS } from './ItemTooltip';
 // @ts-ignore
 import { useTenant } from '../contexts/TenantContext';
 // @ts-ignore
@@ -491,7 +491,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
           avatarPart: d.avatarPart || s.avatar_part || null,
           baseAttributeType: d.baseAttributeType || 'none',
           baseAttributeValue: Number(d.baseAttributeValue) || 0,
-          rarity: d.rarity || s.rarity || 'common',
+          rarity: s.rarity || d.rarity || 'common',
           gameEffect: d.gameEffect || 'none',
           damageEffect: d.damageEffect || 'none',
           damageEffectMin: d.damageEffectMin,
@@ -2315,6 +2315,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                   {(() => {
                     const resultId = selectedTransmuteItem?.transmuteConfig?.resultItemId;
                     const resultItemInfo = resultId ? materialCatalog[resultId] : null;
+                    const resultRarityColor = resultItemInfo ? (RARITY_COLORS[resultItemInfo.rarity || 'common'] || '#a855f7') : '#555';
                     return (
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.4rem' }}>
                         <div 
@@ -2331,16 +2332,16 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                           }}
                           onMouseMove={(e) => setTooltipMousePos({ x: e.clientX, y: e.clientY })}
                           onMouseLeave={() => setHoveredTooltipItem(null)}
-                          style={{ width: '90px', height: '90px', background: 'rgba(139,92,246,0.15)', border: `2px solid ${resultItemInfo ? '#a855f7' : '#555'}`, borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative', boxShadow: resultItemInfo ? '0 0 16px rgba(168,85,247,0.4)' : 'none', cursor: resultItemInfo ? 'pointer' : 'default' }}
+                          style={{ width: '90px', height: '90px', background: resultItemInfo ? `${resultRarityColor}24` : 'rgba(139,92,246,0.15)', border: `2px solid ${resultRarityColor}`, borderRadius: '12px', display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative', boxShadow: resultItemInfo ? `0 0 16px ${resultRarityColor}66` : 'none', cursor: resultItemInfo ? 'pointer' : 'default' }}
                         >
                           {resultItemInfo ? (
                             <>
                               {resultItemInfo.imageUrl ? (
                                 <img src={resultItemInfo.imageUrl} alt={resultItemInfo.title} style={{ width: '70px', height: '70px', objectFit: 'contain' }} />
                               ) : (
-                                <Sparkles size={36} color="#c084fc" />
+                                <Sparkles size={36} color={resultRarityColor} />
                               )}
-                              <div style={{ position: 'absolute', bottom: '-6px', background: 'rgba(168,85,247,0.95)', color: 'white', fontSize: '0.6rem', fontWeight: 'bold', padding: '1px 6px', borderRadius: '4px' }}>
+                              <div style={{ position: 'absolute', bottom: '-6px', background: resultRarityColor, color: 'white', fontSize: '0.6rem', fontWeight: 'bold', padding: '1px 6px', borderRadius: '4px' }}>
                                 Transmutado
                               </div>
                             </>
@@ -2351,7 +2352,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                             </div>
                           )}
                         </div>
-                        <span style={{ color: resultItemInfo ? '#c084fc' : '#aaa', fontSize: '0.7rem', fontWeight: 'bold', maxWidth: '100px', textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span style={{ color: resultItemInfo ? resultRarityColor : '#aaa', fontSize: '0.7rem', fontWeight: 'bold', maxWidth: '100px', textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {resultItemInfo ? resultItemInfo.title : 'TRANSMUTADO'}
                         </span>
                       </div>
