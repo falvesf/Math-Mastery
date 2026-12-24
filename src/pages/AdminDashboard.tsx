@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { ShieldAlert, Users, BookOpen, Settings, LogOut, ArrowLeft, Plus, Star, X, GraduationCap, History, Trash2, Edit2, Medal, Swords, Save, Image as ImageIcon, Search, Store, RefreshCw, Box, Package, Play, UserCheck, Menu, CircleDollarSign, ChevronDown, MessageCircle, Gift, Filter, Eye, EyeOff, ShieldCheck, KeyRound, UserPlus, Copy, RefreshCcw, Volume2, Database, FileSpreadsheet, Map as MapIcon, Trophy, CalendarClock } from 'lucide-react';
+import { ShieldAlert, Users, BookOpen, Settings, LogOut, ArrowLeft, ArrowLeftRight, Plus, Star, X, GraduationCap, History, Trash2, Edit2, Medal, Swords, Save, Image as ImageIcon, Search, Store, RefreshCw, Box, Package, Play, UserCheck, Menu, CircleDollarSign, ChevronDown, MessageCircle, Gift, Filter, Eye, EyeOff, ShieldCheck, KeyRound, UserPlus, Copy, RefreshCcw, Volume2, Database, FileSpreadsheet, Map as MapIcon, Trophy, CalendarClock } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth, mapUserToClient, type UserData } from '../contexts/AuthContext';
 import { useTenant, type Tenant } from '../contexts/TenantContext';
@@ -8,7 +8,7 @@ import { sessionCache } from '../lib/sessionCache';
 import { GAME_MODES, resolveMissionGameMode, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
 import { getRankForXp } from '../lib/ranks';
 import { DEFAULT_EVALUATIONS, type EvaluationType } from '../lib/evaluations';
-import { resolveClassEntry, resolveClassName, healOrphanStudentClassesInDb, getClassBadgeStyle, isVeryDarkColor } from '../lib/classResolution';
+import { resolveClassEntry, resolveClassName, healOrphanStudentClassesInDb, getClassBadgeStyle, isVeryDarkColor, getNextClassVariation } from '../lib/classResolution';
 import ImageGalleryModal from '../components/ImageGalleryModal';
 import DirectUploadButton from '../components/DirectUploadButton';
 import AdminStoreManager from '../components/AdminStoreManager';
@@ -3372,25 +3372,52 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                               </div>
                             </div>
                           </div>
-                          <div className="user-action-btns" style={{ display: 'flex', gap: '0.35rem', flexShrink: 0, flexWrap: 'nowrap' }}>
+                          <div className="user-action-btns" style={{ display: 'flex', gap: '0.28rem', flexShrink: 0, flexWrap: 'nowrap', alignItems: 'center' }}>
+                            {!(student as any).isPreAuthorizedOnly && student.role === 'student' && canView('users', 'update') && (() => {
+                              const nextCls = getNextClassVariation(resolvedClassName || student.classId, schoolClasses);
+                              if (!nextCls) return null;
+                              return (
+                                <button
+                                  className="login-btn"
+                                  onClick={async () => {
+                                    const prevClass = resolvedClassName || student.classId || '';
+                                    setStudents(prev => prev.map(s => s.uid === student.uid ? { ...s, classId: nextCls.name } : s));
+                                    const { error } = await supabase
+                                      .from('users')
+                                      .update({ class_id: nextCls.name })
+                                      .eq('id', student.uid);
+                                    if (error) {
+                                      setStudents(prev => prev.map(s => s.uid === student.uid ? { ...s, classId: prevClass } : s));
+                                      showToast(`Erro ao trocar turma: ${error.message}`, 'error');
+                                    } else {
+                                      showToast(`${student.characterName || student.name}: ${prevClass} → ${nextCls.name}`, 'success');
+                                    }
+                                  }}
+                                  style={{ padding: '0.35rem', borderColor: nextCls.color && !isVeryDarkColor(nextCls.color) ? nextCls.color : 'rgba(255,255,255,0.35)', color: nextCls.color && !isVeryDarkColor(nextCls.color) ? nextCls.color : 'var(--text-primary)', background: 'rgba(59, 130, 246, 0.1)', flexShrink: 0 }}
+                                  title={`Alternar turma rapidamente: ${resolvedClassName || student.classId} → ${nextCls.name}`}
+                                >
+                                  <ArrowLeftRight size={15} />
+                                </button>
+                              );
+                            })()}
                             {!(student as any).isPreAuthorizedOnly && student.uid !== userData?.uid && (student.role !== 'admin' || isSuperAdmin) && canView('users', 'update') && (
                               <button 
                                 className="login-btn" 
                                 onClick={() => openEditModal(student)}
-                                style={{ padding: '0.4rem', background: 'var(--btn-bg)', borderColor: 'transparent', flexShrink: 0 }}
+                                style={{ padding: '0.35rem', background: 'var(--btn-bg)', borderColor: 'transparent', flexShrink: 0 }}
                                 title="Editar/Promover Usuário"
                               >
-                                <Edit2 size={16} />
+                                <Edit2 size={15} />
                               </button>
                             )}
                             {student.role === 'student' && canView('users', 'update') && (
                               <button 
                                 className="login-btn" 
                                 onClick={() => { setModalMode('add'); setXpMode('grade'); setSelectedStudent(student); }}
-                                style={{ padding: '0.4rem', borderColor: 'var(--gold-primary)', color: 'var(--gold-primary)', background: 'rgba(251, 191, 36, 0.1)', flexShrink: 0 }}
+                                style={{ padding: '0.35rem', borderColor: 'var(--gold-primary)', color: 'var(--gold-primary)', background: 'rgba(251, 191, 36, 0.1)', flexShrink: 0 }}
                                 title="Gerenciar ganhos"
                               >
-                                <Star size={16} />
+                                <Star size={15} />
                               </button>
                             )}
                             {!(student as any).isPreAuthorizedOnly && ((userData?.role === 'admin' || isSuperAdmin) || ((userData?.role === 'teacher' || userData?.role === 'coordinator') && (student.role === 'student' || student.role === 'pending_student'))) && student.uid !== userData?.uid && (
@@ -3402,20 +3429,20 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                     navigate('/dashboard');
                                   }
                                 }}
-                                style={{ padding: '0.4rem', borderColor: 'var(--accent-green)', color: 'var(--accent-green)', background: 'rgba(16, 185, 129, 0.1)', flexShrink: 0 }}
+                                style={{ padding: '0.35rem', borderColor: 'var(--accent-green)', color: 'var(--accent-green)', background: 'rgba(16, 185, 129, 0.1)', flexShrink: 0 }}
                                 title="Logar como este usuário (verificar/suporte)"
                               >
-                                <UserCheck size={16} />
+                                <UserCheck size={15} />
                               </button>
                             )}
                             {!(student as any).isPreAuthorizedOnly && student.uid !== userData?.uid && (student.role !== 'admin' || isSuperAdmin) && canView('users', 'delete') && (
                               <button 
                                 className="login-btn" 
                                 onClick={() => setDeletingStudent(student)}
-                                style={{ padding: '0.4rem', background: 'rgba(239, 68, 68, 0.1)', color: 'var(--accent-red)', borderColor: 'transparent', flexShrink: 0 }}
+                                style={{ padding: '0.35rem', background: 'rgba(239, 68, 68, 0.1)', color: 'var(--accent-red)', borderColor: 'transparent', flexShrink: 0 }}
                                 title="Excluir Usuário"
                               >
-                                <Trash2 size={18} />
+                                <Trash2 size={15} />
                               </button>
                             )}
                           </div>

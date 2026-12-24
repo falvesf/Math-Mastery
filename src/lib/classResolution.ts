@@ -170,3 +170,39 @@ export function getClassBadgeStyle(color?: string | null, variant: 'solid' | 'so
   };
 }
 
+function getSeriesBaseKey(className: string | null | undefined): string | null {
+  const norm = normalizeClassLabel(className);
+  if (!norm || !/\d/.test(norm)) return null;
+  // Remove sufixo de variação (ex.: "6º ano a" -> "6º ano", "1º em b" -> "1º em", "7º ano - c" -> "7º ano")
+  const stripped = norm.replace(/^(.*\d+(?:º|ª|o|a)?(?:\s+(?:ano|serie|série|em|medio|médio))?)\s*(?:[-–]\s*|\s+)[a-z]$/i, '$1').trim();
+  return stripped || norm;
+}
+
+/**
+ * Retorna a próxima turma dentro da mesma série (ex.: 6º ano A -> 6º ano B -> 6º ano C -> 6º ano A).
+ * Retorna `null` se a série não tiver outras variações cadastradas.
+ */
+export function getNextClassVariation<T extends SimpleClassInfo>(
+  currentClassName: string | null | undefined,
+  classes: T[]
+): T | null {
+  if (!currentClassName || !classes || classes.length < 2) return null;
+  const currentEntry = resolveClassEntry(currentClassName, classes);
+  if (!currentEntry) return null;
+
+  const baseKey = getSeriesBaseKey(currentEntry.name);
+  if (!baseKey) return null;
+
+  const siblings = classes
+    .filter(c => getSeriesBaseKey(c.name) === baseKey)
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+
+  if (siblings.length < 2) return null;
+
+  const idx = siblings.findIndex(c => normalizeClassLabel(c.name) === normalizeClassLabel(currentEntry.name));
+  if (idx === -1) return null;
+
+  return siblings[(idx + 1) % siblings.length];
+}
+
+

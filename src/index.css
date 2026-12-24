@@ -2482,14 +2482,15 @@ option {
     width: 100% !important;
     justify-content: flex-end !important;
     border-top: 1px solid rgba(255, 255, 255, 0.07) !important;
-    padding-top: 0.6rem !important;
-    gap: 0.5rem !important;
+    padding-top: 0.55rem !important;
+    gap: 0.35rem !important;
+    flex-wrap: nowrap !important;
   }
 
   .admin-student-card .user-action-btns button {
-    padding: 0.45rem 0.65rem !important;
-    min-height: 36px !important;
-    min-width: 36px !important;
+    padding: 0.35rem 0.48rem !important;
+    min-height: 32px !important;
+    min-width: 32px !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -2497,8 +2498,8 @@ option {
   }
 
   .admin-student-card .user-action-btns button svg {
-    width: 16px !important;
-    height: 16px !important;
+    width: 15px !important;
+    height: 15px !important;
   }
 
   .quest-card {
