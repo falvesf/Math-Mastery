@@ -602,7 +602,7 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
 
                       <div style={{ overflowY: 'auto', paddingRight: '0.35rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: '0.4rem', flex: 1, alignContent: 'start' }}>
                         {(Object.keys(ATTRIBUTE_LABELS) as AttributeType[])
-                          .filter((k) => k !== 'attack' && k !== 'defense')
+                          .filter((k) => k !== 'attack' && k !== 'defense' && k !== 'none')
                           .map((k) => {
                             const info = ATTRIBUTE_LABELS[k];
                             const val = Number((stats as any)[k] || 0);
