@@ -44,9 +44,21 @@ export default function AdminYearRolloverManager({
     [schoolClasses]
   );
 
+  const orphanClassNames = useMemo(() => {
+    const known = new Set(sortedClasses.map(c => c.name.trim().toLowerCase()));
+    const orphans = new Set<string>();
+    students.forEach(s => {
+      if (s.role !== 'student') return;
+      const cid = (s.classId || '').trim();
+      if (!cid || cid === 'Ex-alunos' || cid === 'Sem Turma') return;
+      if (!known.has(cid.toLowerCase())) orphans.add(cid);
+    });
+    return Array.from(orphans).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true, sensitivity: 'base' }));
+  }, [students, sortedClasses]);
+
   useEffect(() => {
-    setPromotions(buildDefaultClassPromotions(sortedClasses));
-  }, [sortedClasses]);
+    setPromotions(buildDefaultClassPromotions(sortedClasses, orphanClassNames));
+  }, [sortedClasses, orphanClassNames]);
 
   useEffect(() => {
     if (!tenantId) return;

@@ -81,7 +81,8 @@ function extractGradeOrder(className: string): number | null {
 }
 
 export function buildDefaultClassPromotions(
-  classes: { id: string; name: string }[]
+  classes: { id: string; name: string }[],
+  orphanClassNames: string[] = []
 ): ClassPromotionMapping[] {
   const sorted = [...classes].sort((a, b) => {
     const ga = extractGradeOrder(a.name) ?? 999;
@@ -94,7 +95,23 @@ export function buildDefaultClassPromotions(
     .map(c => ({ ...c, grade: extractGradeOrder(c.name) }))
     .filter(c => c.grade !== null);
 
-  return sorted.map(cls => {
+  const findTargetForName = (name: string) => {
+    const currentGrade = extractGradeOrder(name);
+    if (currentGrade === null) return null;
+    const nextGradeCandidates = grades
+      .filter(g => (g.grade as number) > currentGrade)
+      .sort((a, b) => (a.grade as number) - (b.grade as number));
+    if (nextGradeCandidates.length === 0) return null;
+    const nextGrade = nextGradeCandidates[0].grade;
+    const sameTrack = nextGradeCandidates.filter(g => g.grade === nextGrade);
+    const letterMatch = name.match(/\b([A-Za-z])$/);
+    const preferred = letterMatch
+      ? sameTrack.find(t => t.name.toUpperCase().endsWith(` ${letterMatch[1].toUpperCase()}`))
+      : null;
+    return preferred || sameTrack[0];
+  };
+
+  const mainMappings: ClassPromotionMapping[] = sorted.map(cls => {
     const currentGrade = extractGradeOrder(cls.name);
     if (currentGrade === null) {
       return {
@@ -104,37 +121,29 @@ export function buildDefaultClassPromotions(
         targetClassName: cls.name,
       };
     }
-
-    const nextGradeCandidates = grades
-      .filter(g => (g.grade as number) > currentGrade)
-      .sort((a, b) => (a.grade as number) - (b.grade as number));
-
-    if (nextGradeCandidates.length === 0) {
-      // Última série da escola (ex: 9º ano) -> fica Sem Turma
-      return {
-        sourceClassId: cls.id,
-        sourceClassName: cls.name,
-        targetClassId: null,
-        targetClassName: null,
-      };
-    }
-
-    const nextGrade = nextGradeCandidates[0].grade;
-    const sameTrack = nextGradeCandidates.filter(g => g.grade === nextGrade);
-    // Se houver "7º ano A" e "6º ano A", tenta manter a mesma letra da turma
-    const letterMatch = cls.name.match(/\b([A-Za-z])$/);
-    const preferred = letterMatch
-      ? sameTrack.find(t => t.name.toUpperCase().endsWith(` ${letterMatch[1].toUpperCase()}`))
-      : null;
-    const target = preferred || sameTrack[0];
-
+    const target = findTargetForName(cls.name);
     return {
       sourceClassId: cls.id,
       sourceClassName: cls.name,
-      targetClassId: target.id,
-      targetClassName: target.name,
+      targetClassId: target ? target.id : null,
+      targetClassName: target ? target.name : null,
     };
   });
+
+  const existingNames = new Set(sorted.map(c => c.name.trim().toLowerCase()));
+  const orphanMappings: ClassPromotionMapping[] = orphanClassNames
+    .filter(n => n && !existingNames.has(n.trim().toLowerCase()))
+    .map(name => {
+      const target = findTargetForName(name);
+      return {
+        sourceClassId: `orphan:${name}`,
+        sourceClassName: name,
+        targetClassId: target ? target.id : null,
+        targetClassName: target ? target.name : null,
+      };
+    });
+
+  return [...mainMappings, ...orphanMappings];
 }
 
 export async function loadRolloverRecord(tenantId: string): Promise<YearRolloverRecord | null> {
@@ -524,21 +533,27 @@ export async function executeTenantYearRollover(params: {
       // Determina próxima turma (ou 'Ex-alunos' se última série / formado)
       let nextClass: string | null = st.class_id || null;
       let graduated = false;
-      if (st.class_id && promoByName.has(st.class_id)) {
-        const mapped = promoByName.get(st.class_id) ?? null;
-        if (mapped === null) {
-          nextClass = 'Ex-alunos';
-          graduated = true;
-        } else {
-          nextClass = mapped;
+      const resolveMappedTarget = (): { found: boolean; target: string | null } => {
+        if (!st.class_id) return { found: false, target: null };
+        if (promoByName.has(st.class_id)) return { found: true, target: promoByName.get(st.class_id) ?? null };
+        if (promoById.has(st.class_id)) return { found: true, target: promoById.get(st.class_id) ?? null };
+        // Fallback por série numérica (caso a turma tenha sido renomeada, ex: "7º ano" -> "7º ano A")
+        if (st.class_id !== 'Ex-alunos' && st.class_id !== 'Sem Turma') {
+          const g = extractGradeOrder(st.class_id);
+          if (g !== null) {
+            const match = promotions.find(p => extractGradeOrder(p.sourceClassName) === g);
+            if (match) return { found: true, target: match.targetClassName ?? null };
+          }
         }
-      } else if (st.class_id && promoById.has(st.class_id)) {
-        const mapped = promoById.get(st.class_id) ?? null;
-        if (mapped === null) {
+        return { found: false, target: null };
+      };
+      const resolved = resolveMappedTarget();
+      if (resolved.found) {
+        if (resolved.target === null) {
           nextClass = 'Ex-alunos';
           graduated = true;
         } else {
-          nextClass = mapped;
+          nextClass = resolved.target;
         }
       }
 

@@ -1692,7 +1692,17 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
 
   const handleEditClassSubmit = async () => {
     if (!editingClassId || !editClassName) return;
-    await supabase.from('classes').update({ name: editClassName, code: editClassCode.trim() || null, color: editClassColor }).eq('id', editingClassId);
+    const trimmedName = editClassName.trim();
+    const oldClass = schoolClasses.find(c => c.id === editingClassId);
+    await supabase.from('classes').update({ name: trimmedName, code: editClassCode.trim() || null, color: editClassColor }).eq('id', editingClassId);
+    if (oldClass && oldClass.name && oldClass.name !== trimmedName && tenantId) {
+      await supabase
+        .from('users')
+        .update({ class_id: trimmedName })
+        .eq('tenant_id', tenantId)
+        .eq('class_id', oldClass.name);
+      fetchStudents();
+    }
     setEditingClassId(null);
     setIsClassModalOpen(false);
     fetchClasses();

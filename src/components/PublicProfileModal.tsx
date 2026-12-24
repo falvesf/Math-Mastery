@@ -4,7 +4,7 @@ import AvatarCharacter, { type EquippedItem } from './AvatarCharacter';
 import { type UserData } from '../contexts/AuthContext';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
-import { calculateTotalStats } from '../lib/gacha';
+import { ATTRIBUTE_LABELS, calculateTotalStats, type AttributeType } from '../lib/gacha';
 import { RANKS } from '../lib/ranks';
 import { fetchStudentAchievementHistory, fetchStudentActivityLog, type AchievementItem } from '../lib/achievementHistory';
 import { getCustomRoleName } from '../lib/permissions';
@@ -580,30 +580,73 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
                     </div>
 
                     {/* Equipamentos e Atributos */}
-                    <div style={{ background: 'rgba(0,0,0,0.3)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--border-glass)' }}>
-                      <h3 style={{ color: 'var(--accent-blue)', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0 1.5rem 0', fontSize: '1.1rem' }}>
+                    <div style={{ background: 'rgba(0,0,0,0.3)', padding: '1.25rem 1.35rem', borderRadius: '12px', border: '1px solid var(--border-glass)', display: 'flex', flexDirection: 'column', maxHeight: '360px' }}>
+                      <h3 style={{ color: 'var(--accent-blue)', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0 1rem 0', fontSize: '1.08rem', flexShrink: 0 }}>
                         <Swords size={18} /> Equipamentos & Status
                       </h3>
                       
-                      <div style={{ display: 'grid', gap: '1rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                          <span style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem' }}><Shield size={16} /> Defesa Total</span>
-                          <strong style={{ color: 'var(--accent-blue)', fontSize: '1.1rem' }}>+{totalDefense}</strong>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.75rem', flexShrink: 0 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.45rem 0.6rem', borderRadius: '8px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                          <span style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem' }}><Shield size={14} /> Defesa</span>
+                          <strong style={{ color: 'var(--accent-blue)', fontSize: '0.92rem' }}>+{totalDefense}</strong>
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                          <span style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem' }}><Swords size={16} /> Força de Ataque</span>
-                          <strong style={{ color: 'var(--accent-red)', fontSize: '1.1rem' }}>+{totalAttack}</strong>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.45rem 0.6rem', borderRadius: '8px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                          <span style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem' }}><Swords size={14} /> Ataque</span>
+                          <strong style={{ color: 'var(--accent-red)', fontSize: '0.92rem' }}>+{totalAttack}</strong>
                         </div>
-                        {petItem && (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Pet Equipado</span>
-                            <strong style={{ color: 'var(--gold-primary)', fontSize: '1.1rem' }}>{petItem.itemTitle}</strong>
-                          </div>
-                        )}
-                        {displayEquippedItems.length === 0 && (
-                          <p style={{ color: 'var(--text-secondary)', fontStyle: 'italic', textAlign: 'center', margin: 0, fontSize: '0.9rem' }}>Nenhum equipamento.</p>
-                        )}
                       </div>
+
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem', flexShrink: 0 }}>
+                        Atributos Totais (Pontos + Itens)
+                      </div>
+
+                      <div style={{ overflowY: 'auto', paddingRight: '0.35rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: '0.4rem', flex: 1, alignContent: 'start' }}>
+                        {(Object.keys(ATTRIBUTE_LABELS) as AttributeType[])
+                          .filter((k) => k !== 'attack' && k !== 'defense')
+                          .map((k) => {
+                            const info = ATTRIBUTE_LABELS[k];
+                            const val = Number((stats as any)[k] || 0);
+                            const formatted = info.isPercent
+                              ? `+${Number.isInteger(val) ? val : val.toFixed(1)}%`
+                              : `+${Math.round(val)}`;
+                            return (
+                              <div
+                                key={k}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: '0.4rem',
+                                  padding: '0.38rem 0.55rem',
+                                  borderRadius: '7px',
+                                  background: 'rgba(255,255,255,0.04)',
+                                  border: '1px solid rgba(255,255,255,0.07)',
+                                  opacity: val > 0 ? 1 : 0.65,
+                                }}
+                              >
+                                <span style={{ color: 'var(--text-secondary)', fontSize: '0.74rem', display: 'flex', alignItems: 'center', gap: '0.3rem', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  <span>{info.icon}</span>
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{info.label}</span>
+                                </span>
+                                <strong style={{ color: info.color, fontSize: '0.8rem', flexShrink: 0 }}>{formatted}</strong>
+                              </div>
+                            );
+                          })}
+                      </div>
+
+                      {(petItem || displayEquippedItems.length === 0) && (
+                        <div style={{ marginTop: '0.6rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.08)', flexShrink: 0 }}>
+                          {petItem && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <span style={{ color: 'var(--text-secondary)', fontSize: '0.78rem' }}>Pet Equipado</span>
+                              <strong style={{ color: 'var(--gold-primary)', fontSize: '0.86rem' }}>{petItem.itemTitle}</strong>
+                            </div>
+                          )}
+                          {displayEquippedItems.length === 0 && (
+                            <p style={{ color: 'var(--text-secondary)', fontStyle: 'italic', textAlign: 'center', margin: 0, fontSize: '0.78rem' }}>Nenhum equipamento.</p>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                   </div>
