@@ -154,6 +154,39 @@ export async function loadRolloverRecord(tenantId: string): Promise<YearRollover
   }
 }
 
+export async function needsTenantYearRollover(tenantId: string): Promise<{
+  needed: boolean;
+  closingYear: number;
+  targetYear: number;
+}> {
+  const currentYear = new Date().getFullYear();
+  if (!tenantId) return { needed: false, closingYear: currentYear, targetYear: currentYear };
+  try {
+    const rec = await loadRolloverRecord(tenantId);
+    if (rec?.activeAcademicYear) {
+      if (rec.activeAcademicYear >= currentYear) {
+        return { needed: false, closingYear: rec.activeAcademicYear, targetYear: currentYear };
+      }
+      return { needed: true, closingYear: rec.activeAcademicYear, targetYear: currentYear };
+    }
+    // Sem registro de virada ainda: só solicita se houver alunos criados antes do ano atual
+    const startOfYearIso = `${currentYear}-01-01T00:00:00.000Z`;
+    const { data: oldStudents } = await supabase
+      .from('users')
+      .select('id')
+      .eq('tenant_id', tenantId)
+      .eq('role', 'student')
+      .lt('created_at', startOfYearIso)
+      .limit(1);
+    if (oldStudents && oldStudents.length > 0) {
+      return { needed: true, closingYear: currentYear - 1, targetYear: currentYear };
+    }
+    return { needed: false, closingYear: currentYear, targetYear: currentYear };
+  } catch {
+    return { needed: false, closingYear: currentYear, targetYear: currentYear };
+  }
+}
+
 export async function loadStudentMemoryChests(
   studentId: string,
   tenantId: string

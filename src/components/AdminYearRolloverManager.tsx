@@ -8,6 +8,7 @@ import {
   buildDefaultClassPromotions,
   executeTenantYearRollover,
   loadRolloverRecord,
+  needsTenantYearRollover,
   type ClassPromotionMapping,
   type YearRolloverRecord,
 } from '../lib/yearRollover';
@@ -35,6 +36,8 @@ export default function AdminYearRolloverManager({
   const [running, setRunning] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [progressPct, setProgressPct] = useState(0);
+  const [promptInfo, setPromptInfo] = useState<{ needed: boolean; closingYear: number; targetYear: number } | null>(null);
+  const [promptDismissed, setPromptDismissed] = useState(false);
 
   const sortedClasses = useMemo(
     () => [...schoolClasses].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' })),
@@ -47,6 +50,12 @@ export default function AdminYearRolloverManager({
 
   useEffect(() => {
     if (!tenantId) return;
+    const dismissKey = `rollover_prompt_dismissed_${tenantId}_${currentYear}`;
+    try {
+      setPromptDismissed(sessionStorage.getItem(dismissKey) === '1');
+    } catch {
+      setPromptDismissed(false);
+    }
     loadRolloverRecord(tenantId).then(rec => {
       setRecord(rec);
       if (rec?.activeAcademicYear) {
@@ -54,7 +63,14 @@ export default function AdminYearRolloverManager({
         setNewYear(rec.activeAcademicYear + 1);
       }
     });
-  }, [tenantId]);
+    needsTenantYearRollover(tenantId).then(res => {
+      setPromptInfo(res);
+      if (res.needed) {
+        setClosingYear(res.closingYear);
+        setNewYear(res.targetYear);
+      }
+    });
+  }, [tenantId, currentYear]);
 
   const studentCount = useMemo(
     () => students.filter(s => s.role === 'student').length,
@@ -110,6 +126,7 @@ export default function AdminYearRolloverManager({
     if (res.ok) {
       const updatedRec = await loadRolloverRecord(tenantId);
       setRecord(updatedRec);
+      setPromptInfo({ needed: false, closingYear: newYear, targetYear: newYear });
       onRefreshStudents?.();
       await showAlert(
         `Ano Letivo ${newYear} Iniciado!`,
@@ -122,6 +139,53 @@ export default function AdminYearRolloverManager({
 
   return (
     <div style={{ animation: 'fadeIn 0.3s ease-out', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      {promptInfo?.needed && !promptDismissed && (
+        <div
+          className="glass-panel"
+          style={{
+            padding: '1.15rem 1.35rem',
+            border: '2px solid var(--gold-primary)',
+            background: 'rgba(251, 191, 36, 0.14)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+          }}
+        >
+          <div style={{ flex: '1 1 280px' }}>
+            <div style={{ fontWeight: 800, fontSize: '1.02rem', color: 'var(--gold-primary)', marginBottom: '0.2rem' }}>
+              📅 O ano virou para {promptInfo.targetYear}!
+            </div>
+            <div style={{ fontSize: '0.88rem', color: 'var(--text-primary)', lineHeight: 1.45 }}>
+              A escola <strong>{tenant?.name || 'deste tenant'}</strong> ainda está no ano letivo de <strong>{promptInfo.closingYear}</strong>. Deseja iniciar a virada de ano agora?
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setPromptDismissed(true);
+                try { sessionStorage.setItem(`rollover_prompt_dismissed_${tenantId}_${currentYear}`, '1'); } catch {}
+              }}
+              className="login-btn"
+              style={{ padding: '0.55rem 0.95rem', background: 'var(--btn-bg)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontWeight: 600 }}
+            >
+              Lembrar depois
+            </button>
+            <button
+              type="button"
+              onClick={handleExecuteRollover}
+              disabled={running}
+              className="login-btn"
+              style={{ padding: '0.55rem 1.1rem', background: 'var(--gold-primary)', border: 'none', color: 'var(--text-on-gold, #000)', fontWeight: 800 }}
+            >
+              Iniciar Virada ({promptInfo.closingYear} → {promptInfo.targetYear})
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Cabeçalho */}
       <div
         className="glass-panel"

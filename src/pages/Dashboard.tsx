@@ -28,7 +28,7 @@ import MonsterBestiaryModal from '../components/MonsterBestiaryModal';
 import { getProfileAvatarState, hasProfanity } from '../lib/avatarState';
 import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2, Landmark, Archive } from 'lucide-react';
 import { isBankUnlockedForStudent } from '../lib/bank';
-import { loadStudentMemoryChests, type YearMemoryChest } from '../lib/yearRollover';
+import { loadStudentMemoryChests, needsTenantYearRollover, type YearMemoryChest } from '../lib/yearRollover';
 import StudentBankView from '../components/StudentBankView';
 import { GAME_MODES, resolveMissionGameMode } from '../lib/gameModes';
 import { sessionCache, CACHE_KEYS, CACHE_TTL } from '../lib/sessionCache';
@@ -514,6 +514,28 @@ export default function Dashboard() {
 
   // Bank Tab First Gold+ Unlock Highlight
   const [highlightBankTab, setHighlightBankTab] = useState(false);
+
+  // Ao entrar no sistema no novo ano, se for admin/superadmin e o tenant ainda não virou o ano,
+  // redireciona direto para a guia Virada de Ano do Painel Master.
+  const rolloverRedirectCheckedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!userData || !tenantId) return;
+    if (userData.role !== 'admin' && userData.role !== 'superadmin') return;
+    const currentYear = new Date().getFullYear();
+    const dismissKey = `rollover_prompt_dismissed_${tenantId}_${currentYear}`;
+    try {
+      if (sessionStorage.getItem(dismissKey) === '1') return;
+    } catch {}
+    const checkKey = `${userData.uid}:${tenantId}:${currentYear}`;
+    if (rolloverRedirectCheckedRef.current === checkKey) return;
+    rolloverRedirectCheckedRef.current = checkKey;
+
+    needsTenantYearRollover(tenantId).then(res => {
+      if (res.needed) {
+        navigate('/admin');
+      }
+    }).catch(() => {});
+  }, [userData?.uid, userData?.role, tenantId, navigate]);
 
   // Quests State
   const [activeQuests, setActiveQuests] = useState<any[]>([]);

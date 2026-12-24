@@ -41,6 +41,7 @@ import { createLocalAccount, generatePassword, resetLocalPassword, listLocalAcco
 import GradebookManager from '../components/GradebookManager';
 import AdminGalaManager from '../components/AdminGalaManager';
 import AdminYearRolloverManager from '../components/AdminYearRolloverManager';
+import { needsTenantYearRollover } from '../lib/yearRollover';
 import { loadPreAuthorizedStudentsAsUsers, savePreAuthXpMap } from '../lib/gradebook';
 import { sanitizeHistoryText } from '../lib/formatAdminName';
 
@@ -565,6 +566,27 @@ export default function AdminDashboard() {
   useEffect(() => {
     try { sessionStorage.setItem('admin_active_general_tab', generalTab); } catch {}
   }, [generalTab]);
+
+  // Se o ano virou e o tenant atual ainda não executou a virada, abre direto na guia Virada de Ano
+  const rolloverAutoTabRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (permsLoading || !tenantId || !canView('rollover', 'view')) return;
+    const currentYear = new Date().getFullYear();
+    const dismissKey = `rollover_prompt_dismissed_${tenantId}_${currentYear}`;
+    try {
+      if (sessionStorage.getItem(dismissKey) === '1') return;
+    } catch {}
+    const key = `${tenantId}:${currentYear}`;
+    if (rolloverAutoTabRef.current === key) return;
+    rolloverAutoTabRef.current = key;
+
+    needsTenantYearRollover(tenantId).then(res => {
+      if (res.needed) {
+        setActiveTab('general');
+        setGeneralTab('rollover');
+      }
+    }).catch(() => {});
+  }, [permsLoading, tenantId, canView]);
   const [showAudioBank, setShowAudioBank] = useState(false);
   const [showAudioBankModal, setShowAudioBankModal] = useState(false);
   const [showItemBank, setShowItemBank] = useState(false);
