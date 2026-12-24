@@ -53,6 +53,7 @@ export interface TooltipItemData {
   damageEffectMax?: number;
   fixedAttributes?: any[];
   adds?: any[];
+  preserveFixedAndAdds?: boolean;
   unlockedSkinId?: string;
   forgeLevel?: number;
   forgeConfig?: any;
@@ -85,6 +86,7 @@ export function normalizeItemForTooltip(item: any): TooltipItemData {
     damageEffectMax: item.damageEffectMax ?? d.damageEffectMax,
     fixedAttributes: item.fixedAttributes || d.fixedAttributes || [],
     adds: item.adds || d.adds || [],
+    preserveFixedAndAdds: Boolean(item.preserveFixedAndAdds || d.preserveFixedAndAdds),
     unlockedSkinId: item.unlockedSkinId || d.unlockedSkinId,
     scrollChanceBonus: item.scrollChanceBonus ?? d.scrollChanceBonus,
     breakMinQty: item.breakMinQty ?? d.breakMinQty,
