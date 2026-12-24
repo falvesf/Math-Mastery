@@ -8,6 +8,7 @@ import { sessionCache } from '../lib/sessionCache';
 import { GAME_MODES, resolveMissionGameMode, type MissionGameMode, type RubikCategory } from '../lib/gameModes';
 import { getRankForXp } from '../lib/ranks';
 import { DEFAULT_EVALUATIONS, type EvaluationType } from '../lib/evaluations';
+import { resolveClassEntry, resolveClassName, healOrphanStudentClassesInDb } from '../lib/classResolution';
 import ImageGalleryModal from '../components/ImageGalleryModal';
 import DirectUploadButton from '../components/DirectUploadButton';
 import AdminStoreManager from '../components/AdminStoreManager';
@@ -1464,6 +1465,25 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId]);
 
+  // Autocorreção de turmas órfãs/renomeadas (ex.: aluno ainda com "7º ano" após renomear para "7º ano A")
+  useEffect(() => {
+    if (!tenantId || schoolClasses.length === 0 || students.length === 0) return;
+    let active = true;
+    (async () => {
+      try {
+        const migrations = await healOrphanStudentClassesInDb(tenantId, schoolClasses, students);
+        if (active && Object.keys(migrations).length > 0) {
+          setStudents(prev =>
+            prev.map(s => (s.classId && migrations[s.classId] ? { ...s, classId: migrations[s.classId] } : s))
+          );
+        }
+      } catch (e) {
+        console.warn('Erro ao sincronizar turmas renomeadas:', e);
+      }
+    })();
+    return () => { active = false; };
+  }, [tenantId, schoolClasses, students.length]);
+
   useEffect(() => {
     if (activeTab === 'general' && generalTab === 'users') {
       fetchStudents();
@@ -1701,6 +1721,29 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         .update({ class_id: trimmedName })
         .eq('tenant_id', tenantId)
         .eq('class_id', oldClass.name);
+      // Propaga renomeação também para missões que segmentam por turma
+      try {
+        const { data: tenantQuests } = await supabase
+          .from('quests')
+          .select('id, target_classes')
+          .eq('tenant_id', tenantId);
+        if (tenantQuests) {
+          await Promise.all(
+            tenantQuests
+              .filter(q => Array.isArray(q.target_classes) && q.target_classes.includes(oldClass.name))
+              .map(q =>
+                supabase
+                  .from('quests')
+                  .update({
+                    target_classes: (q.target_classes as string[]).map(t => (t === oldClass.name ? trimmedName : t)),
+                  })
+                  .eq('id', q.id)
+              )
+          );
+        }
+      } catch (e) {
+        console.warn('Erro ao propagar renomeação de turma para quests:', e);
+      }
       fetchStudents();
     }
     setEditingClassId(null);
@@ -3145,17 +3188,18 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                   const matchesSearch = student.name.toLowerCase().includes(studentSearch.toLowerCase());
                   
                   let matchesTab = true;
+                  const resolvedStudentClass = resolveClassName(student.classId, schoolClasses);
                   if (selectedClassTab === 'staff') {
                     matchesTab = student.role !== 'student';
                   } else if (selectedClassTab === 'unassigned') {
                     // "Sem Turma": alunos SEM turma OU com turma que não existe mais na escola
                     // (ex.: veio de outra escola e a turma não existe aqui) — evita o "limbo".
                     const validClasses = schoolClasses.map(c => c.name);
-                    matchesTab = student.role === 'student' && (!student.classId || !validClasses.includes(student.classId));
+                    matchesTab = student.role === 'student' && (!resolvedStudentClass || !validClasses.includes(resolvedStudentClass));
                   } else if (selectedClassTab === 'all') {
                     matchesTab = student.role === 'student';
                   } else {
-                    matchesTab = student.classId === selectedClassTab && student.role === 'student';
+                    matchesTab = resolvedStudentClass === selectedClassTab && student.role === 'student';
                   }
 
                   return matchesSearch && matchesTab;
@@ -3189,8 +3233,9 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                 return (
                   <div style={{ display: 'grid', gap: '1rem' }}>
                     {filteredStudents.map(student => {
-                      const currentRank = getRankForXp(student.xp || 0, student.classId);
-                      const sClass = schoolClasses.find(c => c.name === student.classId);
+                      const resolvedClassName = resolveClassName(student.classId, schoolClasses);
+                      const currentRank = getRankForXp(student.xp || 0, resolvedClassName || student.classId);
+                      const sClass = resolveClassEntry(student.classId, schoolClasses);
                       const classColor = sClass ? sClass.color : 'var(--text-secondary)';
                       const isSelected = selectedStudentIds.includes(student.uid);
                       const lastSeenRaw = student.last_seen_at || (student as any).last_sign_in_at;
@@ -3293,7 +3338,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                     textShadow: '0 1px 2px rgba(0,0,0,0.5)',
                                     border: `1px solid ${classColor || 'var(--border-glass)'}`
                                   }}>
-                                    <BookOpen size={12} /> {student.classId || 'Sem Turma'}
+                                    <BookOpen size={12} /> {resolvedClassName || 'Sem Turma'}
                                   </span>
                                 )}
                                 <span style={{ color: currentRank.color, fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.3rem', textShadow: '0 1px 2px rgba(0,0,0,0.8)' }}><ShieldAlert size={14} /> {currentRank.name}</span>
@@ -3670,8 +3715,9 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
                                             <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Turmas:</span>
                                             {quest.targetClasses?.map(tName => {
-                                              const clsObj = schoolClasses.find(c => c.name === tName);
+                                              const clsObj = resolveClassEntry(tName, schoolClasses);
                                               const badgeColor = clsObj ? clsObj.color : 'var(--accent-blue)';
+                                              const displayClsName = clsObj ? clsObj.name : tName;
                                               return (
                                                 <span 
                                                   key={tName} 
@@ -3685,7 +3731,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                                     border: `1px solid ${badgeColor}55` 
                                                   }}
                                                 >
-                                                  {tName}
+                                                  {displayClsName}
                                                 </span>
                                               );
                                             })}
@@ -5006,7 +5052,7 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                       studentGroups.get(a.studentId)!.push(a);
                     });
 
-                    const clsInfo = schoolClasses.find(c => c.name === clsName) || { name: 'Sem Turma / Desconhecidos', color: '#94a3b8' };
+                    const clsInfo = resolveClassEntry(clsName, schoolClasses) || { name: 'Sem Turma / Desconhecidos', color: '#94a3b8' };
 
                     return (
                       <div key={clsName} style={{ background: 'rgba(0,0,0,0.3)', padding: '1.5rem', borderRadius: '12px', border: `1px solid ${clsInfo.color}` }}>

@@ -28,6 +28,7 @@ import MonsterBestiaryModal from '../components/MonsterBestiaryModal';
 import { getProfileAvatarState, hasProfanity } from '../lib/avatarState';
 import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2, Landmark, Archive } from 'lucide-react';
 import { isBankUnlockedForStudent } from '../lib/bank';
+import { resolveClassEntry, resolveClassName, type SimpleClassInfo } from '../lib/classResolution';
 import { loadStudentMemoryChests, needsTenantYearRollover, type YearMemoryChest } from '../lib/yearRollover';
 import StudentBankView from '../components/StudentBankView';
 import { GAME_MODES, resolveMissionGameMode } from '../lib/gameModes';
@@ -366,24 +367,33 @@ export default function Dashboard() {
   // Rankings state
   const [showRankingAvatars, setShowRankingAvatars] = useState(false);
   const [allStudents, setAllStudents] = useState<UserData[]>([]);
+  const [tenantClasses, setTenantClasses] = useState<SimpleClassInfo[]>([]);
   const [selectedClassForRanking, setSelectedClassForRanking] = useState<string>('');
 
   // Garante que o aluno atual esteja presente na lista de rankings com os dados e XP mais recentes
   const normalizedAllStudents = useMemo(() => {
-    if (!userData || userData.role !== 'student') return allStudents;
+    const normalizeClass = (s: UserData): UserData => {
+      if (!s.classId || tenantClasses.length === 0) return s;
+      const resolved = resolveClassName(s.classId, tenantClasses);
+      return resolved !== s.classId ? { ...s, classId: resolved } : s;
+    };
+
+    if (!userData || userData.role !== 'student') {
+      return allStudents.map(normalizeClass);
+    }
     let found = false;
     const list = allStudents.map(s => {
       if (s.uid === userData.uid) {
         found = true;
-        return { ...s, ...userData };
+        return normalizeClass({ ...s, ...userData });
       }
-      return s;
+      return normalizeClass(s);
     });
     if (!found && userData.uid) {
-      list.push(userData);
+      list.push(normalizeClass(userData));
     }
     return list.sort((a, b) => (b.xp || 0) - (a.xp || 0));
-  }, [allStudents, userData]);
+  }, [allStudents, userData, tenantClasses]);
   const [cubeRotation, setCubeRotation] = useState(0);
   // Pausa temporária do giro do cubo (ex.: após subir de patente, para ver os status)
   const [cubePaused, setCubePaused] = useState(false);
@@ -1123,7 +1133,12 @@ export default function Dashboard() {
       } else {
         usersQuery = usersQuery.eq('tenant_id', '00000000-0000-0000-0000-000000000001');
       }
-      const { data } = await usersQuery;
+      const effTenant = tenantId || '00000000-0000-0000-0000-000000000001';
+      const [{ data }, { data: clsRows }] = await Promise.all([
+        usersQuery,
+        supabase.from('classes').select('id, name, color').eq('tenant_id', effTenant),
+      ]);
+      if (clsRows) setTenantClasses(clsRows as SimpleClassInfo[]);
       if (data) {
         const loaded = data.map(d => mapUserToClient(d));
         const [preAuthUsers, hiddenIds] = await Promise.all([
@@ -1844,9 +1859,10 @@ export default function Dashboard() {
   // primeira turma com alunos. Antes, um classId do admin sem alunos fazia o <select> EXIBIR
   // uma turma (primeira opção) mas FILTRAR por outra (classId dele) → lista vazia até o
   // usuário trocar o seletor e voltar (quando selectedClassForRanking passava a valer a turma real).
+  const resolvedOwnClass = resolveClassName(userData?.classId, tenantClasses);
   const targetClassRanking = isAdminOrTeacher
-    ? (selectedClassForRanking || ((userData?.classId && uniqueClasses.includes(userData.classId)) ? userData.classId : '') || uniqueClasses[0] || '')
-    : userData?.classId;
+    ? (selectedClassForRanking || ((resolvedOwnClass && uniqueClasses.includes(resolvedOwnClass)) ? resolvedOwnClass : '') || uniqueClasses[0] || '')
+    : resolvedOwnClass;
   const fullClassStudents = targetClassRanking
     ? normalizedAllStudents.filter(s => s.classId === targetClassRanking)
     : [];
@@ -2136,7 +2152,14 @@ export default function Dashboard() {
                 </div>
               )}
               <div style={{ fontSize: '0.75rem', color: sRank.color, fontWeight: 'bold', textShadow: '0 1px 2px rgba(0,0,0,0.8)' }}>
-                {sRank.name} {student.classId && <span style={{ color: 'var(--text-secondary)', fontWeight: 'normal', textShadow: 'none' }}>| {student.classId}</span>}
+                {sRank.name} {student.classId && (() => {
+                  const clsEntry = resolveClassEntry(student.classId, tenantClasses);
+                  return (
+                    <span style={{ color: clsEntry?.color || 'var(--text-secondary)', fontWeight: clsEntry?.color ? 'bold' : 'normal', textShadow: 'none' }}>
+                      | {clsEntry?.name || student.classId}
+                    </span>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -4345,7 +4368,7 @@ export default function Dashboard() {
                     </select>
                   </div>
                 ) : (
-                  <p style={{ color: 'var(--text-secondary)', margin: 0 }}>Sua sala: {userData?.classId || 'Não definida'}</p>
+                  <p style={{ color: 'var(--text-secondary)', margin: 0 }}>Sua sala: {resolvedOwnClass || 'Não definida'}</p>
                 )}
               </div>
               <button
