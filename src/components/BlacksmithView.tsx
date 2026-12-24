@@ -844,7 +844,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
     }
     if (data.success) {
       // Transfere os Atributos Adicionais (adds) da arma anterior para a nova arma transmutada,
-      // preservando os Atributos Fixos (fixedAttributes) próprios da nova arma.
+      // preservando os Atributos Fixos (fixedAttributes) e efeito de dano próprios da nova arma.
       if (inheritedAdds.length > 0 && sourceItemDocId) {
         try {
           const { data: updatedRow } = await supabase
@@ -854,17 +854,27 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
             .maybeSingle();
           if (updatedRow) {
             const curData = updatedRow.data || {};
-            const existingAdds: any[] = Array.isArray(curData.adds) ? curData.adds : [];
-            const mergedAdds = [...existingAdds];
-            inheritedAdds.forEach((add: any) => {
-              const alreadyExists = mergedAdds.some(
-                (e: any) => e?.type === add?.type && Number(e?.value) === Number(add?.value)
-              );
-              if (!alreadyExists) mergedAdds.push(add);
-            });
+            const fixedList: any[] = Array.isArray(curData.fixedAttributes)
+              ? curData.fixedAttributes
+              : (Array.isArray((resultItemInfo as any)?.fixedAttributes) ? (resultItemInfo as any).fixedAttributes : []);
+            const damageEff = curData.damageEffect || (resultItemInfo as any)?.damageEffect;
+            const damageMin = curData.damageEffectMin ?? (resultItemInfo as any)?.damageEffectMin;
+            const damageMax = curData.damageEffectMax ?? (resultItemInfo as any)?.damageEffectMax;
+            // Remove dos adds herdados apenas eventuais duplicatas exatas dos atributos fixos da arma antiga
+            const mergedAdds = [...inheritedAdds];
             await supabase
               .from('user_items')
-              .update({ data: { ...curData, adds: mergedAdds } })
+              .update({
+                data: {
+                  ...curData,
+                  adds: mergedAdds,
+                  ...(fixedList.length > 0 ? { fixedAttributes: fixedList } : {}),
+                  ...(damageEff ? { damageEffect: damageEff } : {}),
+                  ...(damageMin !== undefined ? { damageEffectMin: damageMin } : {}),
+                  ...(damageMax !== undefined ? { damageEffectMax: damageMax } : {}),
+                  preserveFixedAndAdds: true,
+                },
+              })
               .eq('id', sourceItemDocId);
           }
         } catch (err) {
@@ -2317,7 +2327,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
                               const exists = mergedAdds.some((e: any) => e?.type === add?.type && Number(e?.value) === Number(add?.value));
                               if (!exists) mergedAdds.push(add);
                             });
-                            setHoveredTooltipItem({ ...resultItemInfo, forgeLevel: 0, adds: mergedAdds });
+                            setHoveredTooltipItem({ ...resultItemInfo, forgeLevel: 0, adds: mergedAdds, preserveFixedAndAdds: true });
                           }}
                           onMouseMove={(e) => setTooltipMousePos({ x: e.clientX, y: e.clientY })}
                           onMouseLeave={() => setHoveredTooltipItem(null)}

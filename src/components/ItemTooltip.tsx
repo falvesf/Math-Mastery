@@ -192,7 +192,7 @@ export default function ItemTooltip({ item: rawItem, mousePos }: ItemTooltipProp
         </div>
       )}
 
-      {item.type === 'equippable' && (!item.adds || item.adds.length === 0) && (
+      {item.type === 'equippable' && (!item.adds || item.adds.length === 0 || (item as any).preserveFixedAndAdds) && (
         <div style={{ marginBottom: '0.35rem', fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
           {item.damageEffect && item.damageEffect !== 'none' && (() => {
             const eff = DAMAGE_EFFECTS.find(d => d.id === item.damageEffect);

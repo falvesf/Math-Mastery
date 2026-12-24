@@ -296,9 +296,17 @@ export function calculateTotalStats(equippedItems: any[], distributedStats?: Rec
     if (typeof parsedFixed === 'string') {
       try { parsedFixed = JSON.parse(parsedFixed); } catch { parsedFixed = []; }
     }
-    const rawAdds: ItemAdd[] = (parsedAdds && Array.isArray(parsedAdds) && parsedAdds.length > 0)
-      ? parsedAdds
-      : (parsedFixed && Array.isArray(parsedFixed) ? parsedFixed : []);
+    let rawAdds: ItemAdd[] = [];
+    if ((item as any).preserveFixedAndAdds) {
+      rawAdds = [
+        ...(Array.isArray(parsedFixed) ? parsedFixed : []),
+        ...(Array.isArray(parsedAdds) ? parsedAdds : []),
+      ];
+    } else {
+      rawAdds = (parsedAdds && Array.isArray(parsedAdds) && parsedAdds.length > 0)
+        ? parsedAdds
+        : (parsedFixed && Array.isArray(parsedFixed) ? parsedFixed : []);
+    }
 
     rawAdds.forEach((add: ItemAdd) => {
       const v = getAddEffectiveValue(add, item.forgeLevel || 0);
