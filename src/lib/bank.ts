@@ -53,8 +53,19 @@ export interface BankCardInfo {
   tierId: BankAccountTier['id'];
   closingDay?: number; // ex.: 5, 10, 15, 20
   dueDay?: number;     // ex.: 12, 17, 22, 27
-  locked?: boolean;    // chega bloqueado pelos Correios até desbloquear com a senha
+  locked?: boolean;    // chega bloqueado pelos Correios ou bloqueado por 5 tentativas incorretas
+  lockReason?: 'delivery' | 'too_many_attempts' | 'manual';
+  failedPinAttempts?: number;
   backpackItemDocId?: string;
+  installments: CreditInstallment[];
+}
+
+export interface CanceledBankCard {
+  cardNumber: string;
+  holderName: string;
+  expiryLabel: string;
+  tierId: BankAccountTier['id'];
+  canceledAt: string;
   installments: CreditInstallment[];
 }
 
@@ -68,6 +79,7 @@ export interface BankCardRequest {
   closingDay: number;
   dueDay: number;
   deliveryMailSent?: boolean;
+  isReplacement?: boolean;
   pendingCard?: BankCardInfo;
 }
 
@@ -86,6 +98,8 @@ export interface BankAccount {
   cryptoBlocks?: CryptoBlockRecord[];
   card?: BankCardInfo | null;
   cardRequest?: BankCardRequest | null;
+  replacesPreviousCard?: BankCardInfo | null;
+  canceledCards?: CanceledBankCard[];
   cardOfferSent?: boolean;
   updatedAt: string;
 }
@@ -1512,8 +1526,8 @@ export async function checkAndDeliverReadyBankCard(
     tierId: tier.id,
     closingDay: req.closingDay,
     dueDay: req.dueDay,
-    backpackItemDocId: acc.card?.backpackItemDocId,
-    installments: acc.card?.installments || [],
+    backpackItemDocId: req.isReplacement ? undefined : acc.card?.backpackItemDocId,
+    installments: req.isReplacement ? [] : (acc.card?.installments || []),
   };
 
   const updatedReq: BankCardRequest = {
@@ -1603,9 +1617,16 @@ export async function activateClaimedBankCard(
     console.warn('Aviso ao criar item do cartão na mochila:', e);
   }
 
+  const isReplacement = !!acc.cardRequest?.isReplacement;
+  const previousCardToReplace = isReplacement && acc.card && acc.card.cardNumber !== pending.cardNumber
+    ? acc.card
+    : acc.replacesPreviousCard || null;
+
   const activeCard: BankCardInfo = {
     ...pending,
     locked: true, // Chega bloqueado pelos Correios; exige senha para desbloquear no Banco
+    lockReason: 'delivery',
+    failedPinAttempts: 0,
     backpackItemDocId,
   };
 
@@ -1613,6 +1634,7 @@ export async function activateClaimedBankCard(
     ...acc,
     card: activeCard,
     cardRequest: null,
+    replacesPreviousCard: previousCardToReplace,
     transactions: appendBankTx(acc, {
       id: `tx_card_${Date.now()}`,
       type: 'fee',
@@ -1639,12 +1661,57 @@ export async function unlockBankCard(
 
   const enteredHash = await hashBankPin(pinInput);
   if (enteredHash !== card.pinHash) {
-    return { ok: false, message: 'Senha do cartão incorreta.' };
+    const attempts = (card.failedPinAttempts || 0) + 1;
+    const updatedAcc: BankAccount = {
+      ...acc,
+      card: {
+        ...card,
+        failedPinAttempts: attempts,
+        lockReason: attempts >= 5 ? 'too_many_attempts' : (card.lockReason || 'delivery'),
+      },
+    };
+    await saveBankAccount(updatedAcc);
+    return {
+      ok: false,
+      message: `Senha do cartão incorreta (${attempts} tentativa(s)). Se esqueceu, use "Esqueci a senha do cartão".`,
+      account: updatedAcc,
+    };
+  }
+
+  // Se este cartão substitui um anterior, cancela o anterior agora que o novo foi desbloqueado:
+  // - Remove o item do cartão antigo da mochila
+  // - Se o antigo tiver parcelas em aberto, mantém em canceledCards para pagamento no Banco;
+  //   se não tiver nenhuma parcela pendente, ele some completamente do sistema.
+  let nextCanceledCards = [...(acc.canceledCards || [])];
+  const prevCard = acc.replacesPreviousCard;
+  let canceledNotice = '';
+  if (prevCard && prevCard.cardNumber !== card.cardNumber) {
+    if (prevCard.backpackItemDocId) {
+      try {
+        await supabase.from('user_items').delete().eq('id', prevCard.backpackItemDocId);
+      } catch { /* noop */ }
+    }
+    const unpaidOld = (prevCard.installments || []).filter(i => !i.paid);
+    if (unpaidOld.length > 0) {
+      nextCanceledCards.push({
+        cardNumber: prevCard.cardNumber,
+        holderName: prevCard.holderName,
+        expiryLabel: prevCard.expiryLabel,
+        tierId: prevCard.tierId,
+        canceledAt: new Date().toISOString(),
+        installments: prevCard.installments,
+      });
+      canceledNotice = ` O cartão anterior (final ${prevCard.cardNumber.slice(-4)}) foi cancelado e removido da mochila, permanecendo no Banco apenas até quitar as ${unpaidOld.length} parcela(s) pendente(s).`;
+    } else {
+      canceledNotice = ` O cartão anterior (final ${prevCard.cardNumber.slice(-4)}) foi cancelado e removido do sistema.`;
+    }
   }
 
   const next: BankAccount = {
     ...acc,
-    card: { ...card, locked: false },
+    card: { ...card, locked: false, failedPinAttempts: 0, lockReason: undefined },
+    replacesPreviousCard: null,
+    canceledCards: nextCanceledCards,
     transactions: appendBankTx(acc, {
       id: `tx_unlock_${Date.now()}`,
       type: 'fee',
@@ -1655,7 +1722,134 @@ export async function unlockBankCard(
     }),
   };
   await saveBankAccount(next);
-  return { ok: true, message: '🔓 Cartão desbloqueado com sucesso! Já pode usar na Loja e no Bazar.', account: next };
+  return { ok: true, message: `🔓 Cartão desbloqueado com sucesso! Já pode usar na Loja e no Bazar.${canceledNotice}`, account: next };
+}
+
+async function verifyCardSecurityIdentity(
+  acc: BankAccount,
+  bankPinInput: string,
+  verifyIdentityInput: string,
+  userEmail?: string | null,
+  userName?: string | null
+): Promise<{ ok: boolean; message?: string }> {
+  if (!acc.pinHash) {
+    return { ok: false, message: 'Defina primeiro uma senha do Banco antes de recuperar o cartão.' };
+  }
+  const enteredBankHash = await hashBankPin(bankPinInput.trim());
+  if (enteredBankHash !== acc.pinHash) {
+    return { ok: false, message: 'Senha do Banco incorreta.' };
+  }
+  const typed = verifyIdentityInput.trim().toLowerCase();
+  const emailMatch = !!userEmail && typed === userEmail.trim().toLowerCase();
+  const nameMatch = !!userName && typed === userName.trim().toLowerCase();
+  if (!typed || (!emailMatch && !nameMatch)) {
+    return { ok: false, message: 'Confirme seu e-mail ou nome completo exatamente como cadastrado.' };
+  }
+  return { ok: true };
+}
+
+export async function resetBankCardPin(params: {
+  studentId: string;
+  tenantId: string;
+  bankPinInput: string;
+  verifyIdentityInput: string;
+  userEmail?: string | null;
+  userName?: string | null;
+  newCardPin: string;
+}): Promise<{ ok: boolean; message: string; account?: BankAccount }> {
+  const { studentId, tenantId, bankPinInput, verifyIdentityInput, userEmail, userName, newCardPin } = params;
+  const cleanPin = newCardPin.trim();
+  if (!/^\d{4,6}$/.test(cleanPin)) {
+    return { ok: false, message: 'A nova senha do cartão deve ter entre 4 e 6 dígitos numéricos.' };
+  }
+  const acc = await loadBankAccount(studentId, tenantId);
+  if (!acc.card) return { ok: false, message: 'Nenhum cartão encontrado.' };
+
+  const check = await verifyCardSecurityIdentity(acc, bankPinInput, verifyIdentityInput, userEmail, userName);
+  if (!check.ok) return { ok: false, message: check.message || 'Falha na verificação de segurança.' };
+
+  const newPinHash = await hashBankPin(cleanPin);
+  const next: BankAccount = {
+    ...acc,
+    card: {
+      ...acc.card,
+      pinHash: newPinHash,
+      failedPinAttempts: 0,
+      locked: false,
+      lockReason: undefined,
+    },
+    transactions: appendBankTx(acc, {
+      id: `tx_cardpin_${Date.now()}`,
+      type: 'fee',
+      amount: 0,
+      fee: 0,
+      description: `Redefinição de senha e desbloqueio do cartão (final ${acc.card.cardNumber.slice(-4)})`,
+      createdAt: new Date().toISOString(),
+    }),
+  };
+  await saveBankAccount(next);
+  return { ok: true, message: '🔐 Senha do cartão redefinida e cartão desbloqueado com sucesso!', account: next };
+}
+
+export async function requestReplacementBankCard(params: {
+  studentId: string;
+  tenantId: string;
+  holderName: string;
+  newCardPin: string;
+  preferredDueDay?: number;
+  reason?: 'lost_credentials' | 'renewal';
+}): Promise<{ ok: boolean; message: string; account?: BankAccount }> {
+  const { studentId, tenantId, holderName, newCardPin, preferredDueDay = 12, reason = 'lost_credentials' } = params;
+  const cleanPin = newCardPin.trim();
+  if (!/^\d{4,6}$/.test(cleanPin)) {
+    return { ok: false, message: 'A senha do novo cartão deve ter entre 4 e 6 dígitos numéricos.' };
+  }
+  const acc = await loadBankAccount(studentId, tenantId);
+  if (acc.cardRequest) {
+    return { ok: false, message: 'Você já possui uma solicitação de novo cartão em andamento.' };
+  }
+
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  const cycle = CARD_BILLING_CYCLES.find(c => c.dueDay === preferredDueDay) || CARD_BILLING_CYCLES[0];
+  const pinHash = await hashBankPin(cleanPin);
+  const now = new Date();
+  const readyAt = new Date(now.getTime() + CARD_PRODUCTION_MS);
+
+  const req: BankCardRequest = {
+    status: 'producing',
+    requestedAt: now.toISOString(),
+    readyAt: readyAt.toISOString(),
+    holderName,
+    pinHash,
+    tierId: tier.id,
+    closingDay: cycle.closingDay,
+    dueDay: cycle.dueDay,
+    deliveryMailSent: false,
+    isReplacement: true,
+  };
+
+  const next: BankAccount = {
+    ...acc,
+    cardRequest: req,
+    transactions: appendBankTx(acc, {
+      id: `tx_cardrep_${Date.now()}`,
+      type: 'fee',
+      amount: 0,
+      fee: 0,
+      description: reason === 'renewal'
+        ? `Renovação do ${tier.cardTitle} por vencimento (prazo: 1 dia)`
+        : `Solicitação de 2ª via do ${tier.cardTitle} (prazo: 1 dia)`,
+      createdAt: now.toISOString(),
+    }),
+  };
+  await saveBankAccount(next);
+  return {
+    ok: true,
+    message: reason === 'renewal'
+      ? '🏦 Renovação solicitada! Seu novo cartão chegará em 1 dia pelo Correio.'
+      : '🏦 2ª via solicitada! O novo cartão chegará em 1 dia pelo Correio. O cartão anterior será cancelado assim que você desbloquear o novo.',
+    account: next,
+  };
 }
 
 export async function issueBankCard(
@@ -1802,7 +1996,42 @@ export async function payWithBankCard(params: {
   if (cleanCvc !== card.cvc) return { ok: false, message: 'CVC incorreto.' };
 
   const enteredHash = await hashBankPin(pinInput);
-  if (enteredHash !== card.pinHash) return { ok: false, message: 'Senha do cartão incorreta.' };
+  if (enteredHash !== card.pinHash) {
+    const attempts = (card.failedPinAttempts || 0) + 1;
+    const lockedNow = attempts >= 5;
+    const updatedAcc: BankAccount = {
+      ...acc,
+      card: {
+        ...card,
+        failedPinAttempts: attempts,
+        locked: lockedNow ? true : card.locked,
+        lockReason: lockedNow ? 'too_many_attempts' : card.lockReason,
+      },
+      transactions: lockedNow
+        ? appendBankTx(acc, {
+            id: `tx_lock_${Date.now()}`,
+            type: 'fee',
+            amount: 0,
+            fee: 0,
+            description: `Cartão bloqueado por segurança após 5 tentativas incorretas (final ${card.cardNumber.slice(-4)})`,
+            createdAt: new Date().toISOString(),
+          })
+        : acc.transactions,
+    };
+    await saveBankAccount(updatedAcc);
+    return {
+      ok: false,
+      message: lockedNow
+        ? '🔒 Cartão bloqueado por segurança após 5 tentativas incorretas! Acesse Banco → Meu Cartão & Faturas para desbloquear.'
+        : `Senha do cartão incorreta (tentativa ${attempts}/5).`,
+      account: updatedAcc,
+    };
+  }
+
+  // Zera contador de tentativas após senha correta
+  const accCleanAttempts: BankAccount = (card.failedPinAttempts || 0) > 0
+    ? { ...acc, card: { ...card, failedPinAttempts: 0 } }
+    : acc;
 
   if (mode === 'debit') {
     if (acc.balance < amount) {
@@ -1825,9 +2054,9 @@ export async function payWithBankCard(params: {
     } catch { /* fallback abaixo */ }
 
     const next: BankAccount = {
-      ...acc,
-      balance: acc.balance - amount,
-      transactions: appendBankTx(acc, {
+      ...accCleanAttempts,
+      balance: accCleanAttempts.balance - amount,
+      transactions: appendBankTx(accCleanAttempts, {
         id: `tx_deb_${Date.now()}`,
         type: 'withdraw',
         amount: -amount,
@@ -1882,13 +2111,14 @@ export async function payWithBankCard(params: {
   }
 
   const next: BankAccount = {
-    ...acc,
+    ...accCleanAttempts,
     card: {
-      ...card,
+      ...accCleanAttempts.card!,
       tierId: tier.id,
-      installments: [...(card.installments || []), ...newInstallments],
+      failedPinAttempts: 0,
+      installments: [...(accCleanAttempts.card!.installments || []), ...newInstallments],
     },
-    transactions: appendBankTx(acc, {
+    transactions: appendBankTx(accCleanAttempts, {
       id: `tx_cred_${Date.now()}`,
       type: 'fee',
       amount: 0,
@@ -1964,5 +2194,58 @@ export async function payCreditInvoice(
   };
   await saveBankAccount(next);
   return { ok: true, message: `Fatura paga com sucesso! (-${totalToPay.toLocaleString('pt-BR')} moedas do Banco)`, account: next };
+}
+
+export async function payCanceledCardInvoice(
+  studentId: string,
+  tenantId: string,
+  canceledCardNumber: string,
+  installmentIds: string[]
+): Promise<{ ok: boolean; message: string; account?: BankAccount }> {
+  if (!installmentIds.length) return { ok: false, message: 'Nenhuma parcela selecionada.' };
+  const acc = await loadBankAccount(studentId, tenantId);
+  const canceledList = acc.canceledCards || [];
+  const targetCard = canceledList.find(c => c.cardNumber === canceledCardNumber);
+  if (!targetCard) return { ok: false, message: 'Cartão cancelado não encontrado.' };
+
+  const idSet = new Set(installmentIds);
+  const toPay = (targetCard.installments || []).filter(i => !i.paid && idSet.has(i.id));
+  if (toPay.length === 0) return { ok: false, message: 'Todas as parcelas selecionadas já estão pagas.' };
+
+  const totalToPay = toPay.reduce((s, i) => s + (i.amount || 0), 0);
+  if (acc.balance < totalToPay) {
+    return { ok: false, message: `Saldo insuficiente no Banco para quitar (${totalToPay.toLocaleString('pt-BR')} moedas).` };
+  }
+
+  const nowIso = new Date().toISOString();
+  const updatedInstallments = targetCard.installments.map(i => (idSet.has(i.id) ? { ...i, paid: true, paidAt: nowIso } : i));
+  const hasRemainingUnpaid = updatedInstallments.some(i => !i.paid);
+
+  // Assim que não houver mais parcelas pendentes, o cartão cancelado some do sistema
+  const nextCanceledCards = hasRemainingUnpaid
+    ? canceledList.map(c => (c.cardNumber === canceledCardNumber ? { ...c, installments: updatedInstallments } : c))
+    : canceledList.filter(c => c.cardNumber !== canceledCardNumber);
+
+  const next: BankAccount = {
+    ...acc,
+    balance: acc.balance - totalToPay,
+    canceledCards: nextCanceledCards,
+    transactions: appendBankTx(acc, {
+      id: `tx_cancinv_${Date.now()}`,
+      type: 'withdraw',
+      amount: -totalToPay,
+      fee: 0,
+      description: `Quitação de parcela(s) do cartão cancelado (final ${canceledCardNumber.slice(-4)})`,
+      createdAt: nowIso,
+    }),
+  };
+  await saveBankAccount(next);
+  return {
+    ok: true,
+    message: hasRemainingUnpaid
+      ? `Parcela(s) paga(s) com sucesso! (-${totalToPay.toLocaleString('pt-BR')} moedas)`
+      : `Todas as parcelas do cartão final ${canceledCardNumber.slice(-4)} foram quitadas e ele foi removido do sistema!`,
+    account: next,
+  };
 }
 

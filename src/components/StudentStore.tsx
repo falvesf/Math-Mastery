@@ -2285,6 +2285,13 @@ gameEffect: item.gameEffect || 'none',
                     if (/expirad|vencid/i.test(res.message) && usingSaved) {
                       setUseSavedCard(false);
                     }
+                    if (res.account?.card?.locked) {
+                      setHasActiveCard(false);
+                      setCardStatus('locked');
+                      setCardCheckoutModal(null);
+                      setCardPinInput('');
+                      setCardCvcInput('');
+                    }
                     showToast(res.message, 'error');
                     return;
                   }

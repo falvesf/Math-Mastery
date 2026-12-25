@@ -41,7 +41,10 @@ import {
   requestBankCard,
   checkAndDeliverReadyBankCard,
   unlockBankCard,
+  resetBankCardPin,
+  requestReplacementBankCard,
   payCreditInvoice,
+  payCanceledCardInvoice,
   getCreditLimitForTier,
   getCardUsedCredit,
   getCardMonthSummary,
@@ -200,6 +203,14 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [marketTick, setMarketTick] = useState(Date.now());
   const [showTiersModal, setShowTiersModal] = useState(false);
+
+  // Recuperação / 2ª via de senha do cartão
+  const [cardRecoveryOpen, setCardRecoveryOpen] = useState(false);
+  const [recoveryCheckFailed, setRecoveryCheckFailed] = useState(false);
+  const [recBankPin, setRecBankPin] = useState('');
+  const [recIdentity, setRecIdentity] = useState('');
+  const [recNewCardPin, setRecNewCardPin] = useState('');
+  const [recDueDay, setRecDueDay] = useState(12);
 
   // Crypto MathCoin (MTC) states
   const [cryptoChartMode, setCryptoChartMode] = useState<'candles' | 'line'>('candles');
@@ -1447,12 +1458,14 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
                 </div>
 
                 {card.locked ? (
-                  <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem', border: '1px solid rgba(251, 191, 36, 0.45)' }}>
-                    <h4 style={{ margin: 0, color: '#fbbf24', fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                      <Lock size={18} /> Cartão Bloqueado (Segurança dos Correios)
+                  <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem', border: card.lockReason === 'too_many_attempts' ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(251, 191, 36, 0.45)' }}>
+                    <h4 style={{ margin: 0, color: card.lockReason === 'too_many_attempts' ? '#f87171' : '#fbbf24', fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                      <Lock size={18} /> {card.lockReason === 'too_many_attempts' ? 'Cartão Bloqueado por Segurança (5 Tentativas Incorretas)' : 'Cartão Bloqueado (Segurança dos Correios)'}
                     </h4>
                     <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                      Seu cartão acabou de chegar! Por segurança, digite a <strong>senha do cartão</strong> que você definiu na solicitação para desbloqueá-lo e liberar os dados e compras na Loja.
+                      {card.lockReason === 'too_many_attempts'
+                        ? 'Por segurança, seu cartão foi bloqueado após 5 tentativas incorretas de senha na Loja/Bazar. Digite a senha correta do cartão abaixo para desbloquear ou use a recuperação de senha.'
+                        : 'Seu cartão acabou de chegar! Por segurança, digite a senha do cartão que você definiu na solicitação para desbloqueá-lo e liberar os dados e compras na Loja.'}
                     </p>
                     <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
                       <input
@@ -1476,6 +1489,7 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
                               setUnlockPinInput('');
                               setToast({ type: 'ok', text: res.message });
                             } else {
+                              if (res.account) setAccount(res.account);
                               setToast({ type: 'err', text: res.message });
                             }
                           } finally {
@@ -1486,6 +1500,13 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
                         style={{ padding: '0.6rem 1.15rem', background: '#10b981', color: '#022c22', border: 'none', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                       >
                         <Unlock size={15} /> {busy ? 'Desbloqueando...' : 'Desbloquear Cartão'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCardRecoveryOpen(v => !v)}
+                        style={{ background: 'transparent', border: 'none', color: '#38bdf8', cursor: 'pointer', fontSize: '0.82rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.4rem' }}
+                      >
+                        <KeyRound size={14} /> Esqueci a senha do cartão
                       </button>
                     </div>
                   </div>
@@ -1568,8 +1589,276 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
                       ))}
                     </div>
                   )}
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '0.25rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setCardRecoveryOpen(v => !v)}
+                      style={{ background: 'transparent', border: 'none', color: '#38bdf8', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                    >
+                      <KeyRound size={13} /> Esqueci a senha do cartão / Solicitar 2ª via
+                    </button>
+                  </div>
                 </div>
                 )}
+
+                {/* Status de 2ª via em andamento */}
+                {account.cardRequest?.isReplacement && (
+                  <div className="glass-panel" style={{ padding: '0.95rem 1.1rem', border: '1px solid rgba(56,189,248,0.45)', background: 'rgba(56,189,248,0.08)', fontSize: '0.84rem', color: '#bae6fd' }}>
+                    {account.cardRequest.status === 'producing'
+                      ? `🏭 Sua 2ª via está em fabricação (previsão: ${new Date(account.cardRequest.readyAt).toLocaleString('pt-BR')}). Assim que chegar pelo Correio e for desbloqueada, o cartão anterior será cancelado.`
+                      : '📬 Sua 2ª via já chegou na Caixa de Mensagens! Resgate no Correio e desbloqueie aqui no Banco para substituir o cartão anterior.'}
+                  </div>
+                )}
+
+                {/* Renovação separada por expiração / vencimento próximo (<= 30 dias) */}
+                {(() => {
+                  const msLeft = new Date(card.expiresAt).getTime() - Date.now();
+                  const daysLeft = Math.ceil(msLeft / (1000 * 60 * 60 * 24));
+                  if (daysLeft > 30 || account.cardRequest) return null;
+                  return (
+                    <div className="glass-panel" style={{ padding: '0.95rem 1.1rem', border: '1px solid rgba(251, 191, 36, 0.45)', background: 'rgba(251, 191, 36, 0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                      <div style={{ fontSize: '0.82rem', color: '#fde68a' }}>
+                        {daysLeft <= 0
+                          ? `⚠️ Seu cartão venceu em ${card.expiryLabel}. Solicite a renovação para receber um novo cartão.`
+                          : `⏳ Seu cartão vence em ${daysLeft} dia(s) (${card.expiryLabel}). Você já pode solicitar a renovação antecipada.`}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          const pin = recNewCardPin && /^\d{4,6}$/.test(recNewCardPin) ? recNewCardPin : prompt('Defina a senha de 4 a 6 dígitos para o cartão renovado:') || '';
+                          if (!/^\d{4,6}$/.test(pin.trim())) {
+                            setToast({ type: 'err', text: 'A senha do cartão renovado deve ter entre 4 e 6 dígitos numéricos.' });
+                            return;
+                          }
+                          setBusy(true);
+                          try {
+                            const res = await requestReplacementBankCard({
+                              studentId: userData.uid,
+                              tenantId,
+                              holderName: userData.name || userData.characterName || 'Titular',
+                              newCardPin: pin,
+                              preferredDueDay: card.dueDay || 12,
+                              reason: 'renewal',
+                            });
+                            if (res.ok && res.account) {
+                              setAccount(res.account);
+                              setToast({ type: 'ok', text: res.message });
+                            } else {
+                              setToast({ type: 'err', text: res.message });
+                            }
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="login-btn"
+                        style={{ padding: '0.48rem 0.95rem', background: '#fbbf24', color: '#000', border: 'none', fontWeight: 800, fontSize: '0.78rem' }}
+                      >
+                        Renovar Cartão (1 dia)
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                {/* Painel de Segurança: Redefinir senha do cartão (e 2ª via somente se falhar na validação) */}
+                {cardRecoveryOpen && (
+                  <div className="glass-panel" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.75rem', border: '1px solid rgba(56,189,248,0.4)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <h4 style={{ margin: 0, color: '#38bdf8', fontSize: '0.98rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <KeyRound size={16} /> Redefinir Senha do Cartão
+                      </h4>
+                      <button type="button" onClick={() => { setCardRecoveryOpen(false); setRecoveryCheckFailed(false); }} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.8rem' }}>Fechar</button>
+                    </div>
+                    <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                      Por segurança, confirme sua <strong>senha do Banco</strong> e seu <strong>e-mail ou nome completo</strong> cadastrado para redefinir a senha do cartão atual:
+                    </p>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0.55rem' }}>
+                      <input
+                        type="password"
+                        maxLength={6}
+                        value={recBankPin}
+                        onChange={e => setRecBankPin(e.target.value.replace(/\D/g, ''))}
+                        placeholder="Senha atual do Banco"
+                        style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'var(--bg-dark)', color: 'var(--text-primary)' }}
+                      />
+                      <input
+                        type="text"
+                        value={recIdentity}
+                        onChange={e => setRecIdentity(e.target.value)}
+                        placeholder="E-mail ou Nome completo cadastrado"
+                        style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'var(--bg-dark)', color: 'var(--text-primary)' }}
+                      />
+                      <input
+                        type="password"
+                        maxLength={6}
+                        value={recNewCardPin}
+                        onChange={e => setRecNewCardPin(e.target.value.replace(/\D/g, ''))}
+                        placeholder="Nova senha do cartão (4-6 dígitos)"
+                        style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'var(--bg-dark)', color: 'var(--text-primary)' }}
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        setToast(null);
+                        try {
+                          const res = await resetBankCardPin({
+                            studentId: userData.uid,
+                            tenantId,
+                            bankPinInput: recBankPin,
+                            verifyIdentityInput: recIdentity,
+                            userEmail: userData.email,
+                            userName: userData.name,
+                            newCardPin: recNewCardPin,
+                          });
+                          if (res.ok && res.account) {
+                            setAccount(res.account);
+                            setCardRecoveryOpen(false);
+                            setRecoveryCheckFailed(false);
+                            setRecBankPin('');
+                            setRecIdentity('');
+                            setRecNewCardPin('');
+                            setToast({ type: 'ok', text: res.message });
+                          } else {
+                            setRecoveryCheckFailed(true);
+                            setToast({ type: 'err', text: res.message });
+                          }
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="login-btn"
+                      style={{ alignSelf: 'flex-start', padding: '0.55rem 1.1rem', background: '#10b981', color: '#022c22', border: 'none', fontWeight: 800 }}
+                    >
+                      {busy ? 'Validando...' : 'Confirmar e Redefinir Senha'}
+                    </button>
+
+                    {/* 2ª via aparece SOMENTE se o usuário não conseguiu confirmar a validação de segurança */}
+                    {recoveryCheckFailed && !account.cardRequest && (
+                      <div style={{ marginTop: '0.35rem', padding: '0.85rem', borderRadius: '10px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.35)', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                        <div style={{ fontSize: '0.8rem', color: '#fca5a5', lineHeight: 1.45 }}>
+                          <strong>Não conseguiu confirmar os dados acima?</strong> Como último recurso, você pode solicitar a emissão de uma <strong>2ª via (novo cartão)</strong>. O novo cartão leva <strong>1 dia</strong> para chegar pelo Correio; o cartão atual será cancelado assim que você desbloquear o novo (parcelas pendentes continuarão aqui no Banco até a quitação).
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <input
+                            type="password"
+                            maxLength={6}
+                            value={recNewCardPin}
+                            onChange={e => setRecNewCardPin(e.target.value.replace(/\D/g, ''))}
+                            placeholder="Senha do novo cartão (4-6 dígitos)"
+                            style={{ width: '220px', padding: '0.5rem 0.65rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'var(--bg-dark)', color: 'var(--text-primary)' }}
+                          />
+                          <select
+                            value={recDueDay}
+                            onChange={e => setRecDueDay(Number(e.target.value))}
+                            style={{ padding: '0.5rem 0.65rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'var(--bg-dark)', color: 'var(--text-primary)' }}
+                          >
+                            {CARD_BILLING_CYCLES.map(c => (
+                              <option key={c.dueDay} value={c.dueDay}>Vencimento dia {c.dueDay}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              setToast(null);
+                              try {
+                                const res = await requestReplacementBankCard({
+                                  studentId: userData.uid,
+                                  tenantId,
+                                  holderName: userData.name || userData.characterName || 'Titular',
+                                  newCardPin: recNewCardPin,
+                                  preferredDueDay: recDueDay,
+                                  reason: 'lost_credentials',
+                                });
+                                if (res.ok && res.account) {
+                                  setAccount(res.account);
+                                  setCardRecoveryOpen(false);
+                                  setRecoveryCheckFailed(false);
+                                  setRecBankPin('');
+                                  setRecIdentity('');
+                                  setRecNewCardPin('');
+                                  setToast({ type: 'ok', text: res.message });
+                                } else {
+                                  setToast({ type: 'err', text: res.message });
+                                }
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="login-btn"
+                            style={{ padding: '0.5rem 0.95rem', background: '#38bdf8', color: '#082f49', border: 'none', fontWeight: 800, fontSize: '0.78rem' }}
+                          >
+                            Solicitar 2ª Via (1 dia)
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Cartões cancelados que ainda possuem parcelas pendentes */}
+                {(account.canceledCards || []).map(oldCard => {
+                  const unpaidOld = (oldCard.installments || []).filter(i => !i.paid);
+                  if (unpaidOld.length === 0) return null;
+                  const totalOldUnpaid = unpaidOld.reduce((s, i) => s + (i.amount || 0), 0);
+                  return (
+                    <div key={oldCard.cardNumber} className="glass-panel" style={{ padding: '1rem 1.15rem', border: '1px solid rgba(245,158,11,0.45)', background: 'rgba(245,158,11,0.06)', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <div>
+                          <strong style={{ color: '#fbbf24', fontSize: '0.9rem' }}>
+                            Cartão Cancelado (final {oldCard.cardNumber.slice(-4)}) • Parcelas Pendentes
+                          </strong>
+                          <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                            Não pode mais ser usado para compras. Ao quitar todas as {unpaidOld.length} parcela(s), ele será removido automaticamente.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            setToast(null);
+                            try {
+                              const res = await payCanceledCardInvoice(
+                                userData.uid,
+                                tenantId,
+                                oldCard.cardNumber,
+                                unpaidOld.map(i => i.id)
+                              );
+                              if (res.ok && res.account) {
+                                setAccount(res.account);
+                                setToast({ type: 'ok', text: res.message });
+                              } else {
+                                setToast({ type: 'err', text: res.message });
+                              }
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                          className="login-btn"
+                          style={{ padding: '0.48rem 0.9rem', background: '#f59e0b', color: '#000', border: 'none', fontWeight: 800, fontSize: '0.78rem' }}
+                        >
+                          Quitar tudo ({totalOldUnpaid.toLocaleString('pt-BR')} moedas)
+                        </button>
+                      </div>
+                      <div style={{ maxHeight: '110px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                        {unpaidOld.map(inst => (
+                          <div key={inst.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', padding: '0.3rem 0.5rem', borderRadius: '6px', background: 'rgba(255,255,255,0.04)', color: '#cbd5e1' }}>
+                            <span>{inst.dueMonth} • {inst.description} ({inst.installmentNumber}/{inst.totalInstallments})</span>
+                            <strong style={{ color: '#fbbf24' }}>{inst.amount.toLocaleString('pt-BR')}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
