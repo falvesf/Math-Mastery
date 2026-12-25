@@ -172,6 +172,58 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
   const [cardCvcInput, setCardCvcInput] = useState('');
   const [cardPinInput, setCardPinInput] = useState('');
   const [cardProcessing, setCardProcessing] = useState(false);
+
+  const isSavedCardExpired = (expiry: string) => {
+    const m = /^(\d{2})\/(\d{2})$/.exec((expiry || '').trim());
+    if (!m) return true;
+    const mm = Number(m[1]);
+    const yy = 2000 + Number(m[2]);
+    if (mm < 1 || mm > 12) return true;
+    const now = new Date();
+    const curY = now.getFullYear();
+    const curM = now.getMonth() + 1;
+    return yy < curY || (yy === curY && mm < curM);
+  };
+
+  const [savedCard, setSavedCard] = useState<{ number: string; last4: string; expiry: string } | null>(() => {
+    try {
+      const dbCard = (userData?.inventoryPreferences as any)?.savedBankCard;
+      if (dbCard?.number && dbCard?.expiry) return dbCard;
+      const raw = localStorage.getItem(`mm_saved_card_${userData?.uid || ''}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.number && parsed?.expiry) return parsed;
+      }
+    } catch {}
+    return null;
+  });
+  const [useSavedCard, setUseSavedCard] = useState<boolean>(true);
+  const [saveCardPrompt, setSaveCardPrompt] = useState<{ number: string; last4: string; expiry: string } | null>(null);
+
+  const persistSavedCard = async (cardData: { number: string; last4: string; expiry: string } | null) => {
+    setSavedCard(cardData);
+    try {
+      if (cardData) {
+        localStorage.setItem(`mm_saved_card_${userData?.uid || ''}`, JSON.stringify(cardData));
+      } else {
+        localStorage.removeItem(`mm_saved_card_${userData?.uid || ''}`);
+      }
+    } catch {}
+    if (userData?.uid) {
+      const prefs = { ...((userData as any).inventoryPreferences || {}), savedBankCard: cardData };
+      (userData as any).inventoryPreferences = prefs;
+      await supabase.from('users').update({ inventory_preferences: prefs }).eq('id', userData.uid);
+    }
+  };
+
+  useEffect(() => {
+    if (cardCheckoutModal) {
+      const validSaved = !!(savedCard && !isSavedCardExpired(savedCard.expiry));
+      setUseSavedCard(validSaved);
+      setCardCvcInput('');
+      setCardPinInput('');
+    }
+  }, [cardCheckoutModal]);
   const isStaffUser = !!(userData && userData.role !== 'student' && !userData.studentViewActive);
   const bankUnlocked = isStaffUser || isBankUnlockedForStudent(userData?.xp || 0, userData?.classId);
 
@@ -2132,20 +2184,89 @@ gameEffect: item.gameEffect || 'none',
               );
             })()}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-              <input type="text" value={cardNumberInput} onChange={e => setCardNumberInput(e.target.value)} placeholder="Número do cartão (16 dígitos)" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }} />
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-                <input type="text" maxLength={5} value={cardExpiryInput} onChange={e => setCardExpiryInput(e.target.value)} placeholder="Validade (MM/AA)" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }} />
-                <input type="text" maxLength={3} value={cardCvcInput} onChange={e => setCardCvcInput(e.target.value.replace(/\D/g, ''))} placeholder="CVC (3 dígitos)" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }} />
-              </div>
-              <input type="password" maxLength={6} value={cardPinInput} onChange={e => setCardPinInput(e.target.value.replace(/\D/g, ''))} placeholder="Senha do cartão" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
-            </div>
+            {(() => {
+              const savedExpired = !!(savedCard && isSavedCardExpired(savedCard.expiry));
+              const usingSaved = !!(savedCard && !savedExpired && useSavedCard);
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                  {savedExpired && savedCard && (
+                    <div style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.45)', color: '#fca5a5', fontSize: '0.78rem' }}>
+                      ⚠️ Seu cartão salvo (•••• {savedCard.last4}, val. {savedCard.expiry}) expirou e não pode ser usado. Atualize os dados abaixo.
+                    </div>
+                  )}
+
+                  {usingSaved && savedCard ? (
+                    <>
+                      <div style={{ padding: '0.65rem 0.75rem', borderRadius: '8px', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
+                          <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#34d399', fontFamily: 'monospace' }}>
+                            💳 •••• •••• •••• {savedCard.last4}
+                          </span>
+                          <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                            Validade: ••/•• (dados ocultos)
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.4rem' }}>
+                          <button
+                            type="button"
+                            onClick={() => setUseSavedCard(false)}
+                            style={{ fontSize: '0.7rem', padding: '0.25rem 0.5rem', borderRadius: '6px', background: 'rgba(255,255,255,0.08)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', cursor: 'pointer' }}
+                          >
+                            Outro cartão
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { persistSavedCard(null); setUseSavedCard(false); }}
+                            style={{ fontSize: '0.7rem', padding: '0.25rem 0.5rem', borderRadius: '6px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', color: '#fca5a5', cursor: 'pointer' }}
+                          >
+                            Remover
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                        <input type="password" maxLength={3} value={cardCvcInput} onChange={e => setCardCvcInput(e.target.value.replace(/\D/g, ''))} placeholder="CVC (3 dígitos)" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }} />
+                        <input type="password" maxLength={6} value={cardPinInput} onChange={e => setCardPinInput(e.target.value.replace(/\D/g, ''))} placeholder="Senha do cartão" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {savedCard && !savedExpired && (
+                        <button
+                          type="button"
+                          onClick={() => setUseSavedCard(true)}
+                          style={{ alignSelf: 'flex-start', fontSize: '0.74rem', padding: '0.25rem 0.55rem', borderRadius: '6px', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.35)', color: '#7dd3fc', cursor: 'pointer' }}
+                        >
+                          ← Usar cartão salvo (•••• {savedCard.last4})
+                        </button>
+                      )}
+                      <input type="text" value={cardNumberInput} onChange={e => setCardNumberInput(e.target.value)} placeholder="Número do cartão (16 dígitos)" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }} />
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                        <input type="text" maxLength={5} value={cardExpiryInput} onChange={e => setCardExpiryInput(e.target.value)} placeholder="Validade (MM/AA)" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }} />
+                        <input type="text" maxLength={3} value={cardCvcInput} onChange={e => setCardCvcInput(e.target.value.replace(/\D/g, ''))} placeholder="CVC (3 dígitos)" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }} />
+                      </div>
+                      <input type="password" maxLength={6} value={cardPinInput} onChange={e => setCardPinInput(e.target.value.replace(/\D/g, ''))} placeholder="Senha do cartão" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
+                    </>
+                  )}
+                </div>
+              );
+            })()}
 
             <button
               type="button"
               disabled={cardProcessing}
               onClick={async () => {
                 if (!userData?.uid || !tenantId || !cardCheckoutModal) return;
+                const savedExpired = !!(savedCard && isSavedCardExpired(savedCard.expiry));
+                const usingSaved = !!(savedCard && !savedExpired && useSavedCard);
+                const effNumber = usingSaved && savedCard ? savedCard.number : cardNumberInput;
+                const effExpiry = usingSaved && savedCard ? savedCard.expiry : cardExpiryInput;
+
+                if (usingSaved && savedExpired) {
+                  showToast('Cartão salvo expirado! Atualize os dados do cartão.', 'error');
+                  setUseSavedCard(false);
+                  return;
+                }
+
                 setCardProcessing(true);
                 try {
                   const res = await payWithBankCard({
@@ -2154,25 +2275,41 @@ gameEffect: item.gameEffect || 'none',
                     mode: cardMode,
                     amount: cardCheckoutModal.amount,
                     installments: cardMode === 'credit' ? cardInstallments : 1,
-                    cardNumberInput,
-                    expiryInput: cardExpiryInput,
+                    cardNumberInput: effNumber,
+                    expiryInput: effExpiry,
                     cvcInput: cardCvcInput,
                     pinInput: cardPinInput,
                     description: cardCheckoutModal.label,
                   });
                   if (!res.ok) {
+                    if (/expirad|vencid/i.test(res.message) && usingSaved) {
+                      setUseSavedCard(false);
+                    }
                     showToast(res.message, 'error');
                     return;
                   }
                   if (res.account) setBankBalance(res.account.balance || 0);
+                  const cleanDigits = effNumber.replace(/\D/g, '');
+                  const cleanExpiry = effExpiry.trim();
+                  const shouldPromptSave = !usingSaved && cleanDigits.length >= 12 && (
+                    !savedCard || savedCard.number !== cleanDigits || savedCard.expiry !== cleanExpiry
+                  );
                   const target = cardCheckoutModal;
                   setCardCheckoutModal(null);
                   setCardPinInput('');
+                  setCardCvcInput('');
                   showToast(res.message, 'success');
                   if (target.kind === 'official') {
                     await handlePurchase(target.item, target.isGift, 'coins', true);
                   } else {
                     await submitMarketBuy(true);
+                  }
+                  if (shouldPromptSave) {
+                    setSaveCardPrompt({
+                      number: cleanDigits,
+                      last4: cleanDigits.slice(-4),
+                      expiry: cleanExpiry,
+                    });
                   }
                 } finally {
                   setCardProcessing(false);
@@ -2183,6 +2320,44 @@ gameEffect: item.gameEffect || 'none',
             >
               {cardProcessing ? 'Processando...' : `Autorizar ${cardMode === 'debit' ? 'Débito' : 'Crédito'}`}
             </button>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Modal: Perguntar se deseja salvar o cartão para futuras compras */}
+      {saveCardPrompt && createPortal(
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(5px)', zIndex: 10060, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }} onClick={() => setSaveCardPrompt(null)}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ width: '400px', maxWidth: '95vw', padding: '1.35rem', border: '1px solid rgba(56,189,248,0.45)', background: 'var(--bg-dark)', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            <h3 style={{ margin: 0, fontSize: '1.02rem', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <CreditCard size={18} /> Salvar Cartão para Futuras Compras?
+            </h3>
+            <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Deseja salvar os dados do cartão <strong style={{ color: 'var(--text-primary)', fontFamily: 'monospace' }}>•••• {saveCardPrompt.last4}</strong>? Nas próximas compras, eles ficarão ocultos e você precisará digitar apenas o <strong>CVC</strong> e a <strong>senha</strong> (enquanto o cartão não expirar).
+            </p>
+            <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={() => setSaveCardPrompt(null)}
+                className="login-btn"
+                style={{ padding: '0.5rem 0.9rem', background: 'transparent', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)' }}
+              >
+                Agora não
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const toSave = saveCardPrompt;
+                  setSaveCardPrompt(null);
+                  await persistSavedCard(toSave);
+                  showToast(`Cartão •••• ${toSave.last4} salvo com segurança!`, 'success');
+                }}
+                className="login-btn"
+                style={{ padding: '0.5rem 1rem', background: '#10b981', color: '#022c22', border: 'none', fontWeight: 800 }}
+              >
+                Sim, salvar cartão
+              </button>
+            </div>
           </div>
         </div>,
         document.body
