@@ -5,6 +5,7 @@ import * as THREE from 'skinview3d/node_modules/three';
 import { GLTFLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import AvatarCharacter, { type AvatarConfig } from './AvatarCharacter';
 import { useAuth } from '../contexts/AuthContext';
+import { supabase } from '../lib/supabase';
 import { askSystemAssistant, type AssistantMessage } from '../lib/systemAssistantAi';
 
 type AssistantPersona = 'alex' | 'steve';
@@ -482,8 +483,8 @@ const DEFAULT_OFFSET: AnchorOffset = { right: 20, bottom: 92 };
 
 function clampOffset(offset: AnchorOffset, isOpen: boolean): AnchorOffset {
   if (typeof window === 'undefined') return offset;
-  const maxRight = Math.max(12, window.innerWidth - (isOpen ? 330 : 140));
-  const maxBottom = Math.max(12, window.innerHeight - (isOpen ? 420 : 60));
+  const maxRight = Math.max(12, window.innerWidth - (isOpen ? 330 : 52));
+  const maxBottom = Math.max(12, window.innerHeight - (isOpen ? 420 : 52));
   return {
     right: Math.min(Math.max(10, offset.right), maxRight),
     bottom: Math.min(Math.max(12, offset.bottom), maxBottom),
@@ -491,7 +492,7 @@ function clampOffset(offset: AnchorOffset, isOpen: boolean): AnchorOffset {
 }
 
 export default function VirtualAssistant() {
-  const { currentUser, userData } = useAuth();
+  const { currentUser, userData, updateUserDataLocally } = useAuth();
   const location = useLocation();
 
   const [isOpen, setIsOpen] = useState<boolean>(() => {
@@ -512,7 +513,12 @@ export default function VirtualAssistant() {
 
   const [offset, setOffset] = useState<AnchorOffset>(() => {
     try {
-      const raw = localStorage.getItem(POS_STORAGE_KEY);
+      const dbPos = (userData?.inventoryPreferences as any)?.assistantPos;
+      if (typeof dbPos?.right === 'number' && typeof dbPos?.bottom === 'number') {
+        return dbPos;
+      }
+      const key = userData?.uid ? `${POS_STORAGE_KEY}_${userData.uid}` : POS_STORAGE_KEY;
+      const raw = localStorage.getItem(key) || localStorage.getItem(POS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (typeof parsed?.right === 'number' && typeof parsed?.bottom === 'number') {
@@ -522,6 +528,28 @@ export default function VirtualAssistant() {
     } catch {}
     return DEFAULT_OFFSET;
   });
+
+  // Sincroniza posição salva do banco/localStorage quando o usuário entra no sistema
+  useEffect(() => {
+    if (!userData?.uid) return;
+    const dbPos = (userData.inventoryPreferences as any)?.assistantPos;
+    if (typeof dbPos?.right === 'number' && typeof dbPos?.bottom === 'number') {
+      setOffset(dbPos);
+      try {
+        localStorage.setItem(`${POS_STORAGE_KEY}_${userData.uid}`, JSON.stringify(dbPos));
+      } catch {}
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`${POS_STORAGE_KEY}_${userData.uid}`) || localStorage.getItem(POS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.right === 'number' && typeof parsed?.bottom === 'number') {
+          setOffset(parsed);
+        }
+      }
+    } catch {}
+  }, [userData?.uid, (userData?.inventoryPreferences as any)?.assistantPos]);
 
   const [resolvedGlbUrls, setResolvedGlbUrls] = useState<Partial<Record<AssistantPersona, string>>>({});
   const [activeSection, setActiveSection] = useState<string>(() => {
@@ -579,7 +607,6 @@ export default function VirtualAssistant() {
     try {
       localStorage.setItem(OPEN_STORAGE_KEY, String(isOpen));
     } catch {}
-    setOffset(prev => clampOffset(prev, isOpen));
     if (isOpen) {
       setTimeout(() => inputRef.current?.focus(), 120);
     }
@@ -591,17 +618,12 @@ export default function VirtualAssistant() {
     } catch {}
   }, [persona]);
 
+  const [, setViewportTick] = useState(0);
   useEffect(() => {
-    try {
-      localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(offset));
-    } catch {}
-  }, [offset]);
-
-  useEffect(() => {
-    const onResize = () => setOffset(prev => clampOffset(prev, isOpen));
+    const onResize = () => setViewportTick(t => t + 1);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [isOpen]);
+  }, []);
 
   useEffect(() => {
     const onCtx = (ev: Event) => {
@@ -621,17 +643,35 @@ export default function VirtualAssistant() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading, isOpen]);
 
+  const saveOffsetForUser = useCallback((pos: AnchorOffset) => {
+    try {
+      if (userData?.uid) {
+        localStorage.setItem(`${POS_STORAGE_KEY}_${userData.uid}`, JSON.stringify(pos));
+      }
+      localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(pos));
+    } catch {}
+    if (userData?.uid) {
+      const newPrefs = { ...(userData.inventoryPreferences || {}), assistantPos: pos };
+      updateUserDataLocally({ inventoryPreferences: newPrefs });
+      Promise.resolve(
+        supabase.from('users').update({ inventory_preferences: newPrefs }).eq('id', userData.uid)
+      ).catch(() => {});
+    }
+  }, [userData?.uid, userData?.inventoryPreferences, updateUserDataLocally]);
+
   const startDrag = useCallback((e: React.PointerEvent) => {
     // Não inicia drag ao clicar em botões dentro do header
     if ((e.target as HTMLElement)?.closest('button')) return;
     e.preventDefault();
+    const baseOffset = clampOffset(offset, isOpen);
     dragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
-      startRight: offset.right,
-      startBottom: offset.bottom,
+      startRight: baseOffset.right,
+      startBottom: baseOffset.bottom,
       moved: false,
     };
+    let latestPos = baseOffset;
 
     const onMove = (ev: PointerEvent) => {
       if (!dragRef.current) return;
@@ -640,20 +680,23 @@ export default function VirtualAssistant() {
       if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
         dragRef.current.moved = true;
       }
-      const next = clampOffset(
+      latestPos = clampOffset(
         {
           right: dragRef.current.startRight - dx,
           bottom: dragRef.current.startBottom - dy,
         },
         isOpen
       );
-      setOffset(next);
+      setOffset(latestPos);
     };
 
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (dragRef.current?.moved) {
+        saveOffsetForUser(latestPos);
+      }
       setTimeout(() => {
         dragRef.current = null;
       }, 20);
@@ -662,7 +705,7 @@ export default function VirtualAssistant() {
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
-  }, [offset.right, offset.bottom, isOpen]);
+  }, [offset, isOpen, saveOffsetForUser]);
 
   const avatarConfig = useMemo<AvatarConfig>(() => {
     return BASE_PERSONA_CONFIGS[persona];
@@ -673,6 +716,7 @@ export default function VirtualAssistant() {
   if (location.pathname.startsWith('/gala')) return null;
 
   const personaLabel = persona === 'alex' ? 'Alex' : 'Steve';
+  const renderOffset = clampOffset(offset, isOpen);
 
   const handleSend = async (customText?: string) => {
     const text = (customText ?? input).trim();
@@ -716,8 +760,8 @@ export default function VirtualAssistant() {
         title={`Ajuda IA • ${contextual.label} (arraste para mover)`}
         style={{
           position: 'fixed',
-          bottom: `${offset.bottom}px`,
-          right: `${offset.right}px`,
+          bottom: `${renderOffset.bottom}px`,
+          right: `${renderOffset.right}px`,
           zIndex: 99990,
           width: '40px',
           height: '40px',
@@ -756,8 +800,8 @@ export default function VirtualAssistant() {
     <div
       style={{
         position: 'fixed',
-        bottom: `${offset.bottom}px`,
-        right: `${offset.right}px`,
+        bottom: `${renderOffset.bottom}px`,
+        right: `${renderOffset.right}px`,
         zIndex: 99990,
         display: 'flex',
         flexDirection: 'column',
