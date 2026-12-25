@@ -4374,7 +4374,7 @@ export default function Dashboard() {
 
               {profileTab === 'inventory' && (
                 <div className="glass-panel" style={{ flex: '2 1 450px', width: '100%', padding: '1.25rem', display: 'flex', flexDirection: 'column', minHeight: '450px', maxHeight: '80vh', overflow: 'hidden' }}>
-                  {userData && <StudentInventory userData={userData} highlightMemoryChestYear={highlightMemoryChestYear} onEquip={() => {
+                  {userData && <StudentInventory userData={userData} highlightMemoryChestYear={highlightMemoryChestYear} onOpenBank={() => setActiveTab('bank')} onEquip={() => {
                     invalidateEquippedItems(userData.uid);
                     setInventoryRefresh(r => r + 1);
                     setCubeRotation(prev => prev % 360 !== 0 ? Math.round(prev / 360) * 360 : prev);

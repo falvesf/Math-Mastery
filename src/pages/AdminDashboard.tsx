@@ -502,10 +502,41 @@ const isLikelyUrl = (str?: string) => !!str && /^(https?:\/\/|\/|data:image\/)/i
 
 export default function AdminDashboard() {
   const { showAlert, showConfirm, showToast } = useDialog();
-  const { userData, startImpersonation } = useAuth();
+  const { userData, startImpersonation, updateUserDataLocally } = useAuth();
   const { tenant, tenantId, tenants, isSuperAdmin, noTenants, switchTenant, createTenant, updateTenant, deleteTenant, refreshTenants } = useTenant();
   const { can: canView, loading: permsLoading } = usePermissions();
   const navigate = useNavigate();
+
+  // Guias favoritadas (fixadas primeiro) salvas nas preferências do usuário no banco
+  const [favoriteAdminTabs, setFavoriteAdminTabs] = useState<string[]>(() => {
+    const dbFavs = (userData?.inventoryPreferences as any)?.favoriteAdminTabs;
+    if (Array.isArray(dbFavs)) return dbFavs;
+    try {
+      const cached = localStorage.getItem(`fav_admin_tabs_${userData?.uid || ''}`);
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    const dbFavs = (userData?.inventoryPreferences as any)?.favoriteAdminTabs;
+    if (Array.isArray(dbFavs)) {
+      setFavoriteAdminTabs(dbFavs);
+    }
+  }, [userData?.uid, (userData?.inventoryPreferences as any)?.favoriteAdminTabs]);
+
+  const toggleFavoriteAdminTab = async (tabKey: string) => {
+    const exists = favoriteAdminTabs.includes(tabKey);
+    const next = exists ? favoriteAdminTabs.filter(k => k !== tabKey) : [...favoriteAdminTabs, tabKey];
+    setFavoriteAdminTabs(next);
+    if (userData?.uid) {
+      try { localStorage.setItem(`fav_admin_tabs_${userData.uid}`, JSON.stringify(next)); } catch { /* noop */ }
+      const newPrefs = { ...(userData.inventoryPreferences || {}), favoriteAdminTabs: next };
+      updateUserDataLocally({ inventoryPreferences: newPrefs });
+      await supabase.from('users').update({ inventory_preferences: newPrefs }).eq('id', userData.uid);
+    }
+  };
   // Nome da função que dá título ao painel (função de hierarquia ou base)
   const [panelRoleName, setPanelRoleName] = useState(() => baseRolePanelLabel(userData?.role));
   useEffect(() => {
@@ -2668,17 +2699,56 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         {activeTab === 'general' && (
           <div className="general-tabs-wrap" style={{ flexShrink: 0, position: 'sticky', top: 0, zIndex: 40, background: 'var(--bg-card)', padding: '0.4rem 0', marginBottom: generalTab === 'gradebook' ? '0.4rem' : '0.9rem', borderBottom: '1px solid var(--border-glass)' }}>
             <div className="hide-scrollbar" style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', whiteSpace: 'nowrap' }}>
-              {generalTabOptions.filter(t => t.check).map(tab => (
-                <button
-                  key={tab.key}
-                  onClick={() => setGeneralTab(tab.key as any)}
-                  className={`general-tab-btn ${generalTab === tab.key ? 'active' : ''}`}
-                  style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.65rem 1.1rem', borderRadius: '10px', border: generalTab === tab.key ? '1px solid var(--gold-primary)' : '1px solid var(--border-glass)', cursor: 'pointer', fontSize: '0.92rem', fontWeight: generalTab === tab.key ? 'bold' : 'normal', background: generalTab === tab.key ? 'var(--gold-primary)' : 'var(--bg-card)', color: generalTab === tab.key ? 'var(--text-on-gold, #000)' : 'var(--text-primary)', flexShrink: 0, boxShadow: generalTab === tab.key ? '0 2px 10px rgba(218, 165, 32, 0.3)' : 'none' }}
-                  title={tab.label}
-                >
-                  {tab.icon} <span className="general-tab-text">{tab.label}</span>
-                </button>
-              ))}
+              {generalTabOptions
+                .filter(t => t.check)
+                .sort((a, b) => {
+                  const fa = favoriteAdminTabs.includes(a.key) ? 0 : 1;
+                  const fb = favoriteAdminTabs.includes(b.key) ? 0 : 1;
+                  if (fa !== fb) return fa - fb;
+                  return a.label.localeCompare(b.label, 'pt-BR');
+                })
+                .map(tab => {
+                  const isFav = favoriteAdminTabs.includes(tab.key);
+                  const isActive = generalTab === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      onClick={() => setGeneralTab(tab.key as any)}
+                      className={`general-tab-btn ${isActive ? 'active' : ''}`}
+                      style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.65rem 0.95rem', borderRadius: '10px', border: isActive ? '1px solid var(--gold-primary)' : (isFav ? '1px solid rgba(251, 191, 36, 0.45)' : '1px solid var(--border-glass)'), cursor: 'pointer', fontSize: '0.92rem', fontWeight: isActive ? 'bold' : 'normal', background: isActive ? 'var(--gold-primary)' : 'var(--bg-card)', color: isActive ? 'var(--text-on-gold, #000)' : 'var(--text-primary)', flexShrink: 0, boxShadow: isActive ? '0 2px 10px rgba(218, 165, 32, 0.3)' : 'none' }}
+                      title={tab.label}
+                    >
+                      {tab.icon}
+                      <span className="general-tab-text">{tab.label}</span>
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFavoriteAdminTab(tab.key);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            toggleFavoriteAdminTab(tab.key);
+                          }
+                        }}
+                        title={isFav ? 'Remover dos favoritos' : 'Fixar guia nos favoritos'}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          marginLeft: '0.15rem',
+                          color: isFav ? (isActive ? '#000' : '#fbbf24') : (isActive ? 'rgba(0,0,0,0.45)' : 'var(--text-secondary)'),
+                          opacity: isFav ? 1 : 0.6,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Star size={13} fill={isFav ? 'currentColor' : 'none'} />
+                      </span>
+                    </button>
+                  );
+                })}
             </div>
           </div>
         )}

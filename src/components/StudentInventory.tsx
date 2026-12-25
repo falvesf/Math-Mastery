@@ -2,11 +2,13 @@ import { useState, useEffect, useRef } from 'react';
 // @ts-ignore
 import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
-import { Package, Lock, Terminal, Search, LayoutGrid, Grid, List as ListIcon, Image as ImageIcon, Shield, Coins, Trash2, Zap, Hand, Sparkles, FlaskConical, Sword, Filter, X, Archive } from 'lucide-react';
+import { Package, Lock, Terminal, Search, LayoutGrid, Grid, List as ListIcon, Image as ImageIcon, Shield, Coins, Trash2, Zap, Hand, Sparkles, FlaskConical, Sword, Filter, X, Archive, Landmark } from 'lucide-react';
 import CachedImage from './CachedImage';
 import SkinBuffIcon from './SkinBuffIcon';
 import ItemIcon from './ItemIcon';
 import ItemTooltip from './ItemTooltip';
+import BankCard3D from './BankCard3D';
+import { BANK_ACCOUNT_TIERS, isBankUnlockedForStudent } from '../lib/bank';
 import type { UserData } from '../contexts/AuthContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
@@ -145,10 +147,47 @@ function MemoryChestIcon({ year, size = 48 }: { year: number; size?: number }) {
   );
 }
 
-export default function StudentInventory({ userData, onEquip, inventoryRefresh, highlightMemoryChestYear }: { userData: UserData, onEquip?: () => void, inventoryRefresh?: number, highlightMemoryChestYear?: number | null }) {
+function BankCardSlotIcon({ tierId, size = 44 }: { tierId?: string; size?: number }) {
+  const tier = BANK_ACCOUNT_TIERS.find(t => t.id === tierId) || BANK_ACCOUNT_TIERS[0];
+  const w = Math.round(size * 1.12);
+  const h = Math.round(w / 1.55);
+  return (
+    <div
+      style={{
+        width: `${w}px`,
+        height: `${h}px`,
+        borderRadius: '6px',
+        background: tier.gradient,
+        border: `1.5px solid ${tier.borderColor}`,
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
+        padding: '3px 4px',
+        boxShadow: '0 3px 8px rgba(0,0,0,0.45)',
+        position: 'relative',
+        overflow: 'hidden',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ width: '9px', height: '6px', borderRadius: '1.5px', background: 'linear-gradient(135deg, #fde68a, #d97706)' }} />
+        <span style={{ fontSize: '5px', fontWeight: 800, color: tier.accentColor, letterSpacing: '0.2px' }}>MM</span>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span style={{ fontSize: '5px', fontFamily: 'monospace', color: '#e2e8f0', opacity: 0.9 }}>••••</span>
+        <div style={{ display: 'flex', alignItems: 'center' }}>
+          <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#ef4444' }} />
+          <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#f59e0b', marginLeft: '-2px' }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function StudentInventory({ userData, onEquip, inventoryRefresh, highlightMemoryChestYear, onOpenBank }: { userData: UserData, onEquip?: () => void, inventoryRefresh?: number, highlightMemoryChestYear?: number | null, onOpenBank?: () => void }) {
   const { showAlert, showConfirm, showConfirmWithCheckbox, showToast, showPrompt } = useDialog();
   const { tenantId } = useTenant();
   const { updateUserDataLocally } = useAuth();
+  const [cardPreviewItem, setCardPreviewItem] = useState<UserItem | null>(null);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [items, setItems] = useState<UserItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1654,6 +1693,8 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh, 
                     if (item.isMemoryChest && !isOverflow) {
                       setMemoryChestInitialYear(item.memoryChestYear ?? null);
                       setIsMemoryChestsOpen(true);
+                    } else if ((item as any).isBankCardItem) {
+                      setCardPreviewItem(item);
                     }
                   }}
                   onMouseEnter={(e) => {
@@ -1690,7 +1731,7 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh, 
                   onDragEnd={(e) => {
                     setHoveredItem(null);
                     setDraggedItem(null);
-                    if (item.isMemoryChest) return;
+                    if (item.isMemoryChest || (item as any).isBankCardItem) return;
                     if (inventoryRef.current) {
                       const rect = inventoryRef.current.getBoundingClientRect();
                       const isOutside = e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
@@ -1760,10 +1801,10 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh, 
                           </button>
                         ) : (item as any).isBankCardItem ? (
                           <button
-                            title="Cartão Bancário (veja número e CVC na aba Banco → Meu Cartão & Faturas)"
+                            title="Visualizar Cartão 3D"
                             onClick={(e) => {
                               e.stopPropagation();
-                              showAlert(`💳 ${item.itemTitle}\n\nCartão: ${(item as any).cardNumberMasked || '••••'}\nValidade: ${(item as any).expiryLabel || '--/--'}\n\nPara ver o número completo e CVC, acesse Banco → Meu Cartão & Faturas.`);
+                              setCardPreviewItem(item);
                             }}
                             style={{ background: 'rgba(56, 189, 248, 0.25)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.6)', padding: '0.25rem 0.45rem', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.25rem', fontSize: viewMode === 'icons' ? '0.55rem' : '0.68rem', fontWeight: 700 }}
                           >
@@ -1833,6 +1874,8 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh, 
                   }}>
                     {item.isMemoryChest && item.memoryChestYear ? (
                       <MemoryChestIcon year={item.memoryChestYear} size={viewMode === 'icons' ? 38 : (viewMode === 'grid-small' ? 36 : (viewMode === 'list' ? 28 : 48))} />
+                    ) : (item as any).isBankCardItem ? (
+                      <BankCardSlotIcon tierId={(item as any).tierId} size={viewMode === 'icons' ? 34 : (viewMode === 'grid-small' ? 34 : (viewMode === 'list' ? 26 : 44))} />
                     ) : item.gameEffect === 'unlock_skin' && item.unlockedSkinId ? (
                       <SkinBuffIcon skinUrl={item.unlockedSkinId} durationDays={item.buffDurationDays || 7} size={viewMode === 'icons' ? 38 : (viewMode === 'grid-small' ? 36 : (viewMode === 'list' ? 28 : 48))} />
                     ) : (
@@ -1887,14 +1930,14 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh, 
                             </button>
                           ) : (item as any).isBankCardItem ? (
                             <button
-                              title="Cartão Bancário"
+                              title="Visualizar Cartão 3D"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                showAlert(`💳 ${item.itemTitle}\n\nCartão: ${(item as any).cardNumberMasked || '••••'}\nValidade: ${(item as any).expiryLabel || '--/--'}\n\nPara ver o número completo e CVC, acesse Banco → Meu Cartão & Faturas.`);
+                                setCardPreviewItem(item);
                               }}
                               style={{ background: 'rgba(56, 189, 248, 0.22)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.5)', padding: '0.15rem 0.4rem', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.65rem', fontWeight: 700 }}
                             >
-                              💳 Info
+                              💳 Ver
                             </button>
                           ) : (
                             <>
@@ -2209,6 +2252,53 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh, 
           item={items.find(i => i.id === hoveredItem)} 
           mousePos={mousePos} 
         />
+      )}
+
+      {/* Modal 3D do Cartão Bancário (dados ocultos + botão para ir ao Banco) */}
+      {cardPreviewItem && createPortal(
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.82)', backdropFilter: 'blur(6px)', zIndex: 10050, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
+          onClick={() => setCardPreviewItem(null)}
+        >
+          <div
+            className="glass-panel"
+            onClick={e => e.stopPropagation()}
+            style={{ width: '460px', maxWidth: '95vw', padding: '1.4rem', border: '1px solid rgba(56,189,248,0.4)', background: 'var(--bg-dark)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}
+          >
+            <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--text-primary)' }}>💳 {cardPreviewItem.itemTitle}</h3>
+              <button onClick={() => setCardPreviewItem(null)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><X size={20} /></button>
+            </div>
+
+            <BankCard3D
+              tierId={(cardPreviewItem as any).tierId}
+              cardNumberMasked={(cardPreviewItem as any).cardNumberMasked}
+              holderName={userData.name || (cardPreviewItem as any).holderName || 'Titular'}
+              expiryLabel={(cardPreviewItem as any).expiryLabel || '••/••'}
+              revealDetails={false}
+              maxWidth={370}
+            />
+
+            <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
+              Por segurança, o número completo, a validade e o CVC ficam ocultos na mochila.
+            </p>
+
+            {onOpenBank && isBankUnlockedForStudent(userData.xp || 0, userData.classId) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCardPreviewItem(null);
+                  onOpenBank();
+                }}
+                className="login-btn"
+                style={{ width: '100%', padding: '0.65rem', background: 'var(--gold-primary)', color: 'var(--text-on-gold, #000)', border: 'none', fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem' }}
+              >
+                <Landmark size={16} /> Ir para o Banco (Ver detalhes completos)
+              </button>
+            )}
+          </div>
+        </div>,
+        document.body
       )}
       
     </div>

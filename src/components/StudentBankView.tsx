@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
+import BankCard3D from './BankCard3D';
 import {
   BANK_ACCOUNT_TIERS,
   buyCryptoMtc,
@@ -1332,7 +1333,7 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
                             const res = await issueBankCard(
                               userData.uid,
                               tenantId,
-                              userData.characterName || userData.name || 'Titular',
+                              userData.name || 'Titular',
                               cardPinInput,
                               userData.xp || 0,
                               userData.classId,
@@ -1360,55 +1361,26 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
                 )}
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1rem' }}>
-                <div
-                  style={{
-                    background: currentTier.gradient,
-                    border: `2px solid ${currentTier.borderColor}`,
-                    borderRadius: '16px',
-                    padding: '1.35rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    gap: '1rem',
-                    boxShadow: '0 12px 28px rgba(0,0,0,0.45)',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.06em', color: currentTier.accentColor }}>
-                      {currentTier.cardTitle}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setRevealCardDetails(v => !v)}
-                      className="login-btn"
-                      style={{ padding: '0.28rem 0.6rem', fontSize: '0.74rem', background: 'rgba(0,0,0,0.35)', color: '#e2e8f0', border: '1px solid rgba(255,255,255,0.2)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-                    >
-                      {revealCardDetails ? <EyeOff size={13} /> : <Eye size={13} />}
-                      {revealCardDetails ? 'Ocultar dados' : 'Ver dados'}
-                    </button>
-                  </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(290px, 400px) 1fr', gap: '1.25rem', alignItems: 'start' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem' }}>
+                  <BankCard3D
+                    tier={currentTier}
+                    cardNumber={card.cardNumber}
+                    holderName={userData.name || card.holderName}
+                    expiryLabel={card.expiryLabel}
+                    cvc={card.cvc}
+                    revealDetails={revealCardDetails}
+                  />
 
-                  <div style={{ fontFamily: 'monospace', fontSize: '1.22rem', fontWeight: 800, letterSpacing: '0.12em', color: '#f8fafc' }}>
-                    {revealCardDetails
-                      ? card.cardNumber.replace(/(\d{4})(?=\d)/g, '$1 ')
-                      : `•••• •••• •••• ${card.cardNumber.slice(-4)}`}
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', fontSize: '0.8rem', color: '#e2e8f0' }}>
-                    <div>
-                      <div style={{ fontSize: '0.65rem', color: currentTier.labelColor }}>TITULAR</div>
-                      <div style={{ fontWeight: 700 }}>{card.holderName.toUpperCase()}</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '0.65rem', color: currentTier.labelColor }}>VALIDADE</div>
-                      <div style={{ fontWeight: 700, fontFamily: 'monospace' }}>{card.expiryLabel}</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '0.65rem', color: currentTier.labelColor }}>CVC</div>
-                      <div style={{ fontWeight: 700, fontFamily: 'monospace' }}>{revealCardDetails ? card.cvc : '•••'}</div>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRevealCardDetails(v => !v)}
+                    className="login-btn"
+                    style={{ padding: '0.35rem 0.85rem', fontSize: '0.78rem', background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                  >
+                    {revealCardDetails ? <EyeOff size={14} /> : <Eye size={14} />}
+                    {revealCardDetails ? 'Ocultar número e CVC' : 'Mostrar número e CVC'}
+                  </button>
                 </div>
 
                 <div className="glass-panel" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
