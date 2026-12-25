@@ -173,6 +173,7 @@ export default function Dashboard() {
   if (!userData) return null;
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('quests');
+  const [bankInitialSubTab, setBankInitialSubTab] = useState<'overview' | 'card'>('overview');
   const [bazarUnseenCount, setBazarUnseenCount] = useState<number>(0);
   const [isMailboxOpen, setIsMailboxOpen] = useState(false);
   const [unreadMailboxCount, setUnreadMailboxCount] = useState(0);
@@ -1702,6 +1703,7 @@ export default function Dashboard() {
   }, [userData?.uid, userData?.role, userData?.xp, userData?.classId, (userData?.inventoryPreferences as any)?.bankUnlockHighlightSeen, ranksLoaded]);
 
   const handleOpenBankTab = () => {
+    setBankInitialSubTab('overview');
     setActiveTab('bank');
     if (highlightBankTab && userData) {
       setHighlightBankTab(false);
@@ -4374,7 +4376,7 @@ export default function Dashboard() {
 
               {profileTab === 'inventory' && (
                 <div className="glass-panel" style={{ flex: '2 1 450px', width: '100%', padding: '1.25rem', display: 'flex', flexDirection: 'column', minHeight: '450px', maxHeight: '80vh', overflow: 'hidden' }}>
-                  {userData && <StudentInventory userData={userData} highlightMemoryChestYear={highlightMemoryChestYear} onOpenBank={() => setActiveTab('bank')} onEquip={() => {
+                  {userData && <StudentInventory userData={userData} highlightMemoryChestYear={highlightMemoryChestYear} onOpenBank={() => { setBankInitialSubTab('card'); setActiveTab('bank'); }} onEquip={() => {
                     invalidateEquippedItems(userData.uid);
                     setInventoryRefresh(r => r + 1);
                     setCubeRotation(prev => prev % 360 !== 0 ? Math.round(prev / 360) * 360 : prev);
@@ -4477,6 +4479,7 @@ export default function Dashboard() {
           <StudentBankView
             userData={userData}
             tenantId={tenantId || ''}
+            initialSubTab={bankInitialSubTab}
             onWalletUpdated={(newCoins) => updateUserDataLocally({ coins: newCoins })}
           />
         )}

@@ -66,6 +66,7 @@ import { sendMailboxMessage } from '../lib/mailbox';
 interface StudentBankViewProps {
   userData: UserData;
   tenantId: string;
+  initialSubTab?: 'overview' | 'invest' | 'crypto' | 'card' | 'statement';
   onWalletUpdated?: (newCoins: number) => void;
 }
 
@@ -167,7 +168,7 @@ function CryptoCandlesChart({ candles, history, mode }: { candles: CryptoCandle[
   );
 }
 
-export default function StudentBankView({ userData, tenantId, onWalletUpdated }: StudentBankViewProps) {
+export default function StudentBankView({ userData, tenantId, initialSubTab = 'overview', onWalletUpdated }: StudentBankViewProps) {
   const [account, setAccount] = useState<BankAccount | null>(null);
   const [loading, setLoading] = useState(true);
   const [unlocked, setUnlocked] = useState(false);
@@ -180,7 +181,11 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
   const [pinError, setPinError] = useState('');
 
   // Banking UI states
-  const [subTab, setSubTab] = useState<'overview' | 'invest' | 'crypto' | 'card' | 'statement'>('overview');
+  const [subTab, setSubTab] = useState<'overview' | 'invest' | 'crypto' | 'card' | 'statement'>(initialSubTab);
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
   const [cardPinInput, setCardPinInput] = useState('');
   const [cardDueDay, setCardDueDay] = useState<number>(12);
   const [revealCardDetails, setRevealCardDetails] = useState(false);
