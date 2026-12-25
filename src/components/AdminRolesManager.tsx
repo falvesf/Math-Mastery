@@ -14,6 +14,8 @@ import {
   assignRoleToUser,
   removeRoleFromUser,
   usePermissions,
+  STUDENT_PANEL_AREAS_SET,
+  ADMIN_PANEL_AREAS,
   getActorHierarchyLevel,
   getRoleHierarchyLevel,
   canManageTargetRole,
@@ -42,7 +44,12 @@ export default function AdminRolesManager() {
   const actorAssignedRoles = roles.filter(r => actorRoleIds.includes(r.id));
   const actorLevel = getActorHierarchyLevel(userData?.role, isSuperAdmin, actorAssignedRoles);
 
+  const isEditingStudentSystemRole = !!(editingRole?.is_system && editingRole?.name === 'Aluno');
+  const hasMasterAccessInMatrix = ADMIN_PANEL_AREAS.some(k => k !== 'roles' && !!matrix[k]?.view);
+
   const canGrantPermission = (areaKey: string, action: keyof PermAction): boolean => {
+    if (isEditingStudentSystemRole && !STUDENT_PANEL_AREAS_SET.has(areaKey)) return false;
+    if (areaKey === 'roles' && !hasMasterAccessInMatrix) return false;
     if (isSuperAdmin) return true;
     const minLvl = getMinLevelToGrantArea(areaKey);
     if (actorLevel < minLvl) return false;
@@ -113,6 +120,14 @@ export default function AdminRolesManager() {
     // (preservando eventuais permissões já existentes em áreas restritas caso esteja apenas editando outra área)
     const sanitizedMatrix: Record<string, PermAction> = {};
     AREAS.forEach(a => {
+      if (isEditingStudentSystemRole && !STUDENT_PANEL_AREAS_SET.has(a.key)) {
+        sanitizedMatrix[a.key] = { view: false, create: false, update: false, delete: false };
+        return;
+      }
+      if (a.key === 'roles' && !hasMasterAccessInMatrix) {
+        sanitizedMatrix[a.key] = { view: false, create: false, update: false, delete: false };
+        return;
+      }
       const requested = matrix[a.key] || { view: false, create: false, update: false, delete: false };
       const existing = editingRole?.permissions?.[a.key] || { view: false, create: false, update: false, delete: false };
       sanitizedMatrix[a.key] = {
@@ -321,17 +336,19 @@ export default function AdminRolesManager() {
                   </tr>
                 </thead>
                 <tbody>
-                  {AREAS.map(area => (
+                  {AREAS.filter(area => !isEditingStudentSystemRole || STUDENT_PANEL_AREAS_SET.has(area.key)).map(area => (
                     <tr key={area.key} style={{ borderTop: '1px solid rgba(255,255,255,0.05)' }}>
                       <td style={{ padding: '0.4rem 0.5rem', color: 'var(--text-primary)' }}>{area.label}</td>
                       {ACTIONS.map(a => {
-                        const cur = matrix[area.key]?.[a.key] || false;
+                        const cur = (area.key === 'roles' && !hasMasterAccessInMatrix) ? false : (matrix[area.key]?.[a.key] || false);
                         const minLvl = getMinLevelToGrantArea(area.key);
                         const canGrant = canGrantPermission(area.key, a.key);
                         const lockTip = !canGrant
-                          ? (actorLevel < minLvl
-                              ? (minLvl >= 100 ? 'Direito restrito ao Superadmin' : `Requer nível ${minLvl}+ para atribuir`)
-                              : 'Você não possui esta permissão para delegar')
+                          ? (area.key === 'roles' && !hasMasterAccessInMatrix
+                              ? 'Requer acesso a pelo menos uma área do Painel Master'
+                              : actorLevel < minLvl
+                                ? (minLvl >= 100 ? 'Direito restrito ao Superadmin' : `Requer nível ${minLvl}+ para atribuir`)
+                                : 'Você não possui esta permissão para delegar')
                           : '';
                         return (
                           <td key={a.key} style={{ padding: '0.4rem', textAlign: 'center' }} title={lockTip}>

@@ -102,6 +102,12 @@ const STANDARD_ROLE_NAMES: Record<string, string> = {
 
 export const STANDARD_ROLE_NAMES_SET = new Set(['Administrador', 'Coordenador', 'Professor', 'Aluno']);
 
+/** Áreas pertencentes ao Painel do Aluno (não administrativas). */
+export const STUDENT_PANEL_AREAS_SET = new Set(['quests', 'profile', 'ranking', 'store', 'inventory', 'forge', 'themes']);
+
+/** Áreas administrativas pertencentes ao Painel Master. */
+export const ADMIN_PANEL_AREAS: string[] = AREAS.map(a => a.key).filter(k => !STUDENT_PANEL_AREAS_SET.has(k));
+
 /** Nível hierárquico de uma função (Superadmin = 100). */
 export function getRoleHierarchyLevel(role: Pick<RoleDef, 'name' | 'is_system'>): number {
   const n = (role.name || '').trim();

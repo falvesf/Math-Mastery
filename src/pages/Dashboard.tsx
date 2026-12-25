@@ -47,7 +47,7 @@ import ChatWidget from '../components/ChatWidget';
 import TeacherWanderer from '../components/TeacherWanderer';
 import AboutModal from '../components/AboutModal';
 import TenantSwitcher from '../components/TenantSwitcher';
-import { usePermissions, getPanelRoleName, panelLabel, baseRolePanelLabel } from '../lib/permissions';
+import { usePermissions, getPanelRoleName, panelLabel, baseRolePanelLabel, ADMIN_PANEL_AREAS } from '../lib/permissions';
 import StatDistributionModal from '../components/StatDistributionModal';
 import NintendoHeart from '../components/NintendoHeart';
 import { fetchStudentAchievementHistory } from '../lib/achievementHistory';
@@ -159,8 +159,7 @@ export default function Dashboard() {
   // Áreas que pertencem ao Painel Master (staff). Se o usuário (mesmo aluno)
   // tem função de hierarquia com permissão em alguma delas, mostra o botão.
   // 'themes' fica fora: aluno tem view-only (escolher tema), não administra.
-  const ADMIN_AREAS = ['users', 'quests_admin', 'items', 'economy', 'classes', 'approvals', 'config', 'ranks', 'entities', 'models', 'skins', 'debug3d', 'pre_authorized', 'tenants', 'companion', 'arena_debug', 'banks'];
-  const hasAdminAccess = ADMIN_AREAS.some(a => canView(a, 'view'));
+  const hasAdminAccess = ADMIN_PANEL_AREAS.some(a => canView(a, 'view'));
   // Nome da função que dá título ao painel (função de hierarquia ou base)
   const [panelRoleName, setPanelRoleName] = useState(() => baseRolePanelLabel(userData?.role));
   useEffect(() => {
