@@ -41,6 +41,15 @@ export default function AdminRolesManager() {
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const [showEdit, setShowEdit] = useState(false);
+  const [editingRole, setEditingRole] = useState<RoleDef | null>(null);
+  const [roleName, setRoleName] = useState('');
+  const [roleDesc, setRoleDesc] = useState('');
+  const [matrix, setMatrix] = useState<Record<string, PermAction>>({});
+
+  const [selectedUser, setSelectedUser] = useState('');
+  const [userRolesMap, setUserRolesMap] = useState<Record<string, boolean>>({});
+
   const actorAssignedRoles = roles.filter(r => actorRoleIds.includes(r.id));
   const actorLevel = getActorHierarchyLevel(userData?.role, isSuperAdmin, actorAssignedRoles);
 
@@ -55,15 +64,6 @@ export default function AdminRolesManager() {
     if (actorLevel < minLvl) return false;
     return can(areaKey, action);
   };
-
-  const [showEdit, setShowEdit] = useState(false);
-  const [editingRole, setEditingRole] = useState<RoleDef | null>(null);
-  const [roleName, setRoleName] = useState('');
-  const [roleDesc, setRoleDesc] = useState('');
-  const [matrix, setMatrix] = useState<Record<string, PermAction>>({});
-
-  const [selectedUser, setSelectedUser] = useState('');
-  const [userRolesMap, setUserRolesMap] = useState<Record<string, boolean>>({});
 
   const load = async () => {
     setLoading(true);
