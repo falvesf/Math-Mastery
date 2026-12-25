@@ -182,7 +182,7 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
         if (!active) return;
         setBankBalance(acc.balance || 0);
         setBankTier(bankUnlocked ? getBankTierByTotal(getBankAccountTotalValue(acc)) : null);
-        setHasActiveCard(!!(acc.card && new Date(acc.card.expiresAt).getTime() > Date.now()));
+        setHasActiveCard(!!(acc.card && !acc.card.locked && new Date(acc.card.expiresAt).getTime() > Date.now()));
       })
       .catch(() => {});
     return () => { active = false; };

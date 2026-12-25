@@ -38,7 +38,9 @@ import {
   getNextBankTier,
   type CryptoMarketSnapshot,
   evaluateBankCardEligibility,
-  issueBankCard,
+  requestBankCard,
+  checkAndDeliverReadyBankCard,
+  unlockBankCard,
   payCreditInvoice,
   getCreditLimitForTier,
   getCardUsedCredit,
@@ -187,6 +189,7 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
     setSubTab(initialSubTab);
   }, [initialSubTab]);
   const [cardPinInput, setCardPinInput] = useState('');
+  const [unlockPinInput, setUnlockPinInput] = useState('');
   const [cardDueDay, setCardDueDay] = useState<number>(12);
   const [revealCardDetails, setRevealCardDetails] = useState(false);
   const [hideBalances, setHideBalances] = useState(false);
@@ -224,8 +227,15 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
     let active = true;
     setLoading(true);
     loadBankAccount(userData.uid, tenantId)
-      .then(acc => {
+      .then(async acc => {
         if (!active) return;
+        if (acc.cardRequest && !acc.cardRequest.deliveryMailSent) {
+          const updated = await checkAndDeliverReadyBankCard(userData.uid, tenantId).catch(() => acc);
+          if (active && updated) {
+            setAccount(updated);
+            return;
+          }
+        }
         setAccount(acc);
       })
       .finally(() => {
@@ -1282,13 +1292,59 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
 
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            {!card || isExpired ? (
+            {account.cardRequest && (!card || isExpired) ? (
+              <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                {account.cardRequest.status === 'producing' && !account.cardRequest.deliveryMailSent ? (
+                  <>
+                    <h3 style={{ margin: 0, fontSize: '1.1rem', color: '#fbbf24' }}>
+                      🛠️ Cartão em Fabricação e Envio
+                    </h3>
+                    <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-primary)', lineHeight: 1.55 }}>
+                      Seu pedido foi aprovado! Nosso banco está confeccionando o seu cartão físico com validade de 6 meses.
+                      Assim que ficar pronto (prazo de <strong>1 dia</strong>), ele será entregue na sua <strong>Caixa de Mensagens (Correio)</strong> para você resgatar.
+                    </p>
+                    <div style={{ padding: '0.75rem 0.9rem', borderRadius: '10px', background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.3)', fontSize: '0.84rem', color: '#fde68a' }}>
+                      📅 Previsão de entrega: <strong>{new Date(account.cardRequest.readyAt).toLocaleString('pt-BR')}</strong>
+                    </div>
+                    {isStaff && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const updated = await checkAndDeliverReadyBankCard(userData.uid, tenantId, true);
+                            if (updated) setAccount(updated);
+                            setToast({ type: 'ok', text: '📦 Cartão entregue no seu Correio! Abra a Caixa de Mensagens para resgatar.' });
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="login-btn"
+                        style={{ alignSelf: 'flex-start', padding: '0.5rem 0.95rem', background: 'rgba(56,189,248,0.18)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.45)', fontSize: '0.82rem', fontWeight: 700 }}
+                      >
+                        ⚡ Simular entrega imediata (Staff)
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <h3 style={{ margin: 0, fontSize: '1.1rem', color: '#4ade80' }}>
+                      📬 Seu Cartão Chegou no Correio!
+                    </h3>
+                    <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-primary)', lineHeight: 1.55 }}>
+                      O Banco Central Math Mastery já enviou o seu cartão! Abra a <strong>Caixa de Mensagens (ícone de envelope no topo da tela)</strong> e clique em <strong>Resgatar Anexos</strong> para colocá-lo na sua mochila e ativá-lo aqui no Banco.
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : !card || isExpired ? (
               <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
                 <h3 style={{ margin: 0, fontSize: '1.1rem', color: currentTier.accentColor }}>
                   💳 {isExpired ? 'Renovar Cartão Expirado' : 'Solicitar Cartão de Débito & Crédito'}
                 </h3>
                 <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
-                  Com o cartão físico na sua mochila, você compra na Loja ou Bazar no <strong>Débito</strong> (direto do saldo do banco) ou no <strong>Crédito</strong> (até 3x sem juros ou 12x com juros) com validade de 6 meses.
+                  Após solicitar, o cartão leva <strong>1 dia</strong> para ser confeccionado e enviado para sua <strong>Caixa de Mensagens (Correio)</strong>. Ao resgatá-lo, ele entra na sua mochila e fica ativo para compras no <strong>Débito</strong> ou <strong>Crédito</strong>!
                 </p>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', padding: '0.8rem', borderRadius: '10px', background: 'rgba(0,0,0,0.22)', border: '1px solid var(--border-glass)', fontSize: '0.84rem' }}>
@@ -1335,7 +1391,7 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
                           setBusy(true);
                           setToast(null);
                           try {
-                            const res = await issueBankCard(
+                            const res = await requestBankCard(
                               userData.uid,
                               tenantId,
                               userData.name || 'Titular',
@@ -1359,7 +1415,7 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
                         className="login-btn"
                         style={{ padding: '0.6rem 1.15rem', background: 'var(--gold-primary)', color: 'var(--text-on-gold, #000)', border: 'none', fontWeight: 800 }}
                       >
-                        {busy ? 'Emitindo...' : 'Emitir Cartão (6 meses)'}
+                        {busy ? 'Solicitando...' : 'Solicitar Cartão (Entrega em 1 dia)'}
                       </button>
                     </div>
                   </div>
@@ -1374,20 +1430,66 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
                     holderName={userData.name || card.holderName}
                     expiryLabel={card.expiryLabel}
                     cvc={card.cvc}
-                    revealDetails={revealCardDetails}
+                    revealDetails={!card.locked && revealCardDetails}
                   />
 
-                  <button
-                    type="button"
-                    onClick={() => setRevealCardDetails(v => !v)}
-                    className="login-btn"
-                    style={{ padding: '0.35rem 0.85rem', fontSize: '0.78rem', background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                  >
-                    {revealCardDetails ? <EyeOff size={14} /> : <Eye size={14} />}
-                    {revealCardDetails ? 'Ocultar número e CVC' : 'Mostrar número e CVC'}
-                  </button>
+                  {!card.locked && (
+                    <button
+                      type="button"
+                      onClick={() => setRevealCardDetails(v => !v)}
+                      className="login-btn"
+                      style={{ padding: '0.35rem 0.85rem', fontSize: '0.78rem', background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                    >
+                      {revealCardDetails ? <EyeOff size={14} /> : <Eye size={14} />}
+                      {revealCardDetails ? 'Ocultar número e CVC' : 'Mostrar número e CVC'}
+                    </button>
+                  )}
                 </div>
 
+                {card.locked ? (
+                  <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem', border: '1px solid rgba(251, 191, 36, 0.45)' }}>
+                    <h4 style={{ margin: 0, color: '#fbbf24', fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                      <Lock size={18} /> Cartão Bloqueado (Segurança dos Correios)
+                    </h4>
+                    <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                      Seu cartão acabou de chegar! Por segurança, digite a <strong>senha do cartão</strong> que você definiu na solicitação para desbloqueá-lo e liberar os dados e compras na Loja.
+                    </p>
+                    <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        type="password"
+                        maxLength={6}
+                        value={unlockPinInput}
+                        onChange={e => setUnlockPinInput(e.target.value.replace(/\D/g, ''))}
+                        placeholder="Digite a senha do cartão"
+                        style={{ width: '210px', padding: '0.6rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'var(--bg-dark)', color: 'var(--text-primary)' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          setToast(null);
+                          try {
+                            const res = await unlockBankCard(userData.uid, tenantId, unlockPinInput);
+                            if (res.ok && res.account) {
+                              setAccount(res.account);
+                              setUnlockPinInput('');
+                              setToast({ type: 'ok', text: res.message });
+                            } else {
+                              setToast({ type: 'err', text: res.message });
+                            }
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="login-btn"
+                        style={{ padding: '0.6rem 1.15rem', background: '#10b981', color: '#022c22', border: 'none', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                      >
+                        <Unlock size={15} /> {busy ? 'Desbloqueando...' : 'Desbloquear Cartão'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                 <div className="glass-panel" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
                   <h4 style={{ margin: 0, color: '#fbbf24', fontSize: '1rem' }}>Limite de Crédito & Fatura</h4>
                   {(() => {
@@ -1467,6 +1569,7 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
                     </div>
                   )}
                 </div>
+                )}
               </div>
             )}
           </div>

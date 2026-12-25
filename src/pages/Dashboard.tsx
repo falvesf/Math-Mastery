@@ -27,8 +27,9 @@ import RanchModal from '../components/RanchModal';
 import MonsterBestiaryModal from '../components/MonsterBestiaryModal';
 import { getProfileAvatarState, hasProfanity } from '../lib/avatarState';
 import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2, Landmark, Archive, Mail } from 'lucide-react';
-import { isBankUnlockedForStudent } from '../lib/bank';
+import { isBankUnlockedForStudent, checkAndDeliverReadyBankCard, type BankCardInfo } from '../lib/bank';
 import MailboxModal from '../components/MailboxModal';
+import CardRevealModal from '../components/CardRevealModal';
 import { fetchStudentMailboxMessages } from '../lib/mailbox';
 import { resolveClassEntry, resolveClassName, getClassBadgeStyle, type SimpleClassInfo } from '../lib/classResolution';
 import { loadStudentMemoryChests, needsTenantYearRollover, type YearMemoryChest } from '../lib/yearRollover';
@@ -177,12 +178,17 @@ export default function Dashboard() {
   const [bazarUnseenCount, setBazarUnseenCount] = useState<number>(0);
   const [isMailboxOpen, setIsMailboxOpen] = useState(false);
   const [unreadMailboxCount, setUnreadMailboxCount] = useState(0);
+  const [revealedBankCard, setRevealedBankCard] = useState<BankCardInfo | null>(null);
 
   const refreshMailboxUnread = () => {
     if (!userData?.uid || !tenantId) return;
-    fetchStudentMailboxMessages(userData.uid, tenantId, userData.classId)
-      .then(msgs => setUnreadMailboxCount(msgs.filter(m => !m.readBy.includes(userData.uid)).length))
-      .catch(() => {});
+    checkAndDeliverReadyBankCard(userData.uid, tenantId)
+      .catch(() => null)
+      .finally(() => {
+        fetchStudentMailboxMessages(userData.uid, tenantId, userData.classId)
+          .then(msgs => setUnreadMailboxCount(msgs.filter(m => !m.readBy.includes(userData.uid)).length))
+          .catch(() => {});
+      });
   };
 
   useEffect(() => {
@@ -4508,8 +4514,23 @@ export default function Dashboard() {
             setInventoryRefresh(r => r + 1);
             refreshMailboxUnread();
           }}
+          onBankCardClaimed={(card) => {
+            setIsMailboxOpen(false);
+            setRevealedBankCard(card);
+          }}
         />
       )}
+
+      <CardRevealModal
+        card={revealedBankCard}
+        holderRealName={userData?.name || 'Titular'}
+        onClose={() => setRevealedBankCard(null)}
+        onGoToBankCard={() => {
+          setRevealedBankCard(null);
+          setBankInitialSubTab('card');
+          setActiveTab('bank');
+        }}
+      />
 
       {isBestiaryModalOpen && (
         <MonsterBestiaryModal

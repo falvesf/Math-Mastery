@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { activateClaimedBankCard, type BankCardInfo } from './bank';
 
 export interface MailboxAttachmentItem {
   itemId: string;
@@ -7,10 +8,19 @@ export interface MailboxAttachmentItem {
   quantity: number;
 }
 
+export interface MailboxAttachmentBankCard {
+  tierId: string;
+  cardTitle: string;
+  accountName: string;
+  expiryLabel: string;
+  cardNumberMasked: string;
+}
+
 export interface MailboxAttachments {
   coins?: number;
   xp?: number;
   items?: MailboxAttachmentItem[];
+  bankCard?: MailboxAttachmentBankCard;
 }
 
 export interface MailboxMessage {
@@ -161,7 +171,7 @@ export async function claimMailboxAttachments(
   tenantId: string,
   messageId: string,
   userId: string
-): Promise<{ ok: boolean; message: string; addedCoins?: number; addedXp?: number; addedItemsCount?: number }> {
+): Promise<{ ok: boolean; message: string; addedCoins?: number; addedXp?: number; addedItemsCount?: number; activatedBankCard?: boolean; claimedBankCard?: BankCardInfo }> {
   const docId = `mail_${tenantId}_${messageId}`;
   try {
     const { data: row } = await supabase
@@ -182,8 +192,9 @@ export async function claimMailboxAttachments(
     const coins = Math.max(0, Math.floor(Number(att?.coins || 0)));
     const xp = Math.max(0, Math.floor(Number(att?.xp || 0)));
     const items = Array.isArray(att?.items) ? att!.items! : [];
+    const hasBankCard = !!att?.bankCard;
 
-    if (coins === 0 && xp === 0 && items.length === 0) {
+    if (coins === 0 && xp === 0 && items.length === 0 && !hasBankCard) {
       return { ok: false, message: 'Esta mensagem não possui recursos para resgatar.' };
     }
 
@@ -255,12 +266,24 @@ export async function claimMailboxAttachments(
       }
     }
 
+    let activatedBankCard = false;
+    let claimedBankCard: BankCardInfo | undefined;
+    if (hasBankCard) {
+      const cardRes = await activateClaimedBankCard(userId, tenantId);
+      if (cardRes.ok) {
+        activatedBankCard = true;
+        claimedBankCard = cardRes.card;
+      }
+    }
+
     return {
       ok: true,
       message: 'Recursos resgatados com sucesso!',
       addedCoins: coins,
       addedXp: xp,
       addedItemsCount,
+      activatedBankCard,
+      claimedBankCard,
     };
   } catch (e: any) {
     return { ok: false, message: e?.message || 'Erro ao resgatar recursos.' };

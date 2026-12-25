@@ -7,6 +7,7 @@ import {
   type MailboxMessage,
 } from '../lib/mailbox';
 import { useDialog } from '../contexts/DialogContext';
+import type { BankCardInfo } from '../lib/bank';
 
 interface MailboxModalProps {
   isOpen: boolean;
@@ -15,6 +16,7 @@ interface MailboxModalProps {
   tenantId: string;
   classId?: string | null;
   onRewardsClaimed?: () => void;
+  onBankCardClaimed?: (card: BankCardInfo) => void;
 }
 
 export default function MailboxModal({
@@ -24,6 +26,7 @@ export default function MailboxModal({
   tenantId,
   classId,
   onRewardsClaimed,
+  onBankCardClaimed,
 }: MailboxModalProps) {
   const { showToast } = useDialog();
   const [messages, setMessages] = useState<MailboxMessage[]>([]);
@@ -79,8 +82,12 @@ export default function MailboxModal({
         if (res.addedCoins) parts.push(`+${res.addedCoins} moedas`);
         if (res.addedXp) parts.push(`+${res.addedXp} XP`);
         if (res.addedItemsCount) parts.push(`+${res.addedItemsCount} item(ns)`);
+        if (res.activatedBankCard) parts.push('💳 Cartão ativado na mochila');
         showToast(`Resgatado: ${parts.join(', ') || 'sucesso'}!`, 'success');
         onRewardsClaimed?.();
+        if (res.claimedBankCard) {
+          onBankCardClaimed?.(res.claimedBankCard);
+        }
       } else {
         showToast(res.message, 'error');
       }
@@ -173,7 +180,8 @@ export default function MailboxModal({
                 const hasAttachments = !!(
                   (m.attachments?.coins || 0) > 0 ||
                   (m.attachments?.xp || 0) > 0 ||
-                  (m.attachments?.items?.length || 0) > 0
+                  (m.attachments?.items?.length || 0) > 0 ||
+                  !!m.attachments?.bankCard
                 );
                 const isClaimed = m.claimedBy.includes(userId);
                 const isSelected = m.id === selectedId;
@@ -283,7 +291,8 @@ export default function MailboxModal({
                 {selected.attachments &&
                   ((selected.attachments.coins || 0) > 0 ||
                     (selected.attachments.xp || 0) > 0 ||
-                    (selected.attachments.items?.length || 0) > 0) && (
+                    (selected.attachments.items?.length || 0) > 0 ||
+                    !!selected.attachments.bankCard) && (
                     <div
                       style={{
                         marginTop: 'auto',
@@ -300,6 +309,11 @@ export default function MailboxModal({
                         <Gift size={16} /> Recompensas anexadas
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
+                        {selected.attachments.bankCard && (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.35rem 0.7rem', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.16)', border: '1px solid rgba(56, 189, 248, 0.4)', color: '#38bdf8', fontSize: '0.82rem', fontWeight: 700 }}>
+                            💳 {selected.attachments.bankCard.cardTitle} ({selected.attachments.bankCard.cardNumberMasked})
+                          </span>
+                        )}
                         {(selected.attachments.coins || 0) > 0 && (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.3rem 0.65rem', borderRadius: '8px', background: 'rgba(0,0,0,0.3)', color: '#fbbf24', fontSize: '0.82rem', fontWeight: 700 }}>
                             <Coins size={14} /> +{selected.attachments.coins} moedas

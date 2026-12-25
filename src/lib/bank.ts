@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { DEFAULT_RANKS, getRankForXp, RANKS } from './ranks';
+import { sendMailboxMessage } from './mailbox';
 
 export type BankTxType = 'deposit' | 'withdraw' | 'invest' | 'redeem' | 'fee' | 'year_rollover' | 'cashback' | 'crypto_buy' | 'crypto_sell' | 'crypto_mine';
 
@@ -52,8 +53,22 @@ export interface BankCardInfo {
   tierId: BankAccountTier['id'];
   closingDay?: number; // ex.: 5, 10, 15, 20
   dueDay?: number;     // ex.: 12, 17, 22, 27
+  locked?: boolean;    // chega bloqueado pelos Correios até desbloquear com a senha
   backpackItemDocId?: string;
   installments: CreditInstallment[];
+}
+
+export interface BankCardRequest {
+  status: 'producing' | 'awaiting_claim';
+  requestedAt: string;
+  readyAt: string;
+  holderName: string;
+  pinHash: string;
+  tierId: BankAccountTier['id'];
+  closingDay: number;
+  dueDay: number;
+  deliveryMailSent?: boolean;
+  pendingCard?: BankCardInfo;
 }
 
 export interface BankAccount {
@@ -70,6 +85,7 @@ export interface BankAccount {
   cryptoMinedToday?: { date: string; count: number };
   cryptoBlocks?: CryptoBlockRecord[];
   card?: BankCardInfo | null;
+  cardRequest?: BankCardRequest | null;
   cardOfferSent?: boolean;
   updatedAt: string;
 }
@@ -1389,6 +1405,259 @@ export function getCardMonthSummary(card?: BankCardInfo | null, targetMonth?: st
   return { month, openAmount, items };
 }
 
+export const CARD_PRODUCTION_MS = 24 * 60 * 60 * 1000; // 1 dia
+
+export async function requestBankCard(
+  studentId: string,
+  tenantId: string,
+  holderName: string,
+  cardPin: string,
+  xp: number,
+  classId?: string,
+  isStaff = false,
+  preferredDueDay = 12
+): Promise<{ ok: boolean; message: string; account?: BankAccount }> {
+  const cleanPin = cardPin.trim();
+  if (!/^\d{4,6}$/.test(cleanPin)) {
+    return { ok: false, message: 'A senha do cartão deve ter entre 4 e 6 dígitos numéricos.' };
+  }
+
+  const acc = await loadBankAccount(studentId, tenantId);
+  if (acc.card && new Date(acc.card.expiresAt).getTime() > Date.now()) {
+    return { ok: false, message: 'Você já possui um cartão ativo válido.' };
+  }
+  if (acc.cardRequest) {
+    return { ok: false, message: 'Você já possui uma solicitação de cartão em andamento.' };
+  }
+
+  if (!isStaff) {
+    const elig = evaluateBankCardEligibility(acc, xp, classId);
+    if (!elig.eligible) {
+      return { ok: false, message: elig.reason || 'Você ainda não atingiu os requisitos para solicitar o cartão.' };
+    }
+  }
+
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  const cycle = CARD_BILLING_CYCLES.find(c => c.dueDay === preferredDueDay) || CARD_BILLING_CYCLES[0];
+  const pinHash = await hashBankPin(cleanPin);
+  const now = new Date();
+  const readyAt = new Date(now.getTime() + CARD_PRODUCTION_MS);
+
+  const req: BankCardRequest = {
+    status: 'producing',
+    requestedAt: now.toISOString(),
+    readyAt: readyAt.toISOString(),
+    holderName,
+    pinHash,
+    tierId: tier.id,
+    closingDay: cycle.closingDay,
+    dueDay: cycle.dueDay,
+    deliveryMailSent: false,
+  };
+
+  const next: BankAccount = {
+    ...acc,
+    cardRequest: req,
+    cardOfferSent: true,
+    transactions: appendBankTx(acc, {
+      id: `tx_cardreq_${Date.now()}`,
+      type: 'fee',
+      amount: 0,
+      fee: 0,
+      description: `Solicitação de emissão do ${tier.cardTitle} (prazo: 1 dia)`,
+      createdAt: now.toISOString(),
+    }),
+  };
+
+  await saveBankAccount(next);
+  return {
+    ok: true,
+    message: `🏦 Pedido confirmado! Seu ${tier.cardTitle} está em fabricação e chegará em 1 dia na sua Caixa de Mensagens.`,
+    account: next,
+  };
+}
+
+export async function checkAndDeliverReadyBankCard(
+  studentId: string,
+  tenantId: string,
+  forceDeliverNow = false
+): Promise<BankAccount | null> {
+  if (!studentId || !tenantId) return null;
+  const acc = await loadBankAccount(studentId, tenantId);
+  const req = acc.cardRequest;
+  if (!req || req.deliveryMailSent) return acc;
+
+  const readyMs = new Date(req.readyAt).getTime();
+  if (!forceDeliverNow && Date.now() < readyMs) {
+    return acc;
+  }
+
+  const now = new Date();
+  const exp = new Date(now);
+  exp.setMonth(exp.getMonth() + 6);
+  const expiryLabel = `${String(exp.getMonth() + 1).padStart(2, '0')}/${String(exp.getFullYear()).slice(-2)}`;
+  const rand4 = () => String(Math.floor(1000 + Math.random() * 9000));
+  const cardNumber = `4532${rand4()}${rand4()}${rand4()}`;
+  const cvc = String(Math.floor(100 + Math.random() * 900));
+  const tier = BANK_ACCOUNT_TIERS.find(t => t.id === req.tierId) || getBankTierByTotal(getBankAccountTotalValue(acc));
+
+  const pendingCard: BankCardInfo = {
+    cardNumber,
+    holderName: req.holderName,
+    expiryLabel,
+    expiresAt: exp.toISOString(),
+    cvc,
+    pinHash: req.pinHash,
+    issuedAt: now.toISOString(),
+    tierId: tier.id,
+    closingDay: req.closingDay,
+    dueDay: req.dueDay,
+    backpackItemDocId: acc.card?.backpackItemDocId,
+    installments: acc.card?.installments || [],
+  };
+
+  const updatedReq: BankCardRequest = {
+    ...req,
+    status: 'awaiting_claim',
+    readyAt: now.toISOString(),
+    deliveryMailSent: true,
+    pendingCard,
+  };
+
+  const next: BankAccount = {
+    ...acc,
+    cardRequest: updatedReq,
+  };
+  await saveBankAccount(next);
+
+  const masked = `•••• •••• •••• ${cardNumber.slice(-4)}`;
+  await sendMailboxMessage({
+    tenantId,
+    senderType: 'bank',
+    senderName: 'Banco Central Math Mastery',
+    targetType: 'user',
+    targetValue: studentId,
+    dedupeKey: `bank_card_delivery_${studentId}_${req.requestedAt.slice(0, 19).replace(/[:T-]/g, '')}`,
+    title: `📦 Seu ${tier.cardTitle} chegou!`,
+    body: `Prezado(a) ${req.holderName},\n\nTemos o prazer de informar que o seu cartão físico ${tier.cardTitle} (final ${cardNumber.slice(-4)}) foi confeccionado e entregue com segurança!\n\nClique em "Resgatar Anexos" abaixo para retirar seu cartão, guardá-lo na mochila e ativá-lo para compras no Débito e Crédito.\n\n• Titular: ${req.holderName.toUpperCase()}\n• Vencimento da fatura: dia ${String(req.dueDay).padStart(2, '0')} (fecha dia ${String(req.closingDay).padStart(2, '0')})`,
+    attachments: {
+      bankCard: {
+        tierId: tier.id,
+        cardTitle: tier.cardTitle,
+        accountName: tier.accountName,
+        expiryLabel,
+        cardNumberMasked: masked,
+      },
+    },
+  });
+
+  return next;
+}
+
+export async function activateClaimedBankCard(
+  studentId: string,
+  tenantId: string
+): Promise<{ ok: boolean; message: string; account?: BankAccount; card?: BankCardInfo }> {
+  const acc = await loadBankAccount(studentId, tenantId);
+  const pending = acc.cardRequest?.pendingCard;
+  if (!pending) {
+    if (acc.card) return { ok: true, message: 'Cartão já ativado!', account: acc, card: acc.card };
+    return { ok: false, message: 'Nenhum cartão pendente de entrega encontrado.' };
+  }
+
+  const tier = BANK_ACCOUNT_TIERS.find(t => t.id === pending.tierId) || getBankTierByTotal(getBankAccountTotalValue(acc));
+  let backpackItemDocId = pending.backpackItemDocId;
+  try {
+    const cardPayload = {
+      itemTitle: `Cartão ${tier.accountName}`,
+      itemDescription: `Cartão oficial Math Mastery (${tier.cardTitle}). Validade: ${pending.expiryLabel}. Use na Loja ou Mercado para compras no Débito ou Crédito parcelado!`,
+      itemType: 'other',
+      itemCategory: 'bank_card',
+      rarity: tier.id === 'black' ? 'legendary' : tier.id === 'prestige' ? 'epic' : tier.id === 'prime' ? 'rare' : tier.id === 'vantagem' ? 'uncommon' : 'common',
+      isBankCardItem: true,
+      noSlotCost: true,
+      nonSellable: true,
+      cardNumberMasked: `•••• •••• •••• ${pending.cardNumber.slice(-4)}`,
+      expiryLabel: pending.expiryLabel,
+      holderName: pending.holderName,
+      tierId: tier.id,
+      purchasedAt: new Date().toISOString(),
+    };
+
+    if (backpackItemDocId) {
+      await supabase.from('user_items').update({ data: cardPayload }).eq('id', backpackItemDocId);
+    } else {
+      const { data: ins } = await supabase
+        .from('user_items')
+        .insert({
+          student_id: studentId,
+          item_id: null,
+          equipped: false,
+          data: cardPayload,
+        })
+        .select('id')
+        .single();
+      if (ins?.id) backpackItemDocId = ins.id;
+    }
+  } catch (e) {
+    console.warn('Aviso ao criar item do cartão na mochila:', e);
+  }
+
+  const activeCard: BankCardInfo = {
+    ...pending,
+    locked: true, // Chega bloqueado pelos Correios; exige senha para desbloquear no Banco
+    backpackItemDocId,
+  };
+
+  const next: BankAccount = {
+    ...acc,
+    card: activeCard,
+    cardRequest: null,
+    transactions: appendBankTx(acc, {
+      id: `tx_card_${Date.now()}`,
+      type: 'fee',
+      amount: 0,
+      fee: 0,
+      description: `Recebimento do ${tier.cardTitle} (final ${pending.cardNumber.slice(-4)} • aguardando desbloqueio)`,
+      createdAt: new Date().toISOString(),
+    }),
+  };
+
+  await saveBankAccount(next);
+  return { ok: true, message: `💳 ${tier.cardTitle} recebido e guardado na mochila! Desbloqueie no Banco para usar.`, account: next, card: activeCard };
+}
+
+export async function unlockBankCard(
+  studentId: string,
+  tenantId: string,
+  pinInput: string
+): Promise<{ ok: boolean; message: string; account?: BankAccount }> {
+  const acc = await loadBankAccount(studentId, tenantId);
+  const card = acc.card;
+  if (!card) return { ok: false, message: 'Nenhum cartão encontrado.' };
+  if (!card.locked) return { ok: true, message: 'Cartão já está desbloqueado.', account: acc };
+
+  const enteredHash = await hashBankPin(pinInput);
+  if (enteredHash !== card.pinHash) {
+    return { ok: false, message: 'Senha do cartão incorreta.' };
+  }
+
+  const next: BankAccount = {
+    ...acc,
+    card: { ...card, locked: false },
+    transactions: appendBankTx(acc, {
+      id: `tx_unlock_${Date.now()}`,
+      type: 'fee',
+      amount: 0,
+      fee: 0,
+      description: `Desbloqueio do cartão (final ${card.cardNumber.slice(-4)})`,
+      createdAt: new Date().toISOString(),
+    }),
+  };
+  await saveBankAccount(next);
+  return { ok: true, message: '🔓 Cartão desbloqueado com sucesso! Já pode usar na Loja e no Bazar.', account: next };
+}
+
 export async function issueBankCard(
   studentId: string,
   tenantId: string,
@@ -1518,6 +1787,9 @@ export async function payWithBankCard(params: {
   const acc = await loadBankAccount(studentId, tenantId);
   const card = acc.card;
   if (!card) return { ok: false, message: 'Você ainda não possui um cartão do banco emitido.' };
+  if (card.locked) {
+    return { ok: false, message: 'Seu cartão ainda está bloqueado! Acesse Banco → Meu Cartão & Faturas e digite sua senha para desbloqueá-lo.' };
+  }
   if (new Date(card.expiresAt).getTime() <= Date.now()) {
     return { ok: false, message: 'Seu cartão venceu! Emita um novo cartão no Banco.' };
   }
