@@ -8,6 +8,7 @@ import {
   withHistory, relationshipName, RELATIONSHIP_LEVELS, equipPet, releasePet, type Pet,
 } from '../lib/pets';
 import { PET_COAT_PRESETS, PET_ACCESSORY_OPTIONS, resolvePetGender, type PetAppearance } from '../lib/petCustomization';
+import { getAdvancedLiveExtra, saveRanchSession } from '../lib/ranchSession';
 import Ranch3D, { type RanchPetView } from './Ranch3D';
 
 interface RanchModalProps {
@@ -52,6 +53,8 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const [workOutfit, setWorkOutfit] = useState(true);
   const [renaming, setRenaming] = useState(false);
   const [renameVal, setRenameVal] = useState('');
+  const [backdropDown, setBackdropDown] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
 
   const uid = userData?.uid;
   const tenantId = userData?.tenantId || null;
@@ -96,7 +99,18 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   useEffect(() => { if (isOpen) load(); /* eslint-disable-next-line */ }, [isOpen, uid]);
 
   const [nowTick, setNowTick] = useState(() => Date.now());
-  const [liveExtra, setLiveExtra] = useState<Record<string, { energy: number; hygiene: number; bladder: number; hungerDrop: number; thirstDrop: number; interDrop: number }>>({});
+  const [liveExtra, setLiveExtra] = useState<Record<string, { energy: number; hygiene: number; bladder: number; hungerDrop: number; thirstDrop: number; interDrop: number }>>(() => getAdvancedLiveExtra(uid));
+
+  useEffect(() => {
+    if (!isOpen || !uid) return;
+    setLiveExtra(prev => ({ ...getAdvancedLiveExtra(uid), ...prev }));
+  }, [isOpen, uid]);
+
+  useEffect(() => {
+    if (uid && Object.keys(liveExtra).length > 0) {
+      saveRanchSession(uid, { liveExtra });
+    }
+  }, [uid, liveExtra]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -478,8 +492,13 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   );
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(2,6,23,0.82)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={onClose}>
-      <div onClick={e => e.stopPropagation()} style={{ width: 'min(1080px, 100%)', maxHeight: '94vh', overflow: 'auto', background: '#0f172a', border: '1px solid rgba(148,163,184,0.22)', borderRadius: 16, padding: 18, boxShadow: '0 24px 60px rgba(0,0,0,0.75)' }}>
+    <div
+      style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(2,6,23,0.82)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+      onMouseDown={e => setBackdropDown(e.target === e.currentTarget)}
+      onClick={e => { if (backdropDown && e.target === e.currentTarget) onClose(); setBackdropDown(false); }}
+    >
+      <div onClick={e => e.stopPropagation()} style={{ width: 'min(1120px, 100%)', height: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: '#0f172a', border: '1px solid rgba(148,163,184,0.22)', borderRadius: 16, padding: 14, boxShadow: '0 24px 60px rgba(0,0,0,0.75)' }}>
+        <div style={{ flexShrink: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
           <h3 style={{ margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 8 }}>
             🐴 {visitorMode ? `Rancho de ${userData?.name || 'Jogador'}` : 'Rancho / Fazenda'}{' '}
@@ -520,6 +539,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           playerAvatarConfig={userData?.avatarConfig}
           workOutfit={workOutfit}
           visitorName={visitorMode ? visitorName : null}
+          sessionOwnerId={uid}
           onSelectPet={setSelectedId}
           onPetDrink={handleAutonomousDrink}
           onPetEat={handleAutonomousEat}
@@ -527,33 +547,33 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           onPetPoop={handleAutonomousPoop}
           onPetClean={handleAutonomousClean}
           onPetMentored={handlePetMentored}
-          height={360}
+          height={275}
         />
 
-        {msg && <div style={{ marginTop: 8, color: '#86efac', fontSize: '0.82rem' }}>{msg}</div>}
+        {msg && <div style={{ marginTop: 6, color: '#86efac', fontSize: '0.8rem' }}>{msg}</div>}
 
-        {/* Equipamentos do Rancho (instalar/melhorar com itens do inventário) */}
-        <div style={{ marginTop: 12, background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: 10 }}>
-          <div style={{ color: 'var(--text-primary)', fontWeight: 700, fontSize: '0.9rem', marginBottom: 6 }}>🏠 Equipamentos do Rancho</div>
-          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-            <span>🍽️ Cocho de comida: <b style={{ color: 'var(--text-primary)' }}>{equipLevel('food_trough') || '—'}</b></span>
-            <span>💧 Bebedouro: <b style={{ color: 'var(--text-primary)' }}>{equipLevel('water_trough') || '—'}</b> <span style={{ color: '#93c5fd' }}>({Math.round(waterLevel)}% de água)</span></span>
+        {/* Equipamentos do Rancho (compacto, sempre visível abaixo da cena) */}
+        <div style={{ marginTop: 8, background: 'rgba(0,0,0,0.22)', borderRadius: 10, padding: '6px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: '0.76rem', color: 'var(--text-secondary)', alignItems: 'center' }}>
+            <span style={{ color: 'var(--text-primary)', fontWeight: 700 }}>🏠 Rancho:</span>
+            <span>🍽️ Cocho: <b style={{ color: 'var(--text-primary)' }}>{equipLevel('food_trough') || '—'}</b></span>
+            <span>💧 Bebedouro: <b style={{ color: 'var(--text-primary)' }}>{equipLevel('water_trough') || '—'}</b> <span style={{ color: '#93c5fd' }}>({Math.round(waterLevel)}%)</span></span>
             <span>🌾 Palha: <b style={{ color: 'var(--text-primary)' }}>{equipLevel('hay') || '—'}</b></span>
           </div>
-          {!visitorMode && (ranchEquipItems.length > 0 ? (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+          {!visitorMode && ranchEquipItems.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {ranchEquipItems.map((it: any) => (
-                <button key={it.userItemId} onClick={() => installEquip(it)} title={`Instalar/melhorar (nível ${it.level})`} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(234,179,8,0.15)', border: '1px solid rgba(234,179,8,0.4)', color: '#fde68a', cursor: 'pointer', fontSize: '0.78rem' }}>
-                  🏠 {it.title} <span style={{ opacity: 0.8 }}>(nv.{it.level})</span>
+                <button key={it.userItemId} onClick={() => installEquip(it)} title={`Instalar/melhorar (nível ${it.level})`} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.25rem 0.55rem', borderRadius: 6, background: 'rgba(234,179,8,0.15)', border: '1px solid rgba(234,179,8,0.4)', color: '#fde68a', cursor: 'pointer', fontSize: '0.72rem' }}>
+                  🏠 {it.title} (nv.{it.level})
                 </button>
               ))}
             </div>
-          ) : (
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 6 }}>Sem itens de rancho no inventário. Compre cochos, bebedouro, palha e a bomba d'água na Loja para liberar a domesticação.</div>
-          ))}
+          )}
+        </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 280px) 1fr', gap: 14, marginTop: 14 }}>
+        <div style={{ flex: 1, overflowY: 'auto', marginTop: 10, paddingRight: 4 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 220px) 1fr', gap: 12 }}>
           {/* Lista de pets */}
           <div style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: 10, maxHeight: 360, overflowY: 'auto' }}>
             {loading ? <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Carregando…</div>
@@ -702,24 +722,27 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                       </button>
                     </div>
                   ) : (
-                  <>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
                     {feedItems.length > 0 ? feedItems.slice(0, 6).map((f: any) => (
-                      <button key={f.userItemId} onClick={() => doFeed(f)} title={`${f.title} (+${f.feedHours}h)`} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(34,197,94,0.15)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac', cursor: 'pointer', fontSize: '0.78rem' }}>
-                        <Utensils size={14} /> Alimentar ({f.title})
+                      <button key={f.userItemId} onClick={() => doFeed(f)} title={`${f.title} (+${f.feedHours}h)`} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.6rem', borderRadius: 8, background: 'rgba(34,197,94,0.15)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac', cursor: 'pointer', fontSize: '0.74rem' }}>
+                        <Utensils size={13} /> Alimentar ({f.title})
                       </button>
-                    )) : <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Sem ração no inventário.</span>}
-                    <button onClick={doWater} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.4)', color: '#93c5fd', cursor: 'pointer', fontSize: '0.78rem' }}><Droplet size={14} /> Dar água</button>
-                    <button onClick={doInteract} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(234,179,8,0.15)', border: '1px solid rgba(234,179,8,0.4)', color: '#fde68a', cursor: 'pointer', fontSize: '0.78rem' }}><Smile size={14} /> Interagir</button>
-                    <button onClick={doBath} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(6,182,212,0.15)', border: '1px solid rgba(6,182,212,0.4)', color: '#67e8f9', cursor: 'pointer', fontSize: '0.78rem' }}>🛁 Dar banho</button>
-                    <button onClick={startTrain} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(34,197,94,0.15)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac', cursor: 'pointer', fontSize: '0.78rem' }}><Dumbbell size={14} /> Treinar</button>
-                    <button onClick={doEquipToggle} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: selected.equipped ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.15)', border: selected.equipped ? '1px solid rgba(16,185,129,0.5)' : '1px solid rgba(239,68,68,0.4)', color: selected.equipped ? '#6ee7b7' : '#fca5a5', cursor: 'pointer', fontSize: '0.78rem' }}>{selected.equipped ? '🔓 Desequipar' : '⚔️ Equipar p/ batalha'}</button>
-                    <button onClick={doReleasePet} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.75rem' }} title="Devolver este animal para a natureza">🌿 Soltar</button>
-                    {selected.equipped && <span style={{ fontSize: '0.72rem', color: '#6ee7b7', alignSelf: 'center' }}>Ativo em batalhas</span>}
+                    )) : <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Sem ração no inventário.</span>}
+                    <button onClick={doWater} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.6rem', borderRadius: 8, background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.4)', color: '#93c5fd', cursor: 'pointer', fontSize: '0.74rem' }}><Droplet size={13} /> Dar água</button>
+                    <button onClick={doInteract} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.6rem', borderRadius: 8, background: 'rgba(234,179,8,0.15)', border: '1px solid rgba(234,179,8,0.4)', color: '#fde68a', cursor: 'pointer', fontSize: '0.74rem' }}><Smile size={13} /> Interagir</button>
+                    <button onClick={doBath} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.6rem', borderRadius: 8, background: 'rgba(6,182,212,0.15)', border: '1px solid rgba(6,182,212,0.4)', color: '#67e8f9', cursor: 'pointer', fontSize: '0.74rem' }}>🛁 Dar banho</button>
+                    <button onClick={startTrain} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.6rem', borderRadius: 8, background: 'rgba(34,197,94,0.15)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac', cursor: 'pointer', fontSize: '0.74rem' }}><Dumbbell size={13} /> Treinar</button>
+                    <button onClick={doEquipToggle} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.6rem', borderRadius: 8, background: selected.equipped ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.15)', border: selected.equipped ? '1px solid rgba(16,185,129,0.5)' : '1px solid rgba(239,68,68,0.4)', color: selected.equipped ? '#6ee7b7' : '#fca5a5', cursor: 'pointer', fontSize: '0.74rem' }}>{selected.equipped ? '🔓 Desequipar' : '⚔️ Equipar p/ batalha'}</button>
+                    <button onClick={doReleasePet} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.6rem', borderRadius: 8, background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.72rem' }} title="Devolver este animal para a natureza">🌿 Soltar</button>
+                    {selected.equipped && <span style={{ fontSize: '0.7rem', color: '#6ee7b7', alignSelf: 'center' }}>Ativo em batalhas</span>}
                   </div>
+                  )}
+                </div>
 
-                  {/* Personalização 3D do Pet (Skin/Cor do GLB e Acessórios sob medida) */}
-                  <div style={{ marginTop: 12, padding: 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-glass)' }}>
+                {/* Coluna Direita: Personalização 3D + Histórico Recolhível */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {!visitorMode && (
+                  <div style={{ padding: 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-glass)' }}>
                     <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#fde68a', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 8 }}>
                       <Sparkles size={13} /> Personalizar Pet (3D & Skin)
                     </div>
@@ -780,14 +803,19 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                       )}
                     </div>
                   </div>
-                  </>
                   )}
-                </div>
 
-                {/* Histórico */}
-                <div>
-                  <h4 style={{ margin: '0 0 8px', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 6 }}><BookOpen size={16} /> Histórico</h4>
-                  <div style={{ maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {/* Histórico recolhível */}
+                <div style={{ borderRadius: 10, background: 'rgba(255,255,255,0.02)', border: '1px solid var(--border-glass)', padding: '6px 10px' }}>
+                  <button
+                    onClick={() => setShowHistory(v => !v)}
+                    style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'transparent', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', padding: '2px 0', fontSize: '0.82rem', fontWeight: 700 }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><BookOpen size={14} /> Histórico ({(selected.history || []).length})</span>
+                    <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>{showHistory ? '▲ Ocultar' : '▼ Abrir'}</span>
+                  </button>
+                  {showHistory && (
+                    <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
                     {(selected.history || []).slice().reverse().map((h, i) => (
                       <div key={i} style={{ display: 'flex', gap: 6, fontSize: '0.76rem', color: 'var(--text-secondary)', background: h.type === 'achievement' ? 'rgba(251,191,36,0.10)' : 'rgba(255,255,255,0.04)', border: h.type === 'achievement' ? '1px solid rgba(251,191,36,0.35)' : '1px solid var(--border-glass)', borderRadius: 8, padding: '0.4rem 0.6rem' }}>
                         {h.type === 'achievement' ? <Trophy size={14} color="#fbbf24" style={{ flexShrink: 0, marginTop: 1 }} /> : <Check size={14} color="#86efac" style={{ flexShrink: 0, marginTop: 1 }} />}
@@ -799,10 +827,13 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                     ))}
                     {(!selected.history || selected.history.length === 0) && <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Sem registros ainda.</div>}
                   </div>
+                  )}
+                </div>
                 </div>
               </div>
             )}
           </div>
+        </div>
         </div>
       </div>
     </div>

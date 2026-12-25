@@ -525,6 +525,7 @@ export default function Dashboard() {
   }, [userData?.role, userData?.tenantId]);
 
   const [rankingEquippedItems, setRankingEquippedItems] = useState<Record<string, EquippedItem[]>>({});
+  const [rankingEquippedPets, setRankingEquippedPets] = useState<Record<string, { name: string; level: number; model?: any }>>({});
   const [rankingHistory, setRankingHistory] = useState<RankingHistory | null>(null);
   const [publicProfileUser, setPublicProfileUser] = useState<{ user: UserData, rankPos: number } | null>(null);
 
@@ -1403,6 +1404,22 @@ export default function Dashboard() {
 
         sessionCache.set(cacheKey, newRankingItems, CACHE_TTL.RANKING_ITEMS);
         setRankingEquippedItems(newRankingItems);
+
+        const studentIdArr = Array.from(studentIds);
+        if (studentIdArr.length > 0) {
+          const [{ data: petRows }, models] = await Promise.all([
+            supabase.from('pets').select('student_id, name, species_name, level, animal_model_id').eq('equipped', true).in('student_id', studentIdArr),
+            fetchAnimalModels(tenantId).catch(() => [] as Model3D[]),
+          ]);
+          const pMap: Record<string, { name: string; level: number; model?: any }> = {};
+          (petRows || []).forEach((pr: any) => {
+            const mm = models.find((m: any) => pr.animal_model_id && String(m.id) === String(pr.animal_model_id))
+              || models.find((m: any) => pr.species_name && m.name?.toLowerCase() === String(pr.species_name).toLowerCase())
+              || null;
+            pMap[pr.student_id] = { name: pr.name || pr.species_name || 'Pet', level: pr.level || 1, model: mm };
+          });
+          setRankingEquippedPets(pMap);
+        }
       } catch (e) {
         console.error(e);
       }
@@ -2170,6 +2187,7 @@ export default function Dashboard() {
             </div>
 
             <div style={{
+              position: 'relative',
               padding: '2px',
               borderRadius: '50%',
               border: `2px solid ${medalColor}`,
@@ -2191,6 +2209,46 @@ export default function Dashboard() {
                   setPublicProfileUser({ user: student, rankPos });
                 }}
               />
+              {rankingEquippedPets[student.uid] && (
+                <div
+                  title={`Companheiro: ${rankingEquippedPets[student.uid].name} (Nv.${rankingEquippedPets[student.uid].level})`}
+                  style={{
+                    position: 'absolute',
+                    right: -8,
+                    bottom: -4,
+                    width: Math.max(20, Math.round(avatarSize * 0.52)),
+                    height: Math.max(20, Math.round(avatarSize * 0.52)),
+                    borderRadius: '50%',
+                    background: 'rgba(15, 23, 42, 0.92)',
+                    border: '1.5px solid #fbbf24',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                    pointerEvents: 'none',
+                    zIndex: 4,
+                  }}
+                >
+                  {rankingEquippedPets[student.uid].model?.url && /\.(glb|gltf)/i.test(rankingEquippedPets[student.uid].model.url) ? (() => {
+                    const m = rankingEquippedPets[student.uid].model;
+                    const cfg = m.config as any;
+                    const fwd = cfg?.modelForward || 'z';
+                    const rotY = cfg?.customRotY != null ? Number(cfg.customRotY) + 180 : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
+                    return (
+                      <MonsterThumb
+                        thumbKey={`rk_pet_${m.id}_${m.url}`}
+                        modelUrl={getSafeUrl(m.url) || m.url}
+                        rotY={rotY}
+                        zoom={Number(cfg?.customZoom ?? 1)}
+                        size={Math.max(18, Math.round(avatarSize * 0.46))}
+                        fallbackIcon={<span style={{ fontSize: '0.65rem' }}>🐾</span>}
+                      />
+                    );
+                  })() : (
+                    <span style={{ fontSize: '0.65rem' }}>🐾</span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div style={{ minWidth: 0, overflow: 'hidden' }}>
@@ -2224,6 +2282,23 @@ export default function Dashboard() {
                     flexShrink: 0
                   }}>
                     {isSeparatedUser ? 'Sua Posição' : 'Você'}
+                  </span>
+                )}
+                {rankingEquippedPets[student.uid] && (
+                  <span
+                    title={`Companheiro equipado: ${rankingEquippedPets[student.uid].name} (Nv.${rankingEquippedPets[student.uid].level})`}
+                    style={{
+                      fontSize: '0.66rem',
+                      background: 'rgba(251, 191, 36, 0.14)',
+                      border: '1px solid rgba(251, 191, 36, 0.35)',
+                      color: '#fde68a',
+                      padding: '1px 6px',
+                      borderRadius: '999px',
+                      fontWeight: 700,
+                      flexShrink: 0,
+                    }}
+                  >
+                    🐾 {rankingEquippedPets[student.uid].name}
                   </span>
                 )}
               </h4>

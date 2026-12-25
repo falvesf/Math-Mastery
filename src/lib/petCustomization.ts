@@ -4,7 +4,7 @@ import * as THREE from 'skinview3d/node_modules/three';
 export interface PetAppearance {
   gender?: 'male' | 'female';
   coatColor?: string | null;
-  accessory?: 'none' | 'collar' | 'saddle' | 'cape' | 'bow' | 'crown' | 'bandana';
+  accessory?: 'none' | 'collar' | 'saddle' | 'cape' | 'bow' | 'crown' | 'bandana' | 'hat';
   accessoryColor?: string;
 }
 
@@ -49,11 +49,11 @@ export function resolvePetGender(petId?: string, appearance?: PetAppearance | nu
 export const PET_ACCESSORY_OPTIONS: { id: NonNullable<PetAppearance['accessory']>; label: string }[] = [
   { id: 'none', label: 'Sem acessório' },
   { id: 'collar', label: 'Coleira' },
-  { id: 'saddle', label: 'Sela' },
-  { id: 'cape', label: 'Roupa / Capa' },
   { id: 'bandana', label: 'Bandana' },
+  { id: 'saddle', label: 'Sela' },
+  { id: 'cape', label: 'Roupinha' },
   { id: 'bow', label: 'Laço' },
-  { id: 'crown', label: 'Coroa' },
+  { id: 'hat', label: 'Chapeuzinho' },
 ];
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -155,26 +155,73 @@ export function attachPetAccessories(modelRoot: THREE.Object3D, appearance?: Pet
 
   modelRoot.updateMatrixWorld(true);
   // Mede no espaço do host (1:1 com a escala final do animal) para nunca encolher/deslocar o acessório!
+  // Mede no espaço do host (1:1 com a escala final do animal) e amostra vértices para achar tronco e pescoço reais
+  modelRoot.parent?.updateMatrixWorld(true);
+  const invHost = modelRoot.parent
+    ? new THREE.Matrix4().copy(modelRoot.parent.matrixWorld).invert()
+    : new THREE.Matrix4();
+
   const box = new THREE.Box3().setFromObject(modelRoot);
-  if (modelRoot.parent) {
-    modelRoot.parent.updateMatrixWorld(true);
-    const inv = new THREE.Matrix4().copy(modelRoot.parent.matrixWorld).invert();
-    box.applyMatrix4(inv);
-  }
+  if (modelRoot.parent) box.applyMatrix4(invHost);
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
   box.getSize(size);
   box.getCenter(center);
   if (size.x <= 0.001 || size.y <= 0.001 || size.z <= 0.001) return;
 
+  // Amostra vértices reais do GLB para medir a largura exata do tronco (atrás da cabeça) e da cabeça/pescoço
+  let torsoMinX = Infinity, torsoMaxX = -Infinity, torsoMinY = Infinity, torsoMaxY = -Infinity, torsoMinZ = Infinity, torsoMaxZ = -Infinity;
+  let headMinX = Infinity, headMaxX = -Infinity, headMaxY = -Infinity, headMinY = Infinity, headMaxZ = -Infinity;
+  const v = new THREE.Vector3();
+  modelRoot.traverse((ch: any) => {
+    if (!ch.isMesh || !ch.geometry?.attributes?.position) return;
+    ch.updateMatrixWorld(true);
+    const pos = ch.geometry.attributes.position;
+    const step = Math.max(1, Math.floor(pos.count / 120));
+    for (let i = 0; i < pos.count; i += step) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(ch.matrixWorld).applyMatrix4(invHost);
+      // Região do tronco (estritamente o barril do corpo, sem patas abertas)
+      if (v.y >= box.min.y + size.y * 0.46 && v.y <= box.max.y - size.y * 0.08 && v.z <= center.z + size.z * 0.08) {
+        if (v.x < torsoMinX) torsoMinX = v.x;
+        if (v.x > torsoMaxX) torsoMaxX = v.x;
+        if (v.y < torsoMinY) torsoMinY = v.y;
+        if (v.y > torsoMaxY) torsoMaxY = v.y;
+        if (v.z < torsoMinZ) torsoMinZ = v.z;
+        if (v.z > torsoMaxZ) torsoMaxZ = v.z;
+      }
+      // Região da cabeça/pescoço (estritamente frente superior, evitando o tronco largo)
+      if (v.y >= box.min.y + size.y * 0.54 && v.z >= center.z + size.z * 0.25) {
+        if (v.x < headMinX) headMinX = v.x;
+        if (v.x > headMaxX) headMaxX = v.x;
+        if (v.y > headMaxY) headMaxY = v.y;
+        if (v.y < headMinY) headMinY = v.y;
+        if (v.z > headMaxZ) headMaxZ = v.z;
+      }
+    }
+  });
+
+  const torsoW = Number.isFinite(torsoMinX) ? Math.max(size.x * 0.45, (torsoMaxX - torsoMinX)) : size.x * 0.72;
+  const torsoCx = Number.isFinite(torsoMinX) ? (torsoMinX + torsoMaxX) / 2 : center.x;
+  const torsoBotY = Number.isFinite(torsoMinY) ? torsoMinY : box.min.y + size.y * 0.34;
+  const torsoTopY = Number.isFinite(torsoMaxY) ? torsoMaxY : box.max.y - size.y * 0.16;
+  const torsoH = Math.max(size.y * 0.25, torsoTopY - torsoBotY);
+  const torsoLenZ = Number.isFinite(torsoMinZ) ? Math.max(size.z * 0.4, torsoMaxZ - torsoMinZ) : size.z * 0.6;
+  const torsoCz = Number.isFinite(torsoMinZ) ? (torsoMinZ + torsoMaxZ) / 2 : center.z - size.z * 0.1;
+
+  const headW = Number.isFinite(headMinX) ? Math.max(size.x * 0.3, headMaxX - headMinX) : size.x * 0.45;
+  const headCx = Number.isFinite(headMinX) ? (headMinX + headMaxX) / 2 : center.x;
+  const headTopY = Number.isFinite(headMaxY) ? headMaxY : box.max.y;
+  const headBotY = Number.isFinite(headMinY) ? headMinY : box.min.y + size.y * 0.48;
+  const headFrontZ = Number.isFinite(headMaxZ) ? headMaxZ : box.max.z;
+
   const accColor = appearance.accessoryColor || (appearance.gender === 'female' ? '#ec4899' : '#3b82f6');
   const mainMat = new THREE.MeshStandardMaterial({ color: accColor, roughness: 0.65 });
   const trimMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.7 });
   const goldMat = new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.35, metalness: 0.5 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: '#3b2414', roughness: 0.85 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#4a2e18', roughness: 0.85 });
+  const strawMat = new THREE.MeshStandardMaterial({ color: '#e6c35c', roughness: 0.9 });
 
-  // Unidade fina (~1/2 bloco por pixel proporcional ao corpo do pet)
-  const px = Math.max(0.02, Math.min(size.x, size.y, size.z) * 0.06);
+  const px = Math.max(0.015, Math.min(torsoW, size.y) * 0.045);
   const group = new THREE.Group();
   group.name = '__pet_accessory__';
 
@@ -187,56 +234,85 @@ export function attachPetAccessories(modelRoot: THREE.Object3D, appearance?: Pet
   };
 
   if (acc === 'collar') {
-    const cy = box.min.y + size.y * 0.56;
-    const cz = center.z + size.z * 0.24;
-    const cw = size.x * 0.66;
-    const cd = px * 2.5;
-    addBox(cw, px * 2.0, cd, center.x, cy, cz, mainMat);
-    addBox(px * 1.7, px * 1.8, px * 1.4, center.x, cy - px * 1.5, cz + cd * 0.55, goldMat);
+    // Coleira com inclinação para frente na parte inferior para ficar bem visível sobre o peito
+    const neckR = Math.max(headW * 0.47, px * 2.9);
+    const cy = headBotY + (headTopY - headBotY) * 0.28;
+    const cz = headFrontZ - headW * 0.40;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(neckR, px * 0.48, 8, 22), mainMat);
+    ring.rotation.x = -0.36;
+    ring.position.set(headCx, cy, cz);
+    ring.castShadow = true;
+    group.add(ring);
+    addBox(px * 1.05, px * 1.15, px * 0.65, headCx, cy - neckR * 0.94, cz + neckR * 0.36, goldMat);
   } else if (acc === 'bandana') {
-    const cy = box.min.y + size.y * 0.54;
-    const cz = center.z + size.z * 0.26;
-    addBox(size.x * 0.72, px * 1.7, px * 2.6, center.x, cy, cz, mainMat);
-    addBox(size.x * 0.48, px * 2.0, px * 1.2, center.x, cy - px * 1.5, cz + px * 1.2, mainMat);
-    addBox(size.x * 0.26, px * 1.5, px * 1.2, center.x, cy - px * 2.8, cz + px * 1.2, trimMat);
+    // Bandana de tecido grosso dobrado ao redor do pescoço + triângulo largo no peito (sem aro fino!)
+    const bw = headW * 0.92;
+    const cy = headBotY + (headTopY - headBotY) * 0.20;
+    const cz = headFrontZ - headW * 0.42;
+    const thick = px * 1.15;
+    // Faixa de tecido grosso envolvendo frente e laterais do pescoço
+    addBox(bw, px * 1.6, thick, headCx, cy, cz + headW * 0.26, mainMat);
+    addBox(thick, px * 1.5, headW * 0.62, headCx - bw * 0.48, cy + px * 0.15, cz - headW * 0.02, mainMat);
+    addBox(thick, px * 1.5, headW * 0.62, headCx + bw * 0.48, cy + px * 0.15, cz - headW * 0.02, mainMat);
+    // Nó traseiro
+    addBox(bw * 0.55, px * 1.3, thick, headCx, cy + px * 0.3, cz - headW * 0.30, trimMat);
+    // Lenço triangular grosso e largo caído no peito
+    const by = cy - px * 0.9;
+    const bz = cz + headW * 0.32;
+    addBox(bw * 0.92, px * 1.2, thick, headCx, by, bz, mainMat);
+    addBox(bw * 0.72, px * 1.15, thick, headCx, by - px * 1.1, bz + px * 0.08, mainMat);
+    addBox(bw * 0.48, px * 1.1, thick, headCx, by - px * 2.15, bz + px * 0.14, mainMat);
+    addBox(bw * 0.24, px * 1.0, thick, headCx, by - px * 3.1, bz + px * 0.18, trimMat);
   } else if (acc === 'saddle') {
-    const sy = box.max.y - size.y * 0.16;
-    const sz = center.z - size.z * 0.04;
-    const sw = size.x * 1.06;
-    const sd = size.z * 0.46;
-    addBox(sw, px * 1.6, sd, center.x, sy, sz, mainMat);
-    addBox(sw * 0.85, px * 1.4, px * 1.5, center.x, sy + px * 1.2, sz + sd * 0.38, darkMat);
-    addBox(sw * 0.85, px * 1.2, px * 1.3, center.x, sy + px * 1.1, sz - sd * 0.38, darkMat);
-    // Abas laterais e estribos
-    addBox(px * 1.2, size.y * 0.28, sd * 0.74, center.x - sw * 0.51, sy - size.y * 0.14, sz, mainMat);
-    addBox(px * 1.2, size.y * 0.28, sd * 0.74, center.x + sw * 0.51, sy - size.y * 0.14, sz, mainMat);
-    addBox(px * 1.0, px * 1.6, px * 1.6, center.x - sw * 0.53, sy - size.y * 0.29, sz, goldMat);
-    addBox(px * 1.0, px * 1.6, px * 1.6, center.x + sw * 0.53, sy - size.y * 0.29, sz, goldMat);
+    // Sela colada nas costas do tronco
+    const sw = torsoW + px * 0.42;
+    const sd = torsoLenZ * 0.46;
+    const sy = torsoTopY + px * 0.22;
+    addBox(sw, px * 0.65, sd, torsoCx, sy, torsoCz, mainMat);
+    addBox(sw * 0.84, px * 0.6, px * 1.0, torsoCx, sy + px * 0.5, torsoCz + sd * 0.38, darkMat);
+    addBox(sw * 0.84, px * 0.5, px * 0.9, torsoCx, sy + px * 0.45, torsoCz - sd * 0.38, darkMat);
+    const flapH = torsoH * 0.62;
+    addBox(px * 0.52, flapH, sd * 0.68, torsoCx - sw * 0.50, sy - flapH * 0.48, torsoCz, mainMat);
+    addBox(px * 0.52, flapH, sd * 0.68, torsoCx + sw * 0.50, sy - flapH * 0.48, torsoCz, mainMat);
+    addBox(px * 0.52, px * 0.95, px * 0.95, torsoCx - sw * 0.51, sy - flapH - px * 0.3, torsoCz, goldMat);
+    addBox(px * 0.52, px * 0.95, px * 0.95, torsoCx + sw * 0.51, sy - flapH - px * 0.3, torsoCz, goldMat);
   } else if (acc === 'cape') {
-    const sy = box.max.y - size.y * 0.17;
-    const sz = center.z - size.z * 0.05;
-    const sw = size.x * 1.08;
-    const sd = size.z * 0.58;
-    addBox(sw, px * 1.4, sd, center.x, sy, sz, mainMat);
-    addBox(sw * 1.02, px * 1.1, px * 1.3, center.x, sy + px * 0.5, sz - sd * 0.46, trimMat);
-    addBox(px * 1.2, size.y * 0.30, sd * 0.88, center.x - sw * 0.51, sy - size.y * 0.15, sz, mainMat);
-    addBox(px * 1.2, size.y * 0.30, sd * 0.88, center.x + sw * 0.51, sy - size.y * 0.15, sz, mainMat);
-    addBox(px * 2.2, px * 1.4, px * 1.4, center.x, sy + px * 0.9, sz + sd * 0.46, goldMat);
+    // Roupinha justa na superfície externa da pelagem (sem afundar e sem sobrar)
+    const sw = torsoW + px * 0.52;
+    const sd = torsoLenZ * 0.60;
+    const sy = torsoTopY + px * 0.25;
+    const by = torsoBotY - px * 0.25;
+    const wrapH = sy - by;
+    addBox(sw, px * 0.50, sd, torsoCx, sy, torsoCz, mainMat);
+    addBox(sw, px * 0.50, sd * 0.92, torsoCx, by, torsoCz, mainMat);
+    addBox(sw * 1.005, px * 0.48, px * 0.85, torsoCx, sy + px * 0.20, torsoCz - sd * 0.45, trimMat);
+    addBox(px * 0.50, wrapH, sd * 0.92, torsoCx - sw * 0.50, (sy + by) / 2, torsoCz, mainMat);
+    addBox(px * 0.50, wrapH, sd * 0.92, torsoCx + sw * 0.50, (sy + by) / 2, torsoCz, mainMat);
+    addBox(px * 1.1, px * 0.75, px * 0.75, torsoCx, sy + px * 0.45, torsoCz + sd * 0.45, goldMat);
   } else if (acc === 'bow') {
-    const hy = box.max.y + px * 0.5;
-    const hz = center.z + size.z * 0.28;
-    addBox(px * 1.8, px * 1.8, px * 1.6, center.x, hy, hz, trimMat);
-    addBox(px * 2.8, px * 2.4, px * 1.2, center.x - px * 2.2, hy + px * 0.2, hz, mainMat);
-    addBox(px * 2.8, px * 2.4, px * 1.2, center.x + px * 2.2, hy + px * 0.2, hz, mainMat);
+    // Laço visível e equilibrado no topo da cabeça
+    const hy = headTopY + px * 0.55;
+    const hz = headFrontZ - headW * 0.35;
+    addBox(px * 1.4, px * 1.4, px * 1.2, headCx, hy, hz, trimMat);
+    addBox(px * 2.5, px * 1.9, px * 1.0, headCx - px * 1.95, hy + px * 0.15, hz, mainMat);
+    addBox(px * 2.5, px * 1.9, px * 1.0, headCx + px * 1.95, hy + px * 0.15, hz, mainMat);
+  } else if (acc === 'hat') {
+    // Chapeuzinho de palha com fita colorida
+    const hy = headTopY + px * 0.25;
+    const hz = headFrontZ - headW * 0.42;
+    const brimW = headW * 1.08;
+    addBox(brimW, px * 0.55, brimW, headCx, hy, hz, strawMat);
+    addBox(headW * 0.66, px * 1.4, headW * 0.66, headCx, hy + px * 0.9, hz, strawMat);
+    addBox(headW * 0.69, px * 0.55, headW * 0.69, headCx, hy + px * 0.52, hz, mainMat);
   } else if (acc === 'crown') {
-    const hy = box.max.y + px * 0.6;
-    const hz = center.z + size.z * 0.28;
-    const cw = size.x * 0.38;
-    addBox(cw, px * 1.5, cw, center.x, hy, hz, goldMat);
-    [-cw * 0.36, 0, cw * 0.36].forEach(ox => {
-      addBox(px * 1.3, px * 1.8, px * 1.3, center.x + ox, hy + px * 1.5, hz + cw * 0.36, goldMat);
+    const hy = headTopY + px * 0.35;
+    const hz = headFrontZ - headW * 0.4;
+    const cw = headW * 0.48;
+    addBox(cw, px * 0.9, cw, headCx, hy, hz, goldMat);
+    [-cw * 0.35, 0, cw * 0.35].forEach(ox => {
+      addBox(px * 0.85, px * 1.1, px * 0.85, headCx + ox, hy + px * 0.95, hz + cw * 0.36, goldMat);
     });
-    addBox(px * 1.2, px * 1.2, px * 1.3, center.x, hy + px * 0.2, hz + cw * 0.52, mainMat);
+    addBox(px * 0.8, px * 0.8, px * 0.9, headCx, hy + px * 0.15, hz + cw * 0.52, mainMat);
   }
 
   host.add(group);

@@ -7,6 +7,7 @@ import { PlayerObject } from 'skinview3d';
 import { applyTextureAnisotropy } from '../lib/studioEnv';
 import { generateMinecraftSkinUrl } from '../lib/SkinGenerator';
 import { applyPetCoatColor, attachPetAccessories, type PetAppearance } from '../lib/petCustomization';
+import { getRanchSession, saveRanchSession } from '../lib/ranchSession';
 
 export interface RanchPetView {
   id: string;
@@ -37,6 +38,7 @@ interface Ranch3DProps {
   playerAvatarConfig?: any;
   workOutfit?: boolean;
   visitorName?: string | null;
+  sessionOwnerId?: string | null;
   onSelectPet?: (id: string) => void;
   onPetDrink?: (petId: string) => void;
   onPetEat?: (petId: string) => void;
@@ -127,6 +129,7 @@ export default function Ranch3D({
   playerAvatarConfig,
   workOutfit = true,
   visitorName = null,
+  sessionOwnerId = null,
   onSelectPet,
   onPetDrink,
   onPetEat,
@@ -592,36 +595,49 @@ export default function Ranch3D({
       }
     };
 
+    const savedSession = getRanchSession(sessionOwnerId);
+
     (async () => {
       const totalPets = petsRef.current.length;
       for (const p of petsRef.current) {
         if (disposed) return;
         const g = new THREE.Group(); const base = new THREE.Group();
+        const savedP = savedSession?.pets?.[p.id];
         const hVal = p.hunger ?? 100;
         const tVal = p.thirst ?? 100;
         let initMode: PetMode = 'graze';
         let pos = placeAt();
         let initTarget = placeAt();
-        const roll = Math.random();
+        let initTimer = 2.5 + Math.random() * 3.5;
+        let initYaw = Math.random() * Math.PI * 2;
 
-        if (tVal < 75 && hasWater && waterLevelRef.current > 5 && roll < 0.7) {
-          initMode = 'drink';
-          initTarget = { x: 3.1 + (Math.random() - 0.5) * 0.6, z: -3.65 };
-          pos = Math.random() < 0.5 ? { ...initTarget } : placeAt();
-        } else if (hVal < 75 && hasFood && roll < 0.7) {
-          initMode = 'eat';
-          initTarget = { x: -3.3 + (Math.random() - 0.5) * 0.6, z: -3.65 };
-          pos = Math.random() < 0.5 ? { ...initTarget } : placeAt();
-        } else if (hasHay && roll < 0.28) {
-          initMode = 'sleep';
-          initTarget = { x: 4.1 + (Math.random() - 0.5) * 0.9, z: 4.0 + (Math.random() - 0.5) * 0.9 };
-          pos = { ...initTarget };
-        } else if (totalPets >= 2 && roll < 0.52) {
-          initMode = p.angry ? 'fight' : 'play';
-          initTarget = placeAt();
-        } else if (roll < 0.72) {
-          initMode = 'pause';
-          initTarget = { ...pos };
+        if (savedP) {
+          initMode = (savedP.mode as PetMode) || 'graze';
+          pos = { x: savedP.x, z: savedP.z };
+          initTarget = { x: savedP.tx, z: savedP.tz };
+          initTimer = Math.max(0.5, savedP.modeTimer);
+          initYaw = savedP.yaw;
+        } else {
+          const roll = Math.random();
+          if (tVal < 75 && hasWater && waterLevelRef.current > 5 && roll < 0.7) {
+            initMode = 'drink';
+            initTarget = { x: 3.1 + (Math.random() - 0.5) * 0.6, z: -3.65 };
+            pos = Math.random() < 0.5 ? { ...initTarget } : placeAt();
+          } else if (hVal < 75 && hasFood && roll < 0.7) {
+            initMode = 'eat';
+            initTarget = { x: -3.3 + (Math.random() - 0.5) * 0.6, z: -3.65 };
+            pos = Math.random() < 0.5 ? { ...initTarget } : placeAt();
+          } else if (hasHay && roll < 0.28) {
+            initMode = 'sleep';
+            initTarget = { x: 4.1 + (Math.random() - 0.5) * 0.9, z: 4.0 + (Math.random() - 0.5) * 0.9 };
+            pos = { ...initTarget };
+          } else if (totalPets >= 2 && roll < 0.52) {
+            initMode = p.angry ? 'fight' : 'play';
+            initTarget = placeAt();
+          } else if (roll < 0.72) {
+            initMode = 'pause';
+            initTarget = { ...pos };
+          }
         }
 
         g.position.set(pos.x, 0, pos.z); g.add(base); scene.add(g);
@@ -634,8 +650,8 @@ export default function Ranch3D({
         const actor: PetActor = {
           id: p.id, g, base, ring, modelUrl: p.modelUrl, skinUrl: p.skinUrl,
           appearanceKey: JSON.stringify(p.appearance || null),
-          mode: initMode, modeTimer: 2.5 + Math.random() * 3.5,
-          tx: initTarget.x, tz: initTarget.z, speed: initMode === 'graze' ? 1.05 : 1.5, curSpeed: 0, yaw: Math.random() * Math.PI * 2,
+          mode: initMode, modeTimer: initTimer,
+          tx: initTarget.x, tz: initTarget.z, speed: initMode === 'graze' ? 1.05 : 1.5, curSpeed: 0, yaw: initYaw,
           angry: !!p.angry, sad: !!p.sad, dead: p.state === 'dead',
           hunger: hVal, thirst: tVal, interaction: p.interaction ?? 100, training: p.training ?? 0,
           energy: p.energy ?? 92, hygiene: p.hygiene ?? 95, bladder: p.bladder ?? 88,
@@ -657,7 +673,7 @@ export default function Ranch3D({
 
     // Avatar do próprio JOGADOR perambulando/trabalhando pelo rancho!
     type FarmerMode = 'stroll' | 'fork' | 'feed' | 'clean_poop' | 'pet_interact';
-    let hayMessy = false;
+    let hayMessy = savedSession?.hayMessy ?? false;
     const poopList: { x: number; z: number; mesh: THREE.Group }[] = [];
     const spawnPoop = (px: number, pz: number) => {
       if (poopList.length >= 3) return;
@@ -671,6 +687,9 @@ export default function Ranch3D({
       scene.add(pg);
       poopList.push({ x: px, z: pz, mesh: pg });
     };
+    if (savedSession?.poops?.length) {
+      savedSession.poops.forEach(pp => spawnPoop(pp.x, pp.z));
+    }
     let farmerActor: {
       g: THREE.Group;
       po: any;
@@ -751,7 +770,8 @@ export default function Ranch3D({
           workOutfitGroupRef.current = { hat: hatGroup, apron, fork: forkGroup };
         } catch { /* noop */ }
 
-        const startPos = placeAt();
+        const sf = savedSession?.farmer;
+        const startPos = sf ? { x: sf.x, z: sf.z } : placeAt();
         const fg = new THREE.Group();
         fg.position.set(startPos.x, 0, startPos.z);
         fg.add(po);
@@ -759,7 +779,16 @@ export default function Ranch3D({
         fBubble.position.set(0, 2.38, 0);
         fg.add(fBubble);
         scene.add(fg);
-        farmerActor = { g: fg, po, mode: 'stroll', timer: 2 + Math.random() * 2.5, tx: placeAt().x, tz: placeAt().z, yaw: Math.random() * Math.PI * 2, curSpeed: 0, phase: 0, bubble: fBubble };
+        farmerActor = {
+          g: fg, po,
+          mode: (sf?.mode as FarmerMode) || 'stroll',
+          timer: sf ? Math.max(0.5, sf.timer) : (2 + Math.random() * 2.5),
+          tx: sf ? sf.tx : placeAt().x,
+          tz: sf ? sf.tz : placeAt().z,
+          yaw: sf ? sf.yaw : (Math.random() * Math.PI * 2),
+          curSpeed: 0, phase: 0, bubble: fBubble,
+        };
+        fg.rotation.y = farmerActor.yaw;
       } catch { /* sem avatar */ }
     })();
 
@@ -917,10 +946,42 @@ export default function Ranch3D({
 
         if (moving) {
           pg.curSpeed = THREE.MathUtils.lerp(pg.curSpeed, pg.speed, 0.1);
+          let vx = dx / dist;
+          let vz = dz / dist;
+          // Física e desvio de colisão (não atravessa outros animais, avatar ou cochos!)
+          const isCloseMode = pg.mode === 'play' || pg.mode === 'fight' || pg.mode === 'mentor';
+          const minEntityDist = isCloseMode ? 0.92 : 1.35;
+          for (let j = 0; j < petGroups.length; j++) {
+            if (j === idx || petGroups[j].dead) continue;
+            const ox = pg.g.position.x - petGroups[j].g.position.x;
+            const oz = pg.g.position.z - petGroups[j].g.position.z;
+            const od = Math.hypot(ox, oz);
+            if (od > 0.001 && od < minEntityDist) {
+              const push = (minEntityDist - od) / minEntityDist;
+              // Desvio tangencial + afastamento suave sem empurrar o outro
+              vx += (ox / od) * push * 1.4 - (oz / od) * push * 0.85;
+              vz += (oz / od) * push * 1.4 + (ox / od) * push * 0.85;
+              if (!isCloseMode && od < 0.85 && pg.mode === 'graze') {
+                const np = placeAt(); pg.tx = np.x; pg.tz = np.z;
+              }
+            }
+          }
+          if (farmerActor) {
+            const fx = pg.g.position.x - farmerActor.g.position.x;
+            const fz = pg.g.position.z - farmerActor.g.position.z;
+            const fd = Math.hypot(fx, fz);
+            if (fd > 0.001 && fd < 1.15) {
+              const push = (1.15 - fd) / 1.15;
+              vx += (fx / fd) * push * 1.3 - (fz / fd) * push * 0.7;
+              vz += (fz / fd) * push * 1.3 + (fx / fd) * push * 0.7;
+            }
+          }
+          const vLen = Math.hypot(vx, vz) || 1;
+          vx /= vLen; vz /= vLen;
           const step = Math.min(dist, pg.curSpeed * dt);
-          pg.g.position.x = Math.max(-5.8, Math.min(5.8, pg.g.position.x + (dx / dist) * step));
-          pg.g.position.z = Math.max(-5.8, Math.min(5.8, pg.g.position.z + (dz / dist) * step));
-          const wantYaw = Math.atan2(dx, dz);
+          pg.g.position.x = Math.max(-5.8, Math.min(5.8, pg.g.position.x + vx * step));
+          pg.g.position.z = Math.max(-5.8, Math.min(5.8, pg.g.position.z + vz * step));
+          const wantYaw = Math.atan2(vx, vz);
           pg.yaw = lerpAngle(pg.yaw, wantYaw, 0.14);
           pg.g.rotation.y = pg.yaw;
           pg.base.rotation.x = THREE.MathUtils.lerp(pg.base.rotation.x, 0, 0.15);
@@ -1086,10 +1147,26 @@ export default function Ranch3D({
         const fMoving = fdist > 0.25;
         if (fMoving) {
           farmerActor.curSpeed = THREE.MathUtils.lerp(farmerActor.curSpeed, 1.5, 0.1);
+          let fvx = fdx / fdist;
+          let fvz = fdz / fdist;
+          const fMinDist = farmerActor.mode === 'pet_interact' ? 0.95 : 1.30;
+          for (const pg of petGroups) {
+            if (pg.dead) continue;
+            const ox = farmerActor.g.position.x - pg.g.position.x;
+            const oz = farmerActor.g.position.z - pg.g.position.z;
+            const od = Math.hypot(ox, oz);
+            if (od > 0.001 && od < fMinDist) {
+              const push = (fMinDist - od) / fMinDist;
+              fvx += (ox / od) * push * 1.4 - (oz / od) * push * 0.8;
+              fvz += (oz / od) * push * 1.4 + (ox / od) * push * 0.8;
+            }
+          }
+          const fvLen = Math.hypot(fvx, fvz) || 1;
+          fvx /= fvLen; fvz /= fvLen;
           const step = Math.min(fdist, farmerActor.curSpeed * dt);
-          farmerActor.g.position.x += (fdx / fdist) * step;
-          farmerActor.g.position.z += (fdz / fdist) * step;
-          farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(fdx, fdz), 0.12);
+          farmerActor.g.position.x = Math.max(-5.8, Math.min(5.8, farmerActor.g.position.x + fvx * step));
+          farmerActor.g.position.z = Math.max(-5.8, Math.min(5.8, farmerActor.g.position.z + fvz * step));
+          farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(fvx, fvz), 0.12);
           farmerActor.g.rotation.y = farmerActor.yaw;
           farmerActor.phase += dt * 7;
           const a = Math.sin(farmerActor.phase) * 0.6;
@@ -1143,6 +1220,35 @@ export default function Ranch3D({
 
     return () => {
       disposed = true;
+      if (sessionOwnerId) {
+        const petsSnap: Record<string, any> = {};
+        for (const pg of petGroups) {
+          petsSnap[pg.id] = {
+            id: pg.id,
+            x: pg.g.position.x,
+            z: pg.g.position.z,
+            yaw: pg.yaw,
+            mode: pg.mode,
+            modeTimer: pg.modeTimer,
+            tx: pg.tx,
+            tz: pg.tz,
+          };
+        }
+        saveRanchSession(sessionOwnerId, {
+          pets: petsSnap,
+          farmer: farmerActor ? {
+            x: farmerActor.g.position.x,
+            z: farmerActor.g.position.z,
+            yaw: farmerActor.yaw,
+            mode: farmerActor.mode,
+            timer: farmerActor.timer,
+            tx: farmerActor.tx,
+            tz: farmerActor.tz,
+          } : null,
+          poops: poopList.map(pp => ({ x: pp.x, z: pp.z })),
+          hayMessy,
+        });
+      }
       window.removeEventListener('resize', onResize);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
