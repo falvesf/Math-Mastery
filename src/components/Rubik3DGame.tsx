@@ -1203,7 +1203,7 @@ export default function Rubik3DGame({
       return;
     }
 
-    // Dropa moedas quando o jogador avança (reduz passos restantes ou alinha mais peças) e está à frente da CPU
+    // Dropa moedas a cada jogada válida enquanto o jogador está à frente da CPU (sem regredir nem desfazer imediatamente a jogada anterior)
     if (movesCount > lastDropMoveRef.current) {
       lastDropMoveRef.current = movesCount;
       const optPlayer = mainPuzzleRef.current?.cubies ? computeOptimalSolution(category, mainPuzzleRef.current.cubies) : null;
@@ -1222,14 +1222,15 @@ export default function Rubik3DGame({
         ? optOpp.length
         : (Number.isFinite(lastOppStepsRef.current) ? lastOppStepsRef.current : oppSolutionRef.current.length);
 
-      const pProg = computePuzzleProgress(mainPuzzleRef.current);
       const isAhead = !oppSolvedRef.current && playerSteps < oppSteps;
-      const stepImproved = playerSteps < prevPlayerStepsRef.current;
-      const progImproved = pProg > prevPlayerProgressRef.current + 0.015 || pProg > bestPlayerProgressRef.current + 0.025;
+      const prevSteps = prevPlayerStepsRef.current;
+      const notRegressing = playerSteps <= prevSteps;
+      const lastMv = moveHistory[moveHistory.length - 1];
+      const prevMv = moveHistory[moveHistory.length - 2];
+      const isImmediateUndo = !!(lastMv && prevMv && lastMv === invertMove(prevMv));
+
       prevPlayerStepsRef.current = playerSteps;
-      prevPlayerProgressRef.current = pProg;
-      if ((stepImproved || progImproved) && isAhead) {
-        bestPlayerProgressRef.current = Math.max(bestPlayerProgressRef.current, pProg);
+      if (isAhead && notRegressing && !isImmediateUndo) {
         coinDrops.triggerCoinDrop(1);
       }
     }
