@@ -715,6 +715,8 @@ export default function Rubik3DGame({
   });
   const bestPlayerProgressRef = useRef<number>(0);
   const prevPlayerProgressRef = useRef<number>(0);
+  const prevPlayerStepsRef = useRef<number>(Infinity);
+  const lastDropMoveRef = useRef<number>(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [category, setCategory] = useState<RubikCategory>(lockedCategory || '3x3');
 
@@ -1109,6 +1111,10 @@ export default function Rubik3DGame({
     if (!scrambled) {
       bestPlayerProgressRef.current = 0;
       prevPlayerProgressRef.current = 0;
+      prevPlayerStepsRef.current = Infinity;
+      lastDropMoveRef.current = 0;
+    } else {
+      prevPlayerStepsRef.current = playerSolutionRef.current.length || Infinity;
     }
   }, [scrambled]);
 
@@ -1186,18 +1192,25 @@ export default function Rubik3DGame({
       return;
     }
 
-    // Dropa moedas quando o jogador avança na resolução e está à frente do oponente/CPU
-    const pProg = computePuzzleProgress(mainPuzzleRef.current);
-    const oProg = computePuzzleProgress(oppMainPuzzleRef.current);
-    const isAhead = !oppSolvedRef.current && (
-      pProg > oProg ||
-      (playerRemainingSteps !== null && oppRemainingSteps !== null && playerRemainingSteps < oppRemainingSteps)
-    );
-    const improved = pProg > bestPlayerProgressRef.current + 0.025 || pProg > prevPlayerProgressRef.current + 0.015;
-    prevPlayerProgressRef.current = pProg;
-    if (improved && isAhead) {
-      bestPlayerProgressRef.current = Math.max(bestPlayerProgressRef.current, pProg);
-      coinDrops.triggerCoinDrop(1);
+    // Dropa moedas quando o jogador avança na resolução (reduz passos restantes ou melhora alinhamento) e está à frente da CPU
+    if (movesCount > lastDropMoveRef.current) {
+      lastDropMoveRef.current = movesCount;
+      const pProg = computePuzzleProgress(mainPuzzleRef.current);
+      const oProg = computePuzzleProgress(oppMainPuzzleRef.current);
+      const playerSteps = playerSolutionRef.current.length;
+      const oppSteps = oppSolutionRef.current.length;
+      const isAhead = !oppSolvedRef.current && (
+        (playerSteps > 0 && oppSteps > 0 && playerSteps < oppSteps) ||
+        pProg > oProg
+      );
+      const stepImproved = playerSteps < prevPlayerStepsRef.current;
+      const progImproved = pProg > bestPlayerProgressRef.current + 0.025 || pProg > prevPlayerProgressRef.current + 0.015;
+      prevPlayerProgressRef.current = pProg;
+      prevPlayerStepsRef.current = playerSteps;
+      if ((stepImproved || progImproved) && isAhead) {
+        bestPlayerProgressRef.current = Math.max(bestPlayerProgressRef.current, pProg);
+        coinDrops.triggerCoinDrop(1);
+      }
     }
   }, [movesCount, mode, scrambled, timerRunning, checkIsSolved, computePuzzleProgress, coinDrops, elapsedMs, userData, category, tenantId, isPvp, onQuestComplete]);
 
