@@ -8,6 +8,7 @@ import * as THREE from 'skinview3d/node_modules/three';
 // @ts-ignore
 import { GLTFLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import { generateMinecraftSkinUrl } from '../lib/SkinGenerator';
+import { applyPetCoatColor, attachPetAccessories, pickWildAppearance } from '../lib/petCustomization';
 import { generateVoxelItemFromImage } from '../lib/VoxelItemGenerator';
 import { fetchUserInventorySpace } from '../lib/inventorySlots';
 import { applyForgeGlowToModel, applyForgeGlint, resolveModelTransform, type AvatarConfig, type EquippedItem } from './AvatarCharacter';
@@ -3654,7 +3655,7 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
       try {
         const { data: eqPet } = await supabase
           .from('pets')
-          .select('id, name, species_name, level, animal_model_id')
+          .select('id, name, species_name, level, animal_model_id, stats')
           .eq('student_id', userData.uid)
           .eq('equipped', true)
           .maybeSingle();
@@ -3701,6 +3702,9 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
           const sc = targetH / maxDim;
           m.scale.setScalar(sc);
           m.position.set(-ctr.x * sc, -box.min.y * sc, -ctr.z * sc);
+          const app = (eqPet as any)?.stats?.appearance;
+          if (app?.coatColor) applyPetCoatColor(m, app.coatColor);
+          if (app) attachPetAccessories(m, app);
           const fwd = modelCfg?.modelForward || 'z';
           faceOffset = modelCfg?.customRotY != null
             ? (Number(modelCfg.customRotY) * Math.PI) / 180
@@ -5016,7 +5020,16 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
     };
     const domesticate = async (s: Slime): Promise<boolean> => {
       if (!hasBasics()) { callbacks.current.setMsg('🏠 O rancho precisa de 1 cocho de comida, 1 bebedouro e palha para domesticar!'); return false; }
-      const stats = { hp: Math.round(s.maxHp), attack: Math.round(s.atkPower || 10), defense: Math.round(s.defense || 0), evasion: Math.round(s.evasion || 0), critChance: Math.round(s.critChance || 5), speed: s.moveSpeed || 1, attackSpeed: s.attackInterval ? Math.round((1 / s.attackInterval) * 100) / 100 : 1 };
+      const stats = {
+        hp: Math.round(s.maxHp),
+        attack: Math.round(s.atkPower || 10),
+        defense: Math.round(s.defense || 0),
+        evasion: Math.round(s.evasion || 0),
+        critChance: Math.round(s.critChance || 5),
+        speed: s.moveSpeed || 1,
+        attackSpeed: s.attackInterval ? Math.round((1 / s.attackInterval) * 100) / 100 : 1,
+        appearance: pickWildAppearance(),
+      };
       const hist = [{ at: new Date().toISOString(), type: 'record', text: `Foi encontrado e domesticado em um mapa (${s.name || 'animal'}).` }];
       try {
         await supabase.from('pets').insert({

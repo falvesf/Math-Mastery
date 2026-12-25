@@ -4198,6 +4198,7 @@ const dealTransformDamageToPlayer = (damage: number) => {
                 petSkinUrl={petSkinUrl}
                 petName={battlePet?.name || battlePet?.species_name || undefined}
                 petAttackTick={petAttackTick}
+                petAppearance={(battlePet as any)?.stats?.appearance || null}
                 playerStatuses={playerStatuses}
                 playerBruiseLevel={playerBruiseLevel}
                 playerBleeding={playerBleeds.length > 0}

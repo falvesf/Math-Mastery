@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import type { PetAppearance } from './petCustomization';
 
 export interface PetStats {
   hp?: number;
@@ -8,6 +9,7 @@ export interface PetStats {
   critChance?: number;
   speed?: number;
   attackSpeed?: number;
+  appearance?: PetAppearance;
 }
 
 export interface PetHistoryEntry {
@@ -185,6 +187,17 @@ export async function equipPet(studentId: string, petId: string): Promise<void> 
   if (!studentId) return;
   await supabase.from('pets').update({ equipped: false, state: 'ranch' }).eq('student_id', studentId).eq('equipped', true);
   await supabase.from('pets').update({ equipped: true, state: 'equipped' }).eq('id', petId).eq('student_id', studentId);
+}
+
+/** Solta um pet domesticado de volta na natureza. */
+export async function releasePet(pet: Pet): Promise<void> {
+  if (!pet?.id) return;
+  const updated = withHistory(
+    { ...pet, equipped: false, state: 'ran_away' as const },
+    'record',
+    'Foi solto de volta na natureza pelo dono.'
+  );
+  await savePet(updated);
 }
 
 /**

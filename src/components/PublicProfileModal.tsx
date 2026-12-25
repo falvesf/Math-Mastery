@@ -12,6 +12,10 @@ import { useTenant } from '../contexts/TenantContext';
 import NintendoHeart from './NintendoHeart';
 import MonsterBestiaryModal, { type BestiaryMonsterData } from './MonsterBestiaryModal';
 import { addFriend, removeFriend } from '../lib/chat';
+import MonsterThumb from './MonsterThumb';
+import RanchModal from './RanchModal';
+import { fetchAnimalModels } from '../lib/model3d';
+import { getSafeUrl } from '../lib/utils';
 
 class ProfileContentErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; errorText: string }> {
   state = { hasError: false, errorText: '' };
@@ -58,6 +62,32 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
   const [customRoleName, setCustomRoleName] = useState('');
   const { userData: currentUser } = useAuth();
   const [isContact, setIsContact] = useState(false);
+  const [publicPetsCount, setPublicPetsCount] = useState(0);
+  const [equippedCompanion, setEquippedCompanion] = useState<{ name: string; level: number; model?: any } | null>(null);
+  const [visitingRanch, setVisitingRanch] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !user?.uid) { setEquippedCompanion(null); setPublicPetsCount(0); return; }
+    let active = true;
+    (async () => {
+      try {
+        const [{ data: petRows }, models] = await Promise.all([
+          supabase.from('pets').select('id, name, species_name, level, equipped, state, animal_model_id').eq('student_id', user.uid).neq('state', 'ran_away'),
+          fetchAnimalModels(tenantId).catch(() => []),
+        ]);
+        if (!active) return;
+        const rows = (petRows as any[]) || [];
+        setPublicPetsCount(rows.length);
+        const eq = rows.find(r => r.equipped) || rows[0];
+        if (!eq) { setEquippedCompanion(null); return; }
+        const mm = models.find((m: any) => eq.animal_model_id && String(m.id) === String(eq.animal_model_id))
+          || models.find((m: any) => eq.species_name && m.name?.toLowerCase() === String(eq.species_name).toLowerCase())
+          || null;
+        setEquippedCompanion({ name: eq.name || eq.species_name || 'Pet', level: eq.level || 1, model: mm });
+      } catch { /* noop */ }
+    })();
+    return () => { active = false; };
+  }, [isOpen, user?.uid, tenantId]);
   const [liveHp, setLiveHp] = useState<number | null>(null);
   const [recoveryStartMs, setRecoveryStartMs] = useState<number | null>(null);
   const [, setHpTick] = useState(0);
@@ -438,7 +468,74 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
               <div style={{ position: 'absolute', bottom: -15, background: 'var(--bg-dark)', padding: '0.4rem 1.5rem', borderRadius: '20px', border: `2px solid ${rankColor}`, color: rankColor, fontWeight: 'bold', fontSize: '1.1rem', whiteSpace: 'nowrap', zIndex: 30, textShadow: '1px 1px 2px rgba(0,0,0,0.8)', pointerEvents: 'none' }}>
                 {rankName}
               </div>
+
+              {equippedCompanion && (
+                <div
+                  onClick={() => setVisitingRanch(true)}
+                  title={`Companheiro: ${equippedCompanion.name} (Nv.${equippedCompanion.level}) — Clique para visitar o rancho`}
+                  style={{
+                    position: 'absolute',
+                    right: -28,
+                    bottom: 8,
+                    width: 78,
+                    height: 78,
+                    borderRadius: '50%',
+                    background: 'rgba(15,23,42,0.92)',
+                    border: '2px solid #fbbf24',
+                    boxShadow: '0 6px 20px rgba(0,0,0,0.55)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    zIndex: 32,
+                  }}
+                >
+                  {equippedCompanion.model?.url && /\.(glb|gltf)/i.test(equippedCompanion.model.url) ? (() => {
+                    const cfg = equippedCompanion.model.config as any;
+                    const fwd = cfg?.modelForward || 'z';
+                    const rotY = cfg?.customRotY != null ? Number(cfg.customRotY) + 180 : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
+                    return (
+                      <MonsterThumb
+                        thumbKey={`pub_pet_${equippedCompanion.model.id}_${equippedCompanion.model.url}`}
+                        modelUrl={getSafeUrl(equippedCompanion.model.url) || equippedCompanion.model.url}
+                        rotY={rotY}
+                        zoom={Number(cfg?.customZoom ?? 1)}
+                        size={54}
+                        fallbackIcon={<span style={{ fontSize: '1.6rem' }}>🐾</span>}
+                      />
+                    );
+                  })() : (
+                    <span style={{ fontSize: '1.6rem' }}>🐾</span>
+                  )}
+                  <span style={{ position: 'absolute', bottom: -8, background: '#fbbf24', color: '#0f172a', fontSize: '0.62rem', fontWeight: 800, padding: '1px 6px', borderRadius: 999, maxWidth: 86, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {equippedCompanion.name}
+                  </span>
+                </div>
+              )}
             </div>
+
+            {publicPetsCount > 0 && (
+              <button
+                onClick={() => setVisitingRanch(true)}
+                style={{
+                  marginBottom: '0.75rem',
+                  padding: '0.4rem 0.9rem',
+                  borderRadius: '999px',
+                  background: 'rgba(16,185,129,0.16)',
+                  border: '1px solid rgba(16,185,129,0.45)',
+                  color: '#6ee7b7',
+                  cursor: 'pointer',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                }}
+              >
+                🐴 Visitar Rancho ({publicPetsCount})
+              </button>
+            )}
 
             <h2 style={{ fontSize: '1.8rem', margin: '0.8rem 0 0.5rem 0', textAlign: 'center', textTransform: 'uppercase', letterSpacing: '2px', color: 'white' }}>
               {user.name}
@@ -1144,6 +1241,15 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
           studentUid={user.uid}
           initialMonsterName={selectedBestiaryMonster.monsterName || undefined}
           monsterData={selectedBestiaryMonster.monsterName ? selectedBestiaryMonster : null}
+        />
+      )}
+      {visitingRanch && (
+        <RanchModal
+          isOpen={visitingRanch}
+          onClose={() => setVisitingRanch(false)}
+          userData={user}
+          visitorMode={currentUser?.uid !== user.uid}
+          visitorName={currentUser?.name || 'Visitante'}
         />
       )}
     </div>

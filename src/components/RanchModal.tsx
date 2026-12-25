@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X, Heart, Droplet, Smile, Dumbbell, Trophy, BookOpen, Utensils, Check } from 'lucide-react';
+import { X, Heart, Droplet, Smile, Dumbbell, Trophy, BookOpen, Utensils, Check, Edit2, Sparkles } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { fetchAnimalModels } from '../lib/model3d';
 import { filterAvailableRows } from '../lib/inventorySlots';
 import {
   fetchPets, savePet, fetchRanch, upsertRanch, fetchRanchItems, computePet, feedPet,
-  withHistory, relationshipName, RELATIONSHIP_LEVELS, equipPet, type Pet,
+  withHistory, relationshipName, RELATIONSHIP_LEVELS, equipPet, releasePet, type Pet,
 } from '../lib/pets';
+import { PET_COAT_PRESETS, PET_ACCESSORY_OPTIONS, resolvePetGender, type PetAppearance } from '../lib/petCustomization';
 import Ranch3D, { type RanchPetView } from './Ranch3D';
 
 interface RanchModalProps {
   isOpen: boolean;
   onClose: () => void;
   userData: any;
+  visitorMode?: boolean;
+  visitorName?: string;
 }
 
 /** Infere o tipo de equipamento do rancho a partir do nome do item (fallback). */
@@ -29,10 +32,13 @@ const BARS = [
   { key: 'hunger', label: 'Fome', color: '#ef4444', Icon: Utensils },
   { key: 'thirst', label: 'Sede', color: '#3b82f6', Icon: Droplet },
   { key: 'interaction', label: 'Interação', color: '#eab308', Icon: Smile },
+  { key: 'energy', label: 'Energia', color: '#a855f7', Icon: Heart },
+  { key: 'hygiene', label: 'Higiene', color: '#06b6d4', Icon: Droplet },
+  { key: 'bladder', label: 'Fisiológico', color: '#84cc16', Icon: Sparkles },
   { key: 'training', label: 'Treinamento', color: '#22c55e', Icon: Dumbbell },
 ] as const;
 
-export default function RanchModal({ isOpen, onClose, userData }: RanchModalProps) {
+export default function RanchModal({ isOpen, onClose, userData, visitorMode = false, visitorName = 'Visitante' }: RanchModalProps) {
   const [pets, setPets] = useState<Pet[]>([]);
   const [models, setModels] = useState<any[]>([]);
   const [ranch, setRanch] = useState<{ water_level: number; water_updated_at: string } | null>(null);
@@ -43,6 +49,9 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
+  const [workOutfit, setWorkOutfit] = useState(true);
+  const [renaming, setRenaming] = useState(false);
+  const [renameVal, setRenameVal] = useState('');
 
   const uid = userData?.uid;
   const tenantId = userData?.tenantId || null;
@@ -86,13 +95,145 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
 
   useEffect(() => { if (isOpen) load(); /* eslint-disable-next-line */ }, [isOpen, uid]);
 
-  const now = Date.now();
-  const computed = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof computePet>>();
-    for (const p of pets) map.set(p.id, computePet(p, now));
-    return map;
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [liveExtra, setLiveExtra] = useState<Record<string, { energy: number; hygiene: number; bladder: number; hungerDrop: number; thirstDrop: number; interDrop: number }>>({});
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setNowTick(Date.now());
+    const id = setInterval(() => {
+      setNowTick(Date.now());
+      setLiveExtra(prev => {
+        const next = { ...prev };
+        for (const p of pets) {
+          if (p.state === 'dead') continue;
+          const cur = next[p.id] || {
+            energy: (p.stats as any)?.energy ?? 92,
+            hygiene: (p.stats as any)?.hygiene ?? 95,
+            bladder: (p.stats as any)?.bladder ?? 88,
+            hungerDrop: 0,
+            thirstDrop: 0,
+            interDrop: 0,
+          };
+          next[p.id] = {
+            energy: Math.max(5, cur.energy - 0.6),
+            hygiene: Math.max(5, cur.hygiene - 0.35),
+            bladder: Math.max(5, cur.bladder - 1.1),
+            hungerDrop: cur.hungerDrop + 0.12,
+            thirstDrop: cur.thirstDrop + 0.15,
+            interDrop: cur.interDrop + 0.10,
+          };
+        }
+        return next;
+      });
+    }, 3000);
+    return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pets]);
+  }, [isOpen, pets.length]);
+
+  const computed = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computePet> & { energy: number; hygiene: number; bladder: number }>();
+    for (const p of pets) {
+      const base = computePet(p, nowTick);
+      const ex = liveExtra[p.id];
+      const hunger = Math.max(0, Math.min(100, base.hunger - (ex?.hungerDrop || 0)));
+      const thirst = Math.max(0, Math.min(100, base.thirst - (ex?.thirstDrop || 0)));
+      const interaction = Math.max(0, Math.min(100, base.interaction - (ex?.interDrop || 0)));
+      map.set(p.id, {
+        ...base,
+        hunger,
+        thirst,
+        interaction,
+        energy: ex?.energy ?? (p.stats as any)?.energy ?? 92,
+        hygiene: ex?.hygiene ?? (p.stats as any)?.hygiene ?? 95,
+        bladder: ex?.bladder ?? (p.stats as any)?.bladder ?? 88,
+      });
+    }
+    return map;
+  }, [pets, nowTick, liveExtra]);
+
+  const handleAutonomousDrink = async (petId?: string) => {
+    if (petId) {
+      setLiveExtra(prev => {
+        const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
+        return { ...prev, [petId]: { ...cur, thirstDrop: Math.max(0, cur.thirstDrop - 8), bladder: Math.max(5, cur.bladder - 12) } };
+      });
+    }
+    if (visitorMode || !uid || !ranch) return;
+    const cur = Math.max(0, ranch.water_level - 1.5);
+    const nowIso = new Date().toISOString();
+    setRanch({ water_level: cur, water_updated_at: nowIso });
+    await upsertRanch(uid, tenantId, { water_level: cur, water_updated_at: nowIso }).catch(() => {});
+  };
+
+  const handleAutonomousEat = (petId: string) => {
+    setLiveExtra(prev => {
+      const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
+      return { ...prev, [petId]: { ...cur, hungerDrop: Math.max(0, cur.hungerDrop - 10), bladder: Math.max(5, cur.bladder - 14) } };
+    });
+  };
+
+  const handleAutonomousSleep = (petId: string) => {
+    setLiveExtra(prev => {
+      const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
+      return { ...prev, [petId]: { ...cur, energy: Math.min(100, cur.energy + 18) } };
+    });
+  };
+
+  const handleAutonomousPoop = (petId: string) => {
+    setLiveExtra(prev => {
+      const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
+      return { ...prev, [petId]: { ...cur, bladder: 100, hygiene: Math.max(5, cur.hygiene - 14) } };
+    });
+  };
+
+  const handleAutonomousClean = () => {
+    setLiveExtra(prev => {
+      const next = { ...prev };
+      for (const k of Object.keys(next)) next[k] = { ...next[k], hygiene: Math.min(100, next[k].hygiene + 8) };
+      return next;
+    });
+  };
+
+  const doBath = () => {
+    if (!selected) return;
+    setLiveExtra(prev => {
+      const cur = prev[selected.id] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
+      return { ...prev, [selected.id]: { ...cur, hygiene: 100 } };
+    });
+    setMsg(`🛁 ${selected.name || selected.species_name} tomou um banho e ficou limpinho!`);
+  };
+
+  const handlePetMentored = async (mentorId: string, pupilId: string) => {
+    if (visitorMode) return;
+    const mentor = pets.find(p => p.id === mentorId);
+    const pupil = pets.find(p => p.id === pupilId);
+    if (!mentor || !pupil || pupil.training >= 100) return;
+    const nextTrain = Math.min(100, (pupil.training || 0) + 4);
+    const updated = withHistory(
+      { ...pupil, training: nextTrain },
+      'record',
+      `Aprendeu técnicas com ${mentor.name || mentor.species_name || 'companheiro'}! (+4% treino)`
+    );
+    setPets(prev => prev.map(p => p.id === pupil.id ? updated : p));
+    await savePet(updated).catch(() => {});
+    setMsg(`🎓 ${pupil.name || pupil.species_name} aprendeu com ${mentor.name || mentor.species_name} (+4% treino)!`);
+  };
+
+  const doVisitorPet = async () => {
+    if (!selected) return;
+    const nowIso = new Date().toISOString();
+    const curInter = computed.get(selected.id)?.interaction ?? selected.interaction;
+    const nextInter = Math.min(100, curInter + 8);
+    const updated = withHistory(
+      { ...selected, interaction: nextInter, interaction_updated_at: nowIso },
+      'record',
+      `Recebeu carinho do visitante ${visitorName} (sob supervisão do dono).`
+    );
+    setPets(prev => prev.map(p => p.id === selected.id ? updated : p));
+    await savePet(updated).catch(() => {});
+    setMsg(`💚 Você fez carinho em ${selected.name || selected.species_name} sob supervisão de ${userData?.name || 'dono'}!`);
+  };
 
   const modelById = useMemo(() => {
     const m = new Map<string, any>();
@@ -111,6 +252,9 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
       id: p.id, name: p.name || p.species_name || 'Pet',
       modelUrl, skinUrl, slim: cfg.gender === 'female',
       state: p.state, angry: c?.suggested === 'angry', sad: c?.suggested === 'sad', selected: p.id === selectedId,
+      hunger: c?.hunger, thirst: c?.thirst, interaction: c?.interaction, training: p.training,
+      energy: c?.energy, hygiene: c?.hygiene, bladder: c?.bladder,
+      appearance: p.stats?.appearance || null,
     };
   });
 
@@ -273,6 +417,41 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
     }
   };
 
+  const doRenamePet = async () => {
+    if (!selected) return;
+    const nextName = renameVal.trim();
+    if (!nextName) return;
+    const updated = withHistory({ ...selected, name: nextName }, 'record', `Batizado como "${nextName}".`);
+    await savePet(updated);
+    setPets(prev => prev.map(p => p.id === selected.id ? updated : p));
+    setRenaming(false);
+    setMsg(`🐾 Pet renomeado para "${nextName}"!`);
+    try { window.dispatchEvent(new CustomEvent('pets-changed')); } catch { /* noop */ }
+  };
+
+  const doReleasePet = async () => {
+    if (!selected) return;
+    if (!window.confirm(`Tem certeza que deseja soltar ${selected.name || selected.species_name} de volta na natureza?`)) return;
+    await releasePet(selected);
+    setPets(prev => prev.filter(p => p.id !== selected.id));
+    setSelectedId(null);
+    setMsg('🌿 O animal voltou livre para a natureza.');
+    try { window.dispatchEvent(new CustomEvent('pets-changed')); } catch { /* noop */ }
+  };
+
+  const updateAppearance = async (patch: Partial<PetAppearance>) => {
+    if (!selected) return;
+    const prevApp: PetAppearance = selected.stats?.appearance || {};
+    const nextApp: PetAppearance = { ...prevApp, ...patch };
+    const updated: Pet = {
+      ...selected,
+      stats: { ...(selected.stats || {}), appearance: nextApp },
+    };
+    setPets(prev => prev.map(p => p.id === selected.id ? updated : p));
+    await savePet(updated);
+    try { window.dispatchEvent(new CustomEvent('pets-changed')); } catch { /* noop */ }
+  };
+
   const doEquipToggle = async () => {
     if (!selected) return;
     if (selected.equipped) {
@@ -299,11 +478,30 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
   );
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={onClose}>
-      <div onClick={e => e.stopPropagation()} style={{ width: 'min(1080px, 100%)', maxHeight: '94vh', overflow: 'auto', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: 14, padding: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <h3 style={{ margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 8 }}>🐴 Rancho / Fazenda <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>({petViews.length} animais)</span></h3>
-          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><X size={20} /></button>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(2,6,23,0.82)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={onClose}>
+      <div onClick={e => e.stopPropagation()} style={{ width: 'min(1080px, 100%)', maxHeight: '94vh', overflow: 'auto', background: '#0f172a', border: '1px solid rgba(148,163,184,0.22)', borderRadius: 16, padding: 18, boxShadow: '0 24px 60px rgba(0,0,0,0.75)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
+          <h3 style={{ margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 8 }}>
+            🐴 {visitorMode ? `Rancho de ${userData?.name || 'Jogador'}` : 'Rancho / Fazenda'}{' '}
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>({petViews.length} animais)</span>
+            {visitorMode && (
+              <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.5rem', borderRadius: 999, background: 'rgba(56,189,248,0.16)', border: '1px solid rgba(56,189,248,0.4)', color: '#7dd3fc' }}>
+                👀 Visitando sob supervisão do dono
+              </span>
+            )}
+          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {!visitorMode && (
+              <button
+                onClick={() => setWorkOutfit(v => !v)}
+                style={{ padding: '0.32rem 0.65rem', borderRadius: 8, border: '1px solid var(--border-glass)', background: workOutfit ? 'rgba(234,179,8,0.18)' : 'rgba(255,255,255,0.06)', color: workOutfit ? '#fde68a' : 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600 }}
+                title="Alternar visual do seu avatar no rancho"
+              >
+                {workOutfit ? '🧑‍🌾 Roupa de Roça' : '👕 Roupa Comum'}
+              </button>
+            )}
+            <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><X size={20} /></button>
+          </div>
         </div>
 
         {!basicRanch && (
@@ -313,7 +511,24 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
         )}
 
         {/* Cena 3D do rancho */}
-        <Ranch3D pets={petViews} waterLevel={waterLevel} hasFood={ranchItems.some(r => r.kind === 'food_trough')} hasWater={ranchItems.some(r => r.kind === 'water_trough')} hasHay={ranchItems.some(r => r.kind === 'hay')} onSelectPet={setSelectedId} height={360} />
+        <Ranch3D
+          pets={petViews}
+          waterLevel={waterLevel}
+          hasFood={ranchItems.some(r => r.kind === 'food_trough')}
+          hasWater={ranchItems.some(r => r.kind === 'water_trough')}
+          hasHay={ranchItems.some(r => r.kind === 'hay')}
+          playerAvatarConfig={userData?.avatarConfig}
+          workOutfit={workOutfit}
+          visitorName={visitorMode ? visitorName : null}
+          onSelectPet={setSelectedId}
+          onPetDrink={handleAutonomousDrink}
+          onPetEat={handleAutonomousEat}
+          onPetSleep={handleAutonomousSleep}
+          onPetPoop={handleAutonomousPoop}
+          onPetClean={handleAutonomousClean}
+          onPetMentored={handlePetMentored}
+          height={360}
+        />
 
         {msg && <div style={{ marginTop: 8, color: '#86efac', fontSize: '0.82rem' }}>{msg}</div>}
 
@@ -325,7 +540,7 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
             <span>💧 Bebedouro: <b style={{ color: 'var(--text-primary)' }}>{equipLevel('water_trough') || '—'}</b> <span style={{ color: '#93c5fd' }}>({Math.round(waterLevel)}% de água)</span></span>
             <span>🌾 Palha: <b style={{ color: 'var(--text-primary)' }}>{equipLevel('hay') || '—'}</b></span>
           </div>
-          {ranchEquipItems.length > 0 ? (
+          {!visitorMode && (ranchEquipItems.length > 0 ? (
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
               {ranchEquipItems.map((it: any) => (
                 <button key={it.userItemId} onClick={() => installEquip(it)} title={`Instalar/melhorar (nível ${it.level})`} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(234,179,8,0.15)', border: '1px solid rgba(234,179,8,0.4)', color: '#fde68a', cursor: 'pointer', fontSize: '0.78rem' }}>
@@ -335,7 +550,7 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
             </div>
           ) : (
             <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 6 }}>Sem itens de rancho no inventário. Compre cochos, bebedouro, palha e a bomba d'água na Loja para liberar a domesticação.</div>
-          )}
+          ))}
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 280px) 1fr', gap: 14, marginTop: 14 }}>
@@ -364,7 +579,52 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
             {!selected ? <div style={{ color: 'var(--text-secondary)' }}>Selecione um animal.</div> : (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                 <div>
-                  <h4 style={{ margin: '0 0 8px', color: 'var(--text-primary)' }}>{selected.name || selected.species_name} <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>({selected.species_name})</span></h4>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                    {renaming ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <input
+                          type="text"
+                          value={renameVal}
+                          onChange={e => setRenameVal(e.target.value)}
+                          maxLength={24}
+                          placeholder="Novo nome do pet"
+                          style={{ flex: 1, minWidth: 120, padding: '0.3rem 0.5rem', borderRadius: 6, background: 'rgba(255,255,255,0.08)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                        />
+                        <button onClick={doRenamePet} style={{ padding: '0.3rem 0.6rem', borderRadius: 6, background: 'rgba(16,185,129,0.25)', border: '1px solid rgba(16,185,129,0.5)', color: '#6ee7b7', cursor: 'pointer', fontSize: '0.75rem' }}>Salvar</button>
+                        <button onClick={() => setRenaming(false)} style={{ padding: '0.3rem 0.5rem', borderRadius: 6, background: 'transparent', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.75rem' }}>Cancelar</button>
+                      </div>
+                    ) : (
+                      <>
+                        <h4 style={{ margin: 0, color: 'var(--text-primary)' }}>
+                          {selected.name || selected.species_name}{' '}
+                          <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>({selected.species_name})</span>
+                        </h4>
+                        <span
+                          style={{
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            padding: '0.14rem 0.5rem',
+                            borderRadius: 999,
+                            background: resolvePetGender(selected.id, selected.stats?.appearance) === 'female' ? 'rgba(236,72,153,0.16)' : 'rgba(56,189,248,0.16)',
+                            border: resolvePetGender(selected.id, selected.stats?.appearance) === 'female' ? '1px solid rgba(236,72,153,0.45)' : '1px solid rgba(56,189,248,0.45)',
+                            color: resolvePetGender(selected.id, selected.stats?.appearance) === 'female' ? '#f472b6' : '#7dd3fc',
+                          }}
+                          title="Sexo definido na domesticação (imutável)"
+                        >
+                          {resolvePetGender(selected.id, selected.stats?.appearance) === 'female' ? '♀️ Fêmea' : '♂️ Macho'}
+                        </span>
+                        {!visitorMode && (
+                          <button
+                            onClick={() => { setRenameVal(selected.name || selected.species_name || ''); setRenaming(true); }}
+                            title="Dar nome ao animal"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '0.18rem 0.45rem', borderRadius: 6, background: 'rgba(255,255,255,0.07)', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.7rem' }}
+                          >
+                            <Edit2 size={11} /> Renomear
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                   {/* Relacionamento */}
                   {(() => {
                     const relInfo = RELATIONSHIP_LEVELS[selected.relationship];
@@ -435,6 +695,14 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
                   )}
 
                   {/* Ações */}
+                  {visitorMode ? (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+                      <button onClick={doVisitorPet} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '0.45rem 0.8rem', borderRadius: 8, background: 'rgba(16,185,129,0.18)', border: '1px solid rgba(16,185,129,0.45)', color: '#6ee7b7', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>
+                        💚 Fazer carinho (Visitante)
+                      </button>
+                    </div>
+                  ) : (
+                  <>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
                     {feedItems.length > 0 ? feedItems.slice(0, 6).map((f: any) => (
                       <button key={f.userItemId} onClick={() => doFeed(f)} title={`${f.title} (+${f.feedHours}h)`} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(34,197,94,0.15)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac', cursor: 'pointer', fontSize: '0.78rem' }}>
@@ -443,10 +711,77 @@ export default function RanchModal({ isOpen, onClose, userData }: RanchModalProp
                     )) : <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Sem ração no inventário.</span>}
                     <button onClick={doWater} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.4)', color: '#93c5fd', cursor: 'pointer', fontSize: '0.78rem' }}><Droplet size={14} /> Dar água</button>
                     <button onClick={doInteract} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(234,179,8,0.15)', border: '1px solid rgba(234,179,8,0.4)', color: '#fde68a', cursor: 'pointer', fontSize: '0.78rem' }}><Smile size={14} /> Interagir</button>
+                    <button onClick={doBath} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(6,182,212,0.15)', border: '1px solid rgba(6,182,212,0.4)', color: '#67e8f9', cursor: 'pointer', fontSize: '0.78rem' }}>🛁 Dar banho</button>
                     <button onClick={startTrain} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(34,197,94,0.15)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac', cursor: 'pointer', fontSize: '0.78rem' }}><Dumbbell size={14} /> Treinar</button>
                     <button onClick={doEquipToggle} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: selected.equipped ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.15)', border: selected.equipped ? '1px solid rgba(16,185,129,0.5)' : '1px solid rgba(239,68,68,0.4)', color: selected.equipped ? '#6ee7b7' : '#fca5a5', cursor: 'pointer', fontSize: '0.78rem' }}>{selected.equipped ? '🔓 Desequipar' : '⚔️ Equipar p/ batalha'}</button>
+                    <button onClick={doReleasePet} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.4rem 0.7rem', borderRadius: 8, background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.75rem' }} title="Devolver este animal para a natureza">🌿 Soltar</button>
                     {selected.equipped && <span style={{ fontSize: '0.72rem', color: '#6ee7b7', alignSelf: 'center' }}>Ativo em batalhas</span>}
                   </div>
+
+                  {/* Personalização 3D do Pet (Skin/Cor do GLB e Acessórios sob medida) */}
+                  <div style={{ marginTop: 12, padding: 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-glass)' }}>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#fde68a', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 8 }}>
+                      <Sparkles size={13} /> Personalizar Pet (3D & Skin)
+                    </div>
+                    <div style={{ marginBottom: 8 }}>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: 4 }}>Cor da Pelagem / Skin:</div>
+                      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {PET_COAT_PRESETS.map(pr => {
+                          const active = (selected.stats?.appearance?.coatColor ?? null) === pr.color;
+                          return (
+                            <button
+                              key={pr.label}
+                              onClick={() => updateAppearance({ coatColor: pr.color })}
+                              title={pr.label}
+                              style={{
+                                padding: pr.color ? 0 : '0.15rem 0.45rem',
+                                width: pr.color ? 20 : 'auto',
+                                height: 20,
+                                borderRadius: 999,
+                                background: pr.color || 'rgba(255,255,255,0.08)',
+                                border: active ? '2px solid #fbbf24' : '1px solid rgba(255,255,255,0.25)',
+                                color: 'var(--text-primary)',
+                                fontSize: '0.68rem',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {pr.color ? '' : 'Original'}
+                            </button>
+                          );
+                        })}
+                        <input
+                          type="color"
+                          value={selected.stats?.appearance?.coatColor || '#ffffff'}
+                          onChange={e => updateAppearance({ coatColor: e.target.value })}
+                          title="Cor personalizada da pelagem"
+                          style={{ width: 22, height: 20, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+                        />
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Acessório:</span>
+                      <select
+                        value={selected.stats?.appearance?.accessory || 'none'}
+                        onChange={e => updateAppearance({ accessory: e.target.value as PetAppearance['accessory'] })}
+                        style={{ padding: '0.25rem 0.45rem', borderRadius: 6, background: '#1e293b', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontSize: '0.74rem' }}
+                      >
+                        {PET_ACCESSORY_OPTIONS.map(opt => (
+                          <option key={opt.id} value={opt.id}>{opt.label}</option>
+                        ))}
+                      </select>
+                      {(selected.stats?.appearance?.accessory || 'none') !== 'none' && (
+                        <input
+                          type="color"
+                          value={selected.stats?.appearance?.accessoryColor || (selected.stats?.appearance?.gender === 'female' ? '#ec4899' : '#3b82f6')}
+                          onChange={e => updateAppearance({ accessoryColor: e.target.value })}
+                          title="Cor do acessório"
+                          style={{ width: 24, height: 22, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                  </>
+                  )}
                 </div>
 
                 {/* Histórico */}

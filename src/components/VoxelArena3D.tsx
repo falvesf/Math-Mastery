@@ -16,6 +16,7 @@ import { PlayerObject } from 'skinview3d';
 import { IdleAnimation, WalkingAnimation, RunningAnimation, HitAnimation, FunctionAnimation, PlayerAnimation } from 'skinview3d';
 import { generateMinecraftSkinUrl } from '../lib/SkinGenerator';
 import { generateVoxelItemFromImage } from '../lib/VoxelItemGenerator';
+import { applyPetCoatColor, attachPetAccessories, type PetAppearance } from '../lib/petCustomization';
 // @ts-ignore
 import { resolveModelTransform, applyForgeGlowToModel, applyForgeGlint, attachForgeSparkles, type EquippedItem } from './AvatarCharacter';
 import { getSafeUrl } from '../lib/utils';
@@ -1015,6 +1016,7 @@ export interface VoxelArena3DProps {
   petName?: string;
   /** Incrementa a cada golpe do pet → dispara a animação (bote). */
   petAttackTick?: number;
+  petAppearance?: PetAppearance | null;
 
   // --- Monstro (3D) ---
   monsterModelUrl?: string | null;
@@ -1101,6 +1103,8 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
   petName,
   // @ts-ignore
   petAttackTick,
+  // @ts-ignore
+  petAppearance,
   // @ts-ignore
   monsterModelUrl,
   // @ts-ignore
@@ -2636,6 +2640,8 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
                   const box = new THREE.Box3().setFromObject(m); const size = new THREE.Vector3(); box.getSize(size); const c = new THREE.Vector3(); box.getCenter(c);
                   const md = Math.max(0.001, Math.max(size.x, size.y, size.z)); const sc = (UNIFIED_ENTITY_HEIGHT * 0.40) / md;
                   m.scale.setScalar(sc); m.position.set(-c.x * sc, -box.min.y * sc, -c.z * sc);
+                  if (petAppearance?.coatColor) applyPetCoatColor(m, petAppearance.coatColor);
+                  if (petAppearance) attachPetAccessories(m, petAppearance);
                   petObj = m;
                 }
               } else if (petSkinUrl) {

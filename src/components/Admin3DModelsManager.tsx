@@ -16,6 +16,7 @@ import InteractiveModelPreview from './InteractiveModelPreview';
 import { playChestAudio } from '../lib/audio';
 import { playSound } from '../lib/audioBank';
 import { sessionCache, CACHE_KEYS } from '../lib/sessionCache';
+import { pickWildAppearance } from '../lib/petCustomization';
 
 export interface Model3D {
   id: string;
@@ -612,6 +613,7 @@ export default function Admin3DModelsManager({ mode = 'models' }: { mode?: 'mode
         critChance: Math.round(Number(st.critChance) || 5),
         speed: Number(model.config?.moveSpeed) || 1,
         attackSpeed: 1,
+        appearance: pickWildAppearance(),
       };
       const { error: petErr } = await supabase.from('pets').insert({
         student_id: userData.uid,
