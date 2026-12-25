@@ -158,7 +158,8 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
   const [marketBuyPaymentMethod, setMarketBuyPaymentMethod] = useState<'xp' | 'coins'>('xp');
   const [bankTier, setBankTier] = useState<BankAccountTier | null>(null);
   const [bankBalance, setBankBalance] = useState<number>(0);
-  const bankUnlocked = isStaff || isBankUnlockedForStudent(userData?.xp || 0, userData?.classId);
+  const isStaffUser = !!(userData && userData.role !== 'student' && !userData.studentViewActive);
+  const bankUnlocked = isStaffUser || isBankUnlockedForStudent(userData?.xp || 0, userData?.classId);
 
   useEffect(() => {
     if (!userData?.uid || !tenantId) return;
