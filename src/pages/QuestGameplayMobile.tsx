@@ -3407,6 +3407,27 @@ const dealTransformDamageToPlayer = (damage: number) => {
     }
   };
 
+  // Pet equipado coleta automaticamente moedas e itens dropados no chão da batalha!
+  useEffect(() => {
+    if (!battlePet) return;
+    if (droppedCoins.length === 0 && droppedBattleItems.length === 0) return;
+    const timers: any[] = [];
+    droppedCoins.forEach((coin, idx) => {
+      timers.push(setTimeout(() => {
+        setPetAttackTick(t => t + 1);
+        collectCoin(coin);
+      }, 950 + idx * 130));
+    });
+    droppedBattleItems.forEach((itemDrop, idx) => {
+      timers.push(setTimeout(() => {
+        setPetAttackTick(t => t + 1);
+        collectBattleItem(itemDrop);
+      }, 1150 + idx * 180));
+    });
+    return () => { timers.forEach(t => clearTimeout(t)); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [battlePet?.id, droppedCoins.length, droppedBattleItems.length]);
+
   // SANGRAMENTO DO RATO (CUMULATIVO) e VENENO DO SAPO no JOGADOR.
   // Cada pilha de sangramento dura 2 turnos (ações de ataque) e drena 0,5 coração por
   // tick; 2 pilhas drenam 1 coração por tick. O veneno dura 3 turnos e drena 0,5/tick.
@@ -4589,7 +4610,7 @@ const dealTransformDamageToPlayer = (damage: number) => {
             <div 
               ref={monsterSideRef}
               className={`quest-arena-side-monster ${
-                (arena.unified3D && effectiveMonsterModelUrl) ? '' : (
+                arena.unified3D ? '' : (
                   monsterAnim === 'attack' ? 'teleport-monster' :
                   (monsterAnim === 'attack-fatal' || monsterAnim === 'attack-fatal-slow') ? `teleport-monster-fatal${monsterAnim === 'attack-fatal-slow' ? '-slow' : ''}` :
                   (monsterAnim === 'idle-victory' || monsterAnim.startsWith('victory-')) ? 'teleport-monster-victory' :
@@ -4636,10 +4657,10 @@ const dealTransformDamageToPlayer = (damage: number) => {
                   <span style={{ position: 'absolute', top: '-20px', left: 0, fontSize: '0.6rem', color: '#fbbf24', fontWeight: 'bold', background: 'rgba(0,0,0,0.75)', padding: '0 5px', borderRadius: '4px', whiteSpace: 'nowrap' }}>⚰️ X:{arena.deathOffsetX} Y:{arena.deathOffsetY}</span>
                 </div>
               )}
-              {monsterAnim === 'death-slice' && !(arena.unified3D && effectiveMonsterModelUrl) ? (
+              {monsterAnim === 'death-slice' && !arena.unified3D ? (
                 <div className="quest-arena-avatars" style={{ position: 'relative', width: '130px', height: '200px', transform: `translate(${arena.monsterOffsetX + arena.deathOffsetX}px, ${arena.monsterOffsetY + arena.deathOffsetY}px)` }}>
                   {/* Nome do monstro - acompanha death-slice */}
-                  <div style={{ position: 'absolute', top: `${(arena.unified3D && effectiveMonsterModelUrl) ? -36 : (arena.monsterNameY - (effectiveMonsterZoom - 1) * (effectiveMonsterModelUrl ? 150 : 230))}px`, left: '50%', transform: 'translateX(-50%)', zIndex: 5, whiteSpace: 'nowrap', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
+                  <div style={{ position: 'absolute', top: `${arena.unified3D ? -36 : (arena.monsterNameY - (effectiveMonsterZoom - 1) * (effectiveMonsterModelUrl ? 150 : 230))}px`, left: '50%', transform: 'translateX(-50%)', zIndex: 5, whiteSpace: 'nowrap', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
                     <span style={{ fontWeight: 'bold', color: 'var(--accent-red)', textTransform: 'uppercase', letterSpacing: '0.5px', fontSize: '0.65rem', background: 'rgba(0,0,0,0.6)', padding: '2px 6px', borderRadius: '4px', opacity: 0.3 }}>{quest?.monsterName || 'Inimigo'}</span>
                   </div>
                   <div className="death-slice-left" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
@@ -4656,7 +4677,7 @@ const dealTransformDamageToPlayer = (damage: number) => {
               ) : (
                 <div 
                   className="quest-arena-avatars"
-                  style={{ position: 'relative', width: '130px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', height: (arena.unified3D && effectiveMonsterModelUrl) ? 'var(--shadow-monster-head-lift, 190px)' : undefined, outline: ((userData?.role === 'admin' || isSuperAdmin) && arena.showBoxes) ? '2px solid red' : 'none', outlineOffset: '2px', transform: `translate(${monsterAnim.startsWith('death-') ? arena.deathOffsetX : 0}px, ${monsterAnim.startsWith('death-') ? arena.deathOffsetY : 0}px) scale(${arenaRenderMode === '3d' ? (arena.monsterScale3D ?? 1) : arena.monsterScale})`, transformOrigin: 'bottom center' }}
+                  style={{ position: 'relative', width: '130px', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', height: arena.unified3D ? 'var(--shadow-monster-head-lift, 190px)' : undefined, outline: ((userData?.role === 'admin' || isSuperAdmin) && arena.showBoxes) ? '2px solid red' : 'none', outlineOffset: '2px', transform: `translate(${monsterAnim.startsWith('death-') ? arena.deathOffsetX : 0}px, ${monsterAnim.startsWith('death-') ? arena.deathOffsetY : 0}px) scale(${arenaRenderMode === '3d' ? (arena.monsterScale3D ?? 1) : arena.monsterScale})`, transformOrigin: 'bottom center' }}
                 >
                   {/* Sombra dinâmica do monstro (segue transforms e offsets do GLB) */}
                   {(() => {
@@ -4673,25 +4694,25 @@ const dealTransformDamageToPlayer = (damage: number) => {
                         style={isMonsterGlb ? {
                           transform: `translateX(calc(-50% + ${monsterModelOX}px)) translateY(${monsterModelOY + monsterShadowOY}px) scale(${monsterModelScale * monsterShadowScale})`,
                           bottom: arenaRenderMode === '3d' ? '-6px' : '-4px',
-                          opacity: (arena.unified3D && effectiveMonsterModelUrl) ? 0 : ((monsterAnim.startsWith('death-') || monsterAnim === 'spider-flip') ? 0 : 1),
+                          opacity: arena.unified3D ? 0 : ((monsterAnim.startsWith('death-') || monsterAnim === 'spider-flip') ? 0 : 1),
                         } : undefined}
                       />
                     );
                   })()}
                   {/* A animação fica num FILHO para não sobrescrever a posição (transform) do pai */}
                   <div className={`${
-                    (arena.unified3D && effectiveMonsterModelUrl) ? '' : (
+                    arena.unified3D ? '' : (
                       monsterAnim === 'death-evaporate' ? 'anim-death-evaporate' : 
                       monsterAnim === 'death-fall' ? 'anim-death-fall' :
                       monsterAnim === 'death-explode' ? 'anim-death-explode' :
                       monsterAnim === 'spider-flip' ? 'anim-spider-flip' : ''
                     )
-                  }`} style={{ position: 'relative', width: '100%', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', transformOrigin: 'bottom center', height: (arena.unified3D && effectiveMonsterModelUrl) ? 'var(--shadow-monster-head-lift, 190px)' : undefined }}>
-                  <div style={{ position: 'absolute', top: `${(arena.unified3D && effectiveMonsterModelUrl) ? -36 : (arena.monsterNameY - (effectiveMonsterZoom - 1) * ((quest?.monsterModelUrl || quest?.monsterAvatarConfig?.customModelUrl) ? 150 : 230))}px`, left: '50%', transform: `translateX(calc(-50% + ${arena.monsterNameX}px))`, zIndex: 5, whiteSpace: 'nowrap', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', opacity: (monsterAnim.startsWith('death-') || monsterAnim === 'spider-flip') ? 0.3 : 1, transition: 'opacity 2s' }}>
-                    {(!(arena.unified3D && effectiveMonsterModelUrl)) && (
+                  }`} style={{ position: 'relative', width: '100%', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', transformOrigin: 'bottom center', height: arena.unified3D ? 'var(--shadow-monster-head-lift, 190px)' : undefined }}>
+                  <div style={{ position: 'absolute', top: `${arena.unified3D ? -36 : (arena.monsterNameY - (effectiveMonsterZoom - 1) * ((quest?.monsterModelUrl || quest?.monsterAvatarConfig?.customModelUrl) ? 150 : 230))}px`, left: '50%', transform: `translateX(calc(-50% + ${arena.monsterNameX}px))`, zIndex: 5, whiteSpace: 'nowrap', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', opacity: (monsterAnim.startsWith('death-') || monsterAnim === 'spider-flip') ? 0.3 : 1, transition: 'opacity 2s' }}>
+                    {(!arena.unified3D) && (
                     <span style={{ fontWeight: 'bold', color: 'var(--accent-red)', textTransform: 'uppercase', letterSpacing: '0.5px', fontSize: '0.65rem', background: 'rgba(0,0,0,0.6)', padding: '2px 6px', borderRadius: '4px' }}>{quest?.monsterName || 'Inimigo'}</span>
                     )}
-                    {(!(arena.unified3D && effectiveMonsterModelUrl)) && (
+                    {(!arena.unified3D) && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1px' }}>
                       {(() => {
                         const remainingHearts = Math.max(0, monsterHearts - (monsterAnim.startsWith('death-') ? 1 : 0));
@@ -4726,7 +4747,7 @@ const dealTransformDamageToPlayer = (damage: number) => {
                   {monsterHealPulse && <MonsterHealAura />}
                   {(() => {
                     const healTint = monsterHealPulse ? '#2dd4bf' : null;
-                    if (transformState && !(arena.unified3D && effectiveMonsterModelUrl)) {
+                    if (transformState && !arena.unified3D) {
                       const tr = transformState;
                       const animalUrl = getTransformModelUrl(tr.animal);
                       const isRat = tr.animal === 'rato';
@@ -4781,6 +4802,7 @@ const dealTransformDamageToPlayer = (damage: number) => {
                       const glbFeetBottom = Math.round(mSize * 0.2236);
                       return <div style={{ transform: `translate(${modelOX}px, ${modelOY}px) scale(${modelScale}) scaleY(${meltPct})`, transformOrigin: 'bottom center', marginBottom: `-${glbFeetBottom}px` }}><CustomModelViewer modelUrl={modelUrl} textureUrl={effectiveMonsterSkinUrl} size={mSize} cameraDistance={mCam} animation={frozen ? 'none' : (monsterSpecialAnim || monsterAnim)} role="monster" zoom={effectiveMonsterZoom} configRotY={effectiveMonsterRotY} effectTint={effectTintColor} enraged={monsterRageActive} shatteredCount={fallenPartsRef.current.length} slowFactor={monsterSlowFactor} preserveDrawingBuffer onCanvasReady={handleMonsterCanvasReady} /></div>;
                     } else if (quest?.monsterAvatarConfig) {
+                      if (arena.unified3D) return null;
                       const meltPct = damageEffect === 'burn' ? Math.max(0.55, 1 - effectLevel * 0.09) : 1;
                       const effectTintColor = healTint || (effectLevel > 0 ? (damageEffect === 'burn' ? '#ff8833' : damageEffect === 'poison' ? '#44ff66' : damageEffect === 'bleed' ? '#ff3333' : damageEffect === 'freeze' ? (effectLevel >= 3 ? '#3f9bff' : effectLevel === 2 ? '#7fc0ff' : '#cfe9ff') : null) : null);
                       const monsterSlowFactor = frozen ? 0 : (damageEffect === 'freeze' && effectLevel > 0 ? Math.max(0.22, 1 - effectLevel * 0.27) : 1);
@@ -4790,7 +4812,7 @@ const dealTransformDamageToPlayer = (damage: number) => {
                     }
                   })()}
                   {/* Rocha de GELO 3D envolvendo o monstro congelado (derrete a cada turno) */}
-                  {frozen && !(arena.unified3D && effectiveMonsterModelUrl) && (
+                  {frozen && !arena.unified3D && (
                     <div style={{ position: 'absolute', left: '50%', bottom: 0, transform: 'translateX(-50%)', zIndex: 4, pointerEvents: 'none' }}>
                       <IceRockView size={Math.round(200 * Math.max(1, effectiveMonsterZoom))} melt={Math.max(0.15, iceMaxHp > 0 ? iceHp / iceMaxHp : 1)} />
                     </div>

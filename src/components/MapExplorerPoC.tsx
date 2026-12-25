@@ -3639,6 +3639,91 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
     playerRoot.position.set(wx(playerPos.x), 0, wz(playerPos.z));
     scene.add(playerRoot);
 
+    // ---- PET COMPANHEIRO EQUIPADO (segue o jogador nos cenários 3D) ----
+    let companionPet: {
+      root: THREE.Group;
+      visual: THREE.Object3D;
+      faceOffset: number;
+      mixer?: THREE.AnimationMixer;
+      clips?: { idle?: THREE.AnimationClip; walk?: THREE.AnimationClip };
+      animAction?: THREE.AnimationAction;
+      currentAnim?: string;
+    } | null = null;
+    (async () => {
+      if (!userData?.uid) return;
+      try {
+        const { data: eqPet } = await supabase
+          .from('pets')
+          .select('id, name, species_name, level, animal_model_id')
+          .eq('student_id', userData.uid)
+          .eq('equipped', true)
+          .maybeSingle();
+        if (!eqPet || disposed) return;
+
+        let modelUrl = '';
+        let modelCfg: any = {};
+        const fromList = (animalsRef.current || []).find((a: any) =>
+          (eqPet.animal_model_id && String(a.id) === String(eqPet.animal_model_id)) ||
+          (eqPet.species_name && String(a.name || '').toLowerCase() === String(eqPet.species_name).toLowerCase())
+        );
+        if (fromList) {
+          modelUrl = fromList.url || '';
+          modelCfg = fromList.config || {};
+        } else if (eqPet.animal_model_id) {
+          const { data: mm } = await supabase.from('3d_models').select('url, config').eq('id', eqPet.animal_model_id).maybeSingle();
+          if (mm) { modelUrl = (mm as any).url || ''; modelCfg = (mm as any).config || {}; }
+        }
+        if (!modelUrl || disposed) return;
+
+        const cRoot = new THREE.Group();
+        cRoot.position.set(wx(playerPos.x) - 1.1, 0, wz(playerPos.z) - 1.1);
+        let visualObj: THREE.Object3D | null = null;
+        let mixer: THREE.AnimationMixer | undefined;
+        const clips: { idle?: THREE.AnimationClip; walk?: THREE.AnimationClip } = {};
+        let faceOffset = 0;
+
+        if (isImageUrl(modelUrl)) {
+          const tex = await new THREE.TextureLoader().loadAsync(modelUrl);
+          const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+          spr.scale.set(0.95, 0.95, 1);
+          spr.position.set(0, 0.48, 0);
+          visualObj = spr;
+        } else {
+          const gltf: any = await new GLTFLoader().loadAsync(modelUrl);
+          if (disposed) return;
+          const m = gltf.scene as THREE.Group;
+          m.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(m);
+          const sz = new THREE.Vector3(); box.getSize(sz);
+          const ctr = new THREE.Vector3(); box.getCenter(ctr);
+          const maxDim = Math.max(0.001, Math.max(sz.x, sz.y, sz.z));
+          const targetH = 0.85;
+          const sc = targetH / maxDim;
+          m.scale.setScalar(sc);
+          m.position.set(-ctr.x * sc, -box.min.y * sc, -ctr.z * sc);
+          const fwd = modelCfg?.modelForward || 'z';
+          faceOffset = modelCfg?.customRotY != null
+            ? (Number(modelCfg.customRotY) * Math.PI) / 180
+            : (fwd === '-z' ? Math.PI : fwd === 'x' ? -Math.PI / 2 : fwd === '-x' ? Math.PI / 2 : 0);
+          visualObj = m;
+          const anims: THREE.AnimationClip[] = gltf.animations || [];
+          if (anims.length > 0) {
+            mixer = new THREE.AnimationMixer(m);
+            clips.walk = anims.find(c => /walk|run|move/i.test(c.name)) || anims[0];
+            clips.idle = anims.find(c => /idle|stand|wait/i.test(c.name)) || anims[0];
+          }
+        }
+        if (!visualObj || disposed) return;
+        cRoot.add(visualObj);
+        const petLabel = eqPet.name || eqPet.species_name || 'Pet';
+        const lbl = makeLabelSprite(`${petLabel} 🐾`);
+        lbl.position.set(0, 1.15, 0);
+        cRoot.add(lbl);
+        scene.add(cRoot);
+        companionPet = { root: cRoot, visual: visualObj, faceOffset, mixer, clips };
+      } catch { /* sem pet equipado */ }
+    })();
+
     // ---- BALÃO DE DIÁLOGO 3D (usa o makeBubbleTexture do módulo) ----
     const bubble = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false }));
     bubble.position.set(0, 3.2, 0); bubble.visible = false; bubble.renderOrder = 999; playerRoot.add(bubble);
@@ -5640,6 +5725,64 @@ const hz = hazards.find(h => h.x === gx && h.z === gz);
       else setPlayerAnim('idle');
 
       playerRoot.position.set(wx(playerPos.x), waterSinkY + hop + jumpY, wz(playerPos.z));
+
+      // Atualiza o PET companheiro equipado: coleta drops/moedas próximos no chão ou segue o jogador.
+      if (companionPet) {
+        let nearestLoot: any = null;
+        let nearestDist = 7.5;
+        for (const lp of lootPickups) {
+          if (lp.taken) continue;
+          const ld = Math.hypot(wx(lp.x) - companionPet.root.position.x, wz(lp.z) - companionPet.root.position.z);
+          if (ld < nearestDist) { nearestDist = ld; nearestLoot = lp; }
+        }
+        const py = playerRoot.rotation.y || 0;
+        const tx = nearestLoot
+          ? wx(nearestLoot.x)
+          : (playerRoot.position.x - Math.sin(py) * 1.4 - Math.cos(py) * 0.9);
+        const tz = nearestLoot
+          ? wz(nearestLoot.z)
+          : (playerRoot.position.z - Math.cos(py) * 1.4 + Math.sin(py) * 0.9);
+        const dxC = tx - companionPet.root.position.x;
+        const dzC = tz - companionPet.root.position.z;
+        const distC = Math.hypot(dxC, dzC);
+        const cMoving = distC > (nearestLoot ? 0.15 : 0.22);
+        if (distC > 9 && !nearestLoot) {
+          companionPet.root.position.x = tx;
+          companionPet.root.position.z = tz;
+        } else if (cMoving) {
+          const speed = nearestLoot ? 6.5 : 4.2;
+          const step = Math.min(1, dt * speed);
+          companionPet.root.position.x += dxC * step;
+          companionPet.root.position.z += dzC * step;
+          companionPet.root.rotation.y = Math.atan2(dxC, dzC) + companionPet.faceOffset;
+        } else {
+          companionPet.root.rotation.y = py + companionPet.faceOffset;
+        }
+        if (nearestLoot && Math.hypot(wx(nearestLoot.x) - companionPet.root.position.x, wz(nearestLoot.z) - companionPet.root.position.z) <= 0.95) {
+          nearestLoot.taken = true;
+          scene.remove(nearestLoot.spr);
+          collectPickup(nearestLoot);
+        }
+        const bob = cMoving
+          ? Math.abs(Math.sin(performance.now() * 0.012)) * 0.09
+          : Math.max(0, Math.sin(performance.now() * 0.004)) * 0.025;
+        companionPet.root.position.y = Math.max(-0.35, waterSinkY * 0.6) + bob;
+        if (companionPet.mixer && companionPet.clips) {
+          const want = cMoving ? 'walk' : 'idle';
+          if (want !== companionPet.currentAnim) {
+            companionPet.currentAnim = want;
+            try {
+              companionPet.animAction?.stop();
+              const clip = companionPet.clips[want];
+              if (clip) {
+                companionPet.animAction = companionPet.mixer.clipAction(clip);
+                companionPet.animAction.reset().setLoop(THREE.LoopRepeat, Infinity).play();
+              }
+            } catch { /* noop */ }
+          }
+          try { companionPet.mixer.update(dt); } catch { /* noop */ }
+        }
+      }
       // Impede ACÚMULO de armas na mão (3ª pessoa): varre a CENA e esconde todo item de mão,
       // depois mostra só o ATIVO (sem arma ativa, mostra as do PERFIL, mantendo o escudo).
       {

@@ -5,7 +5,8 @@ import { Plus, Trash2, Edit2, Save, X, Box, Globe, Building2, Swords, Package, C
 import { useDialog } from '../contexts/DialogContext';
 import { useTenant } from '../contexts/TenantContext';
 import { useAuth } from '../contexts/AuthContext';
-import CustomModelViewer from './CustomModelViewer';
+import MonsterThumb from './MonsterThumb';
+import { getSafeUrl } from '../lib/utils';
 import DirectUploadButton from './DirectUploadButton';
 import ImageGalleryModal from './ImageGalleryModal';
 import AudioBankPicker from './AudioBankPicker';
@@ -1256,9 +1257,23 @@ export default function Admin3DModelsManager({ mode = 'models' }: { mode?: 'mode
               {filteredModels.map(model => (
                 <div key={model.id} style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '1rem', background: 'rgba(255, 255, 255, 0.05)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                   <div style={{ width: model.category === 'animal' ? '58px' : '48px', height: model.category === 'animal' ? '58px' : '48px', borderRadius: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
-                    {model.category === 'animal' && model.url && /\.(glb|gltf)/i.test(model.url) ? (
-                      <CustomModelViewer modelUrl={model.url} size={56} animation="idle" interactive={false} />
-                    ) : (
+                    {model.category === 'animal' && model.url && /\.(glb|gltf)/i.test(model.url) ? (() => {
+                      const cfg = model.config as any;
+                      const fwd = cfg?.modelForward || 'z';
+                      const rotY = cfg?.customRotY != null
+                        ? Number(cfg.customRotY) + 180
+                        : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
+                      return (
+                        <MonsterThumb
+                          thumbKey={`animal_v2_${model.id}_${model.url}`}
+                          modelUrl={getSafeUrl(model.url) || model.url}
+                          rotY={rotY}
+                          zoom={Number(cfg?.customZoom ?? 1)}
+                          size={56}
+                          fallbackIcon={renderIcon('animal')}
+                        />
+                      );
+                    })() : (
                       renderIcon(model.category || 'skin')
                     )}
                   </div>

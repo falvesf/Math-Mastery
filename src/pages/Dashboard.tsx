@@ -17,6 +17,10 @@ import StudentStore from '../components/StudentStore';
 import BlacksmithView from '../components/BlacksmithView';
 import StudentInventory from '../components/StudentInventory';
 import CachedImage from '../components/CachedImage';
+import MonsterThumb from '../components/MonsterThumb';
+import { fetchAnimalModels } from '../lib/model3d';
+import { getSafeUrl } from '../lib/utils';
+import type { Model3D } from '../components/Admin3DModelsManager';
 import { useDialog } from '../contexts/DialogContext';
 import AvatarCharacter, { type EquippedItem } from '../components/AvatarCharacter';
 import AvatarPrint from '../components/AvatarPrint';
@@ -528,6 +532,54 @@ export default function Dashboard() {
   const [isCustomizingAvatar, setIsCustomizingAvatar] = useState(false);
   const [ranchOpen, setRanchOpen] = useState(false);
   const ranchUnlocked = isRanchUnlocked(userData);
+  const [equippedRanchPet, setEquippedRanchPet] = useState<{
+    id: string;
+    name?: string;
+    species_name?: string;
+    level?: number;
+    animal_model_id?: string | null;
+    model?: Model3D | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!userData?.uid) {
+      setEquippedRanchPet(null);
+      return;
+    }
+    let active = true;
+    const loadEquippedPet = async () => {
+      try {
+        const [{ data: petRow }, models] = await Promise.all([
+          supabase
+            .from('pets')
+            .select('id, name, species_name, level, animal_model_id')
+            .eq('student_id', userData.uid)
+            .eq('equipped', true)
+            .maybeSingle(),
+          fetchAnimalModels(tenantId).catch(() => [] as Model3D[]),
+        ]);
+        if (!active) return;
+        if (!petRow) {
+          setEquippedRanchPet(null);
+          return;
+        }
+        const matchedModel =
+          models.find(m => petRow.animal_model_id && String(m.id) === String(petRow.animal_model_id)) ||
+          models.find(m => petRow.species_name && m.name?.toLowerCase() === String(petRow.species_name).toLowerCase()) ||
+          null;
+        setEquippedRanchPet({ ...petRow, model: matchedModel });
+      } catch {
+        if (active) setEquippedRanchPet(null);
+      }
+    };
+    loadEquippedPet();
+    const onPetsChanged = () => { loadEquippedPet(); };
+    window.addEventListener('pets-changed', onPetsChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('pets-changed', onPetsChanged);
+    };
+  }, [userData?.uid, tenantId, ranchOpen]);
   const [studentMobileMenuOpen, setStudentMobileMenuOpen] = useState(false);
   const [equippedItems, setEquippedItems] = useState<EquippedItem[]>([]);
   const [equippedItemsLoaded, setEquippedItemsLoaded] = useState(false);
@@ -3835,6 +3887,36 @@ export default function Dashboard() {
                               </>
                             )}
                             {(() => {
+                              if (equippedRanchPet) {
+                                const petModel = equippedRanchPet.model;
+                                const cfg = petModel?.config as any;
+                                const fwd = cfg?.modelForward || 'z';
+                                const rotY = cfg?.customRotY != null
+                                  ? Number(cfg.customRotY) + 180
+                                  : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
+                                const petLabel = equippedRanchPet.name || equippedRanchPet.species_name || 'Pet';
+                                return (
+                                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                                    {petModel?.url && /\.(glb|gltf)/i.test(petModel.url) ? (
+                                      <div style={{ animation: 'float 3s ease-in-out infinite' }}>
+                                        <MonsterThumb
+                                          thumbKey={`companion_v2_${petModel.id}_${petModel.url}`}
+                                          modelUrl={getSafeUrl(petModel.url) || petModel.url}
+                                          rotY={rotY}
+                                          zoom={Number(cfg?.customZoom ?? 1)}
+                                          size={136}
+                                          fallbackIcon={<span style={{ fontSize: '3rem' }}>🐾</span>}
+                                        />
+                                      </div>
+                                    ) : (
+                                      <span style={{ fontSize: '3.2rem', animation: 'float 3s ease-in-out infinite' }}>🐾</span>
+                                    )}
+                                    <span style={{ fontSize: '0.78rem', fontWeight: 'bold', color: 'var(--text-primary)', background: 'rgba(0,0,0,0.45)', padding: '2px 8px', borderRadius: 10 }}>
+                                      {petLabel} • Nv.{equippedRanchPet.level || 1}
+                                    </span>
+                                  </div>
+                                );
+                              }
                               const equippedPet = equippedItems.find(item => item.avatarPart === 'pet');
                               return equippedPet ? (
                                 <CachedImage src={equippedPet.imageUrl} alt="Pet" style={{ width: 140, height: 140, objectFit: 'contain', animation: 'float 3s ease-in-out infinite' }} />

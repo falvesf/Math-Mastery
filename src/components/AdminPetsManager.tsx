@@ -7,7 +7,8 @@ import { computePet, relationshipName, type Pet } from '../lib/pets';
 import { fetchAnimalModels } from '../lib/model3d';
 import Admin3DModelsManager from './Admin3DModelsManager';
 import ItemIcon from './ItemIcon';
-import CustomModelViewer from './CustomModelViewer';
+import MonsterThumb from './MonsterThumb';
+import { getSafeUrl } from '../lib/utils';
 import AvatarCharacter, { safeParseAvatarConfig, type AvatarConfig } from './AvatarCharacter';
 
 interface PetOwnerInfo {
@@ -236,9 +237,23 @@ export default function AdminPetsManager({ onGoToMonsters: _onGoToMonsters }: { 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                     {/* Visualização 3D do Pet */}
                     <div style={{ width: '56px', height: '56px', borderRadius: '10px', background: 'rgba(0,0,0,0.35)', border: '1px solid var(--border-glass)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
-                      {modelMatch?.url && /\.(glb|gltf)/i.test(modelMatch.url) ? (
-                        <CustomModelViewer modelUrl={modelMatch.url} size={54} animation="idle" interactive={false} />
-                      ) : (
+                      {modelMatch?.url && /\.(glb|gltf)/i.test(modelMatch.url) ? (() => {
+                        const cfg = modelMatch.config as any;
+                        const fwd = cfg?.modelForward || 'z';
+                        const rotY = cfg?.customRotY != null
+                          ? Number(cfg.customRotY) + 180
+                          : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
+                        return (
+                          <MonsterThumb
+                            thumbKey={`tamed_pet_v2_${modelMatch.id || defaultSpecies}_${modelMatch.url}`}
+                            modelUrl={getSafeUrl(modelMatch.url) || modelMatch.url}
+                            rotY={rotY}
+                            zoom={Number(cfg?.customZoom ?? 1)}
+                            size={54}
+                            fallbackIcon={<Dog size={26} color="#34d399" />}
+                          />
+                        );
+                      })() : (
                         <Dog size={26} color="#34d399" />
                       )}
                     </div>

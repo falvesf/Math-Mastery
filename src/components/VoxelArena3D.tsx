@@ -795,12 +795,14 @@ function updateMoveTween(
     } else {
       x = m.restX;
       moveRef.current = null;
+      if (m.teleport) setGroupOpacity(group, 1);
     }
     group.position.x = x;
     // Teletransporte: no arranque o boneco "some" e reaparece no alvo (flash rápido).
-    if (m.teleport) {
+    if (m.teleport && moveRef.current) {
       const o = elapsed < 0.08 ? 1 - (elapsed / 0.08) : elapsed < 0.16 ? (elapsed - 0.08) / 0.08 : 1;
-      setGroupOpacity(group, clamp01(o) * 0.85 + 0.15);
+      if (o >= 0.99) setGroupOpacity(group, 1);
+      else setGroupOpacity(group, clamp01(o) * 0.85 + 0.15);
     }
   } else {
     // Hold (fatal/vitória): avanço com dash e permanece no alvo.
@@ -808,7 +810,8 @@ function updateMoveTween(
     group.position.x = elapsed < 0.18 ? lerp(m.fromX, m.toX, 1 - Math.pow(1 - t, 3)) : m.toX;
     if (m.teleport) {
       const o = elapsed < 0.08 ? 1 - (elapsed / 0.08) : elapsed < 0.16 ? (elapsed - 0.08) / 0.08 : 1;
-      setGroupOpacity(group, clamp01(o) * 0.85 + 0.15);
+      if (o >= 0.99) setGroupOpacity(group, 1);
+      else setGroupOpacity(group, clamp01(o) * 0.85 + 0.15);
     }
   }
 }
@@ -820,10 +823,26 @@ function setGroupOpacity(group: THREE.Object3D, opacity: number) {
     if (mesh.isMesh && mesh.material) {
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       mats.forEach((mat: any) => {
-        mat.transparent = true;
-        mat.alphaTest = 0;
-        mat.depthWrite = opacity > 0.8;
-        mat.opacity = opacity;
+        if (!mat.userData) mat.userData = {};
+        if (!mat.userData.__origOpacityState) {
+          mat.userData.__origOpacityState = {
+            transparent: !!mat.transparent,
+            alphaTest: mat.alphaTest ?? 0,
+            depthWrite: mat.depthWrite !== undefined ? !!mat.depthWrite : true,
+          };
+        }
+        if (opacity >= 0.99) {
+          const orig = mat.userData.__origOpacityState;
+          mat.transparent = orig.transparent;
+          mat.alphaTest = orig.alphaTest;
+          mat.depthWrite = orig.depthWrite;
+          mat.opacity = 1;
+        } else {
+          mat.transparent = true;
+          mat.alphaTest = 0;
+          mat.depthWrite = opacity > 0.8;
+          mat.opacity = opacity;
+        }
         mat.needsUpdate = true;
       });
     }
@@ -867,10 +886,10 @@ function applyDeathTween(
     group.position.y = 0.51 + easeInOut(t) * 0.4;
     setGroupOpacity(group, 1 - t);
   } else {
-    // death-fall / death-slice: cai para a frente e deita no chão.
+    // death-fall / death-slice: cai para a frente e deita sobre a plataforma.
     const t = clamp01(el / 1.2);
     group.rotation.x = easeInOut(t) * 1.5;
-    group.position.y = 0.51 - easeInOut(t) * 0.25;
+    group.position.y = 0.51 + easeInOut(t) * 0.16;
   }
 }
 
@@ -1871,9 +1890,12 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
         if (nowP < petLungeUntilRef.current) {
           const pr = 1 - (petLungeUntilRef.current - nowP) / 420;
           const hop = Math.sin(Math.min(1, pr) * Math.PI);
-          petGroupRef.current.position.set(2.7 + hop * 0.9, 0.51 + hop * 0.35, 1.4 - hop * 0.6);
+          petGroupRef.current.position.set(-2.35 + hop * 1.3, 0.51 + hop * 0.35, 1.35 - hop * 0.45);
+          petGroupRef.current.scale.setScalar(1);
         } else {
-          petGroupRef.current.position.set(2.7, 0.51, 1.4);
+          const idleBob = Math.sin(elapsedTime * 3.2) * 0.03;
+          petGroupRef.current.position.set(-2.35, 0.51 + Math.max(0, idleBob), 1.35);
+          petGroupRef.current.scale.setScalar(1 + Math.sin(elapsedTime * 2.6) * 0.02);
         }
       }
       // Jogador NATIVO (skinview3d): avança a PlayerAnimation manualmente.
@@ -2612,7 +2634,7 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
                 if (gltf?.scene) {
                   const m = gltf.scene;
                   const box = new THREE.Box3().setFromObject(m); const size = new THREE.Vector3(); box.getSize(size); const c = new THREE.Vector3(); box.getCenter(c);
-                  const md = Math.max(0.001, Math.max(size.x, size.y, size.z)); const sc = (UNIFIED_ENTITY_HEIGHT * 0.72) / md;
+                  const md = Math.max(0.001, Math.max(size.x, size.y, size.z)); const sc = (UNIFIED_ENTITY_HEIGHT * 0.40) / md;
                   m.scale.setScalar(sc); m.position.set(-c.x * sc, -box.min.y * sc, -c.z * sc);
                   petObj = m;
                 }
@@ -2620,13 +2642,13 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
                 const pv = new SkinViewer({ width: 120, height: 200, renderPaused: true });
                 const rawP = petSkinUrl && !/^(https?:|data:|blob:)/i.test(petSkinUrl) ? `https://${petSkinUrl}` : petSkinUrl;
                 await pv.loadSkin(rawP as string);
-                const po = (pv as any).playerObject; fitEntityToGround(po, UNIFIED_ENTITY_HEIGHT * 0.8); petObj = po;
+                const po = (pv as any).playerObject; fitEntityToGround(po, UNIFIED_ENTITY_HEIGHT * 0.45); petObj = po;
               }
               if (petObj && !disposed) {
                 petGroup.add(petObj);
-                petGroup.position.set(2.7, 0.51, 1.4); petGroup.rotation.y = 0.42;
+                petGroup.position.set(-2.35, 0.51, 1.35); petGroup.rotation.y = 0.85;
                 scene.add(petGroup); petGroupRef.current = petGroup;
-                if (petName) { const ng = makeNameGroup(); ng.add(makeNameSprite(`${petName} 🐾`, { color: '#fbbf24' })); ng.position.set(2.7, UNIFIED_ENTITY_HEIGHT * 0.9 + 0.5, 1.4); scene.add(ng); }
+                if (petName) { const ng = makeNameGroup(); ng.add(makeNameSprite(`${petName} 🐾`, { color: '#fbbf24' })); ng.position.set(-2.35, 0.51 + UNIFIED_ENTITY_HEIGHT * 0.45 + 0.32, 1.35); scene.add(ng); }
               }
             }
           } catch { /* sem pet */ }
@@ -2768,6 +2790,9 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
       unifiedMonsterGroupRef.current.rotation.y = ((monCombat || monStayCombat) && !monFaceCamera ? monCombatBase : monRest) + THREE.MathUtils.degToRad(monsterRotYRef.current);
       // Reset de escala só na TRANSIÇÃO para combate (evita interromper o tween de morte).
       if (monChanged && monCombat) unifiedMonsterGroupRef.current.scale.setScalar(1);
+      if (monChanged && !monCombat && !monsterAnim.startsWith('death') && monsterAnim !== 'spider-flip') {
+        setGroupOpacity(unifiedMonsterGroupRef.current, 1);
+      }
     }
     // Morte do monstro (fatality) — inicia SÓ quando a morte é nova (re-runs não reiniciam).
     if (monsterAnim.startsWith('death') || monsterAnim === 'spider-flip') {
@@ -2805,6 +2830,9 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
       const stayCombat = playerAnim === 'idle-victory';
       unifiedPlayerGroupRef.current.rotation.y = ((playCombat || stayCombat) && !faceCamera ? combatBase : restWithOffset) + THREE.MathUtils.degToRad(playerRotYRef.current);
       if (playChanged && playCombat) unifiedPlayerGroupRef.current.scale.setScalar(1);
+      if (playChanged && !playCombat && !playerAnim.startsWith('death') && playerAnim !== 'spider-flip') {
+        setGroupOpacity(unifiedPlayerGroupRef.current, 1);
+      }
     }
     if (playerAnim.startsWith('death') || playerAnim === 'spider-flip') {
       if (!playerDeathRef.current || playerDeathRef.current.type !== playerAnim) {
