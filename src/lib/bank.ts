@@ -441,6 +441,13 @@ export async function setOrResetBankPin(studentId: string, tenantId: string, pin
   return next;
 }
 
+function isRpcUnavailableError(err: any): boolean {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return code === '42883' || code === 'PGRST202' || msg.includes('could not find the function') || msg.includes('does not exist');
+}
+
 export async function depositToBank(
   studentId: string,
   tenantId: string,
@@ -448,6 +455,22 @@ export async function depositToBank(
 ): Promise<{ ok: boolean; message: string; account?: BankAccount; newWalletCoins?: number }> {
   const amount = Math.floor(grossAmount);
   if (amount <= 0) return { ok: false, message: 'Informe um valor válido para depósito.' };
+
+  // Tenta via RPC segura (SECURITY DEFINER)
+  try {
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('bank_deposit', { p_tenant_id: tenantId, p_amount: amount });
+    if (!rpcErr && rpcRes && typeof rpcRes === 'object') {
+      const r = rpcRes as any;
+      if (r.ok && r.account) {
+        const net = Number((r.account.transactions?.[0]?.amount) || amount);
+        recordCryptoEconomySignal(tenantId, 'bank_deposit', Math.max(1, net)).catch(() => {});
+      }
+      return { ok: !!r.ok, message: r.message || '', account: r.account, newWalletCoins: r.newWalletCoins };
+    }
+    if (rpcErr && !isRpcUnavailableError(rpcErr)) {
+      return { ok: false, message: rpcErr.message || 'Erro no depósito bancário.' };
+    }
+  } catch { /* fallback abaixo caso RPC ainda não instalada */ }
 
   const { data: userRow, error } = await supabase.from('users').select('coins').eq('id', studentId).single();
   if (error || !userRow) return { ok: false, message: 'Não foi possível verificar sua carteira.' };
@@ -480,6 +503,7 @@ export async function depositToBank(
   };
 
   await saveBankAccount(next);
+  recordCryptoEconomySignal(tenantId, 'bank_deposit', netCredit).catch(() => {});
   return {
     ok: true,
     message: `Depósito de ${netCredit} moedas realizado!${fee > 0 ? ` (Taxa: ${fee})` : ''}`,
@@ -495,6 +519,18 @@ export async function withdrawFromBank(
 ): Promise<{ ok: boolean; message: string; account?: BankAccount; newWalletCoins?: number }> {
   const amount = Math.floor(grossAmount);
   if (amount <= 0) return { ok: false, message: 'Informe um valor válido para saque.' };
+
+  try {
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('bank_withdraw', { p_tenant_id: tenantId, p_amount: amount });
+    if (!rpcErr && rpcRes && typeof rpcRes === 'object') {
+      const r = rpcRes as any;
+      if (r.ok) recordCryptoEconomySignal(tenantId, 'bank_withdraw', amount).catch(() => {});
+      return { ok: !!r.ok, message: r.message || '', account: r.account, newWalletCoins: r.newWalletCoins };
+    }
+    if (rpcErr && !isRpcUnavailableError(rpcErr)) {
+      return { ok: false, message: rpcErr.message || 'Erro no saque bancário.' };
+    }
+  } catch { /* fallback abaixo caso RPC ainda não instalada */ }
 
   const acc = await loadBankAccount(studentId, tenantId);
   if (amount > acc.balance) return { ok: false, message: 'Saldo insuficiente na conta bancária.' };
@@ -526,6 +562,7 @@ export async function withdrawFromBank(
   };
 
   await saveBankAccount(next);
+  recordCryptoEconomySignal(tenantId, 'bank_withdraw', amount).catch(() => {});
   return {
     ok: true,
     message: `Saque realizado! ${netToWallet} moedas enviadas para sua carteira.${fee > 0 ? ` (Taxa: ${fee})` : ''}`,
@@ -572,6 +609,7 @@ export async function investInFund(
   };
 
   await saveBankAccount(next);
+  recordCryptoEconomySignal(tenantId, 'bank_invest', amount).catch(() => {});
   return { ok: true, message: `Aplicação de ${amount} moedas em ${fund.name} confirmada!`, account: next };
 }
 
@@ -628,6 +666,15 @@ export interface CryptoCandle {
   close: number;
 }
 
+export interface CryptoMarketDrivers {
+  bankLiquidity: number;
+  storeVolume: number;
+  cryptoBuyVolume: number;
+  cryptoSellVolume: number;
+  minedBlocks: number;
+  lastReason: string;
+}
+
 export interface CryptoMarketSnapshot {
   symbol: string;
   name: string;
@@ -638,6 +685,31 @@ export interface CryptoMarketSnapshot {
   history: number[];
   candles: CryptoCandle[];
   difficultyLabel: string;
+  drivers?: CryptoMarketDrivers;
+}
+
+export type CryptoEconomySignalType =
+  | 'bank_deposit'
+  | 'bank_withdraw'
+  | 'bank_invest'
+  | 'store_spend'
+  | 'crypto_buy'
+  | 'crypto_sell'
+  | 'crypto_mine';
+
+interface PersistedCryptoMarket {
+  currentPrice: number;
+  history: number[];
+  candles: CryptoCandle[];
+  lastBucket: number;
+  pendingDeltaPct: number;
+  storeVolume: number;
+  cryptoBuyVolume: number;
+  cryptoSellVolume: number;
+  minedBlocks: number;
+  bankLiquidity: number;
+  lastReason: string;
+  updatedAt: string;
 }
 
 export function getCryptoMarketSnapshot(nowMs = Date.now()): CryptoMarketSnapshot {
@@ -685,6 +757,259 @@ export function getCryptoMarketSnapshot(nowMs = Date.now()): CryptoMarketSnapsho
   };
 }
 
+function buildSnapshotFromPersisted(state: PersistedCryptoMarket): CryptoMarketSnapshot {
+  const history = state.history.length >= 2 ? state.history : [200, state.currentPrice];
+  const currentPrice = history[history.length - 1];
+  const prevPrice = history[history.length - 2] || currentPrice;
+  const changePct = prevPrice > 0 ? Number((((currentPrice - prevPrice) / prevPrice) * 100).toFixed(2)) : 0;
+  const high24 = Math.max(...history);
+  const low24 = Math.min(...history);
+  return {
+    symbol: 'MTC',
+    name: 'MathCoin',
+    currentPrice,
+    changePct,
+    high24,
+    low24,
+    history,
+    candles: state.candles,
+    difficultyLabel: currentPrice > 280 ? 'Alta (Dificuldade 4)' : currentPrice > 180 ? 'Média (Dificuldade 3)' : 'Baixa (Dificuldade 2)',
+    drivers: {
+      bankLiquidity: state.bankLiquidity || 0,
+      storeVolume: state.storeVolume || 0,
+      cryptoBuyVolume: state.cryptoBuyVolume || 0,
+      cryptoSellVolume: state.cryptoSellVolume || 0,
+      minedBlocks: state.minedBlocks || 0,
+      lastReason: state.lastReason || 'Equilíbrio econômico da escola',
+    },
+  };
+}
+
+function advanceMarketBuckets(state: PersistedCryptoMarket, nowMs = Date.now()): { next: PersistedCryptoMarket; changed: boolean } {
+  const currentBucket = Math.floor(nowMs / (2 * 60 * 1000));
+  if (state.lastBucket >= currentBucket) {
+    return { next: state, changed: false };
+  }
+
+  const steps = Math.min(12, Math.max(1, currentBucket - state.lastBucket));
+  let price = state.currentPrice;
+  const history = [...state.history];
+  const candles = [...state.candles];
+  let pending = state.pendingDeltaPct || 0;
+
+  for (let s = 0; s < steps; s++) {
+    const b = state.lastBucket + s + 1;
+    const organic = (pseudoWave(7.7, b) * 2 - 1) * 0.015;
+    const stepDelta = Math.max(-0.14, Math.min(0.14, (s === 0 ? pending : pending * 0.25) + organic));
+    if (s === 0) pending = 0;
+
+    const open = price;
+    price = Math.max(60, Math.min(850, Number((price * (1 + stepDelta)).toFixed(2))));
+    history.push(price);
+    if (history.length > 24) history.shift();
+
+    const wickUp = 1 + Math.max(0.004, Math.abs(stepDelta) * 0.45);
+    const wickDown = 1 - Math.max(0.004, Math.abs(stepDelta) * 0.45);
+    candles.push({
+      open,
+      close: price,
+      high: Number((Math.max(open, price) * wickUp).toFixed(2)),
+      low: Number((Math.min(open, price) * wickDown).toFixed(2)),
+    });
+    if (candles.length > 12) candles.shift();
+  }
+
+  return {
+    changed: true,
+    next: {
+      ...state,
+      currentPrice: price,
+      history,
+      candles,
+      lastBucket: currentBucket,
+      pendingDeltaPct: pending,
+      updatedAt: new Date(nowMs).toISOString(),
+    },
+  };
+}
+
+async function computeSchoolBankLiquidity(tenantId: string): Promise<number> {
+  try {
+    const { data } = await supabase
+      .from('system_collections')
+      .select('data')
+      .eq('collection_name', 'student_banks')
+      .eq('tenant_id', tenantId);
+    if (!data) return 0;
+    return data.reduce((sum, row: any) => {
+      const d = row?.data as Partial<BankAccount> | undefined;
+      if (!d) return sum;
+      return sum + getBankAccountTotalValue({ balance: d.balance || 0, investments: d.investments || [] });
+    }, 0);
+  } catch {
+    return 0;
+  }
+}
+
+export async function loadTenantCryptoMarket(tenantId: string, nowMs = Date.now()): Promise<CryptoMarketSnapshot> {
+  if (!tenantId) return getCryptoMarketSnapshot(nowMs);
+  const docId = `crypto_market_${tenantId}`;
+  try {
+    const { data } = await supabase
+      .from('system_collections')
+      .select('id, data')
+      .eq('collection_name', 'crypto_markets')
+      .eq('doc_id', docId)
+      .maybeSingle();
+
+    if (data?.data) {
+      const persisted = data.data as PersistedCryptoMarket;
+      const { next, changed } = advanceMarketBuckets(persisted, nowMs);
+      if (changed) {
+        await supabase.from('system_collections').update({ data: next }).eq('id', data.id);
+      }
+      return buildSnapshotFromPersisted(next);
+    }
+
+    const seed = getCryptoMarketSnapshot(nowMs);
+    const bankLiquidity = await computeSchoolBankLiquidity(tenantId);
+    const initial: PersistedCryptoMarket = {
+      currentPrice: seed.currentPrice,
+      history: seed.history,
+      candles: seed.candles,
+      lastBucket: Math.floor(nowMs / (2 * 60 * 1000)),
+      pendingDeltaPct: 0,
+      storeVolume: 0,
+      cryptoBuyVolume: 0,
+      cryptoSellVolume: 0,
+      minedBlocks: 0,
+      bankLiquidity,
+      lastReason: 'Mercado conectado à economia da escola',
+      updatedAt: new Date(nowMs).toISOString(),
+    };
+    await supabase.from('system_collections').insert({
+      collection_name: 'crypto_markets',
+      doc_id: docId,
+      tenant_id: tenantId,
+      data: initial,
+    });
+    return buildSnapshotFromPersisted(initial);
+  } catch (err) {
+    console.error('Erro ao carregar mercado MathCoin:', err);
+    return getCryptoMarketSnapshot(nowMs);
+  }
+}
+
+export async function recordCryptoEconomySignal(
+  tenantId: string,
+  signal: CryptoEconomySignalType,
+  amount: number
+): Promise<void> {
+  if (!tenantId || amount <= 0) return;
+  const docId = `crypto_market_${tenantId}`;
+  const nowMs = Date.now();
+  try {
+    const { data } = await supabase
+      .from('system_collections')
+      .select('id, data')
+      .eq('collection_name', 'crypto_markets')
+      .eq('doc_id', docId)
+      .maybeSingle();
+
+    let state: PersistedCryptoMarket;
+    const rowId: string | null = data?.id || null;
+    if (data?.data) {
+      state = advanceMarketBuckets(data.data as PersistedCryptoMarket, nowMs).next;
+    } else {
+      const seed = getCryptoMarketSnapshot(nowMs);
+      state = {
+        currentPrice: seed.currentPrice,
+        history: seed.history,
+        candles: seed.candles,
+        lastBucket: Math.floor(nowMs / (2 * 60 * 1000)),
+        pendingDeltaPct: 0,
+        storeVolume: 0,
+        cryptoBuyVolume: 0,
+        cryptoSellVolume: 0,
+        minedBlocks: 0,
+        bankLiquidity: 0,
+        lastReason: 'Mercado conectado à economia da escola',
+        updatedAt: new Date(nowMs).toISOString(),
+      };
+    }
+
+    let delta = 0;
+    let reason = state.lastReason;
+    if (signal === 'crypto_buy') {
+      delta = Math.min(0.08, Math.max(0.003, (amount / 5000) * 0.035));
+      state.cryptoBuyVolume = (state.cryptoBuyVolume || 0) + amount;
+      reason = `Compra de MTC (+${amount.toLocaleString('pt-BR')} moedas)`;
+    } else if (signal === 'crypto_sell') {
+      delta = -Math.min(0.08, Math.max(0.003, (amount / 5000) * 0.035));
+      state.cryptoSellVolume = (state.cryptoSellVolume || 0) + amount;
+      reason = `Venda de MTC (-${amount.toLocaleString('pt-BR')} moedas)`;
+    } else if (signal === 'bank_deposit') {
+      delta = Math.min(0.035, Math.max(0.0015, (amount / 15000) * 0.02));
+      state.bankLiquidity = (state.bankLiquidity || 0) + amount;
+      reason = `Depósito bancário (+${amount.toLocaleString('pt-BR')} moedas)`;
+    } else if (signal === 'bank_withdraw') {
+      delta = -Math.min(0.025, Math.max(0.001, (amount / 20000) * 0.015));
+      state.bankLiquidity = Math.max(0, (state.bankLiquidity || 0) - amount);
+      reason = `Saque bancário (-${amount.toLocaleString('pt-BR')} moedas)`;
+    } else if (signal === 'bank_invest') {
+      delta = Math.min(0.04, Math.max(0.002, (amount / 15000) * 0.025));
+      reason = `Aplicação em fundo (+${amount.toLocaleString('pt-BR')} moedas)`;
+    } else if (signal === 'store_spend') {
+      delta = Math.min(0.03, Math.max(0.0015, (amount / 10000) * 0.02));
+      state.storeVolume = (state.storeVolume || 0) + amount;
+      reason = `Movimentação no Mercado (+${amount.toLocaleString('pt-BR')} moedas)`;
+    } else if (signal === 'crypto_mine') {
+      delta = -0.0025;
+      state.minedBlocks = (state.minedBlocks || 0) + 1;
+      reason = `Novo bloco minerado na rede (#${state.minedBlocks})`;
+    }
+
+    const open = state.currentPrice;
+    const immediateFactor = 1 + delta * 0.6;
+    const newPrice = Math.max(60, Math.min(850, Number((open * immediateFactor).toFixed(2))));
+    const history = [...state.history];
+    if (history.length === 0) history.push(newPrice);
+    else history[history.length - 1] = newPrice;
+
+    const candles = [...state.candles];
+    if (candles.length > 0) {
+      const last = { ...candles[candles.length - 1] };
+      last.close = newPrice;
+      last.high = Number(Math.max(last.high, newPrice).toFixed(2));
+      last.low = Number(Math.min(last.low, newPrice).toFixed(2));
+      candles[candles.length - 1] = last;
+    }
+
+    const updated: PersistedCryptoMarket = {
+      ...state,
+      currentPrice: newPrice,
+      history,
+      candles,
+      pendingDeltaPct: Math.max(-0.12, Math.min(0.12, (state.pendingDeltaPct || 0) + delta * 0.4)),
+      lastReason: reason,
+      updatedAt: new Date(nowMs).toISOString(),
+    };
+
+    if (rowId) {
+      await supabase.from('system_collections').update({ data: updated }).eq('id', rowId);
+    } else {
+      await supabase.from('system_collections').insert({
+        collection_name: 'crypto_markets',
+        doc_id: docId,
+        tenant_id: tenantId,
+        data: updated,
+      });
+    }
+  } catch (err) {
+    console.warn('Erro ao registrar sinal econômico MathCoin:', err);
+  }
+}
+
 export async function buyCryptoMtc(
   studentId: string,
   tenantId: string,
@@ -694,6 +1019,22 @@ export async function buyCryptoMtc(
   const coinsToSpend = Math.floor(coinsToSpendRaw);
   if (coinsToSpend < 20) return { ok: false, message: 'Informe pelo menos 20 moedas para comprar MathCoin (MTC).' };
   if (currentPrice <= 0) return { ok: false, message: 'Cotação indisponível.' };
+
+  try {
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('bank_buy_crypto', {
+      p_tenant_id: tenantId,
+      p_coins_to_spend: coinsToSpend,
+      p_current_price: currentPrice,
+    });
+    if (!rpcErr && rpcRes && typeof rpcRes === 'object') {
+      const r = rpcRes as any;
+      if (r.ok) recordCryptoEconomySignal(tenantId, 'crypto_buy', coinsToSpend).catch(() => {});
+      return { ok: !!r.ok, message: r.message || '', account: r.account };
+    }
+    if (rpcErr && !isRpcUnavailableError(rpcErr)) {
+      return { ok: false, message: rpcErr.message || 'Erro ao comprar MathCoin.' };
+    }
+  } catch { /* fallback abaixo caso RPC ainda não instalada */ }
 
   const acc = await loadBankAccount(studentId, tenantId);
   const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
@@ -722,6 +1063,7 @@ export async function buyCryptoMtc(
   };
 
   await saveBankAccount(next);
+  recordCryptoEconomySignal(tenantId, 'crypto_buy', coinsToSpend).catch(() => {});
   return { ok: true, message: `Comprado ${mtcBought.toFixed(4)} MTC! (Taxa de rede: ${gasFee} moedas)`, account: next };
 }
 
@@ -733,6 +1075,22 @@ export async function sellCryptoMtc(
 ): Promise<{ ok: boolean; message: string; account?: BankAccount }> {
   const mtcAmount = Number(mtcAmountRaw.toFixed(4));
   if (mtcAmount <= 0) return { ok: false, message: 'Informe uma quantidade válida de MTC para vender.' };
+
+  try {
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('bank_sell_crypto', {
+      p_tenant_id: tenantId,
+      p_mtc_amount: mtcAmount,
+      p_current_price: currentPrice,
+    });
+    if (!rpcErr && rpcRes && typeof rpcRes === 'object') {
+      const r = rpcRes as any;
+      if (r.ok) recordCryptoEconomySignal(tenantId, 'crypto_sell', Number(r.netCoins || Math.round(mtcAmount * currentPrice))).catch(() => {});
+      return { ok: !!r.ok, message: r.message || '', account: r.account };
+    }
+    if (rpcErr && !isRpcUnavailableError(rpcErr)) {
+      return { ok: false, message: rpcErr.message || 'Erro ao vender MathCoin.' };
+    }
+  } catch { /* fallback abaixo caso RPC ainda não instalada */ }
 
   const acc = await loadBankAccount(studentId, tenantId);
   const currentMtc = Number((acc.cryptoBalance || 0).toFixed(4));
@@ -759,6 +1117,7 @@ export async function sellCryptoMtc(
   };
 
   await saveBankAccount(next);
+  recordCryptoEconomySignal(tenantId, 'crypto_sell', netCoins).catch(() => {});
   return { ok: true, message: `Vendido ${mtcAmount.toFixed(4)} MTC por +${netCoins} moedas no banco!`, account: next };
 }
 
@@ -769,6 +1128,26 @@ export async function claimMinedCryptoBlock(
   hash: string,
   solvedMathBonus: boolean
 ): Promise<{ ok: boolean; message: string; rewardMtc?: number; account?: BankAccount }> {
+  try {
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('bank_claim_mined_block', {
+      p_tenant_id: tenantId,
+      p_nonce: nonce,
+      p_hash: hash,
+      p_solved_math_bonus: solvedMathBonus,
+    });
+    if (!rpcErr && rpcRes && typeof rpcRes === 'object') {
+      const r = rpcRes as any;
+      if (r.ok) {
+        const reward = Number(r.rewardMtc || 0.25);
+        recordCryptoEconomySignal(tenantId, 'crypto_mine', Math.max(1, Math.round(reward * 100))).catch(() => {});
+      }
+      return { ok: !!r.ok, message: r.message || '', rewardMtc: r.rewardMtc, account: r.account };
+    }
+    if (rpcErr && !isRpcUnavailableError(rpcErr)) {
+      return { ok: false, message: rpcErr.message || 'Erro ao registrar mineração.' };
+    }
+  } catch { /* fallback abaixo caso RPC ainda não instalada */ }
+
   const acc = await loadBankAccount(studentId, tenantId);
   const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
   if (!isCryptoUnlockedForTier(tier)) {
@@ -811,6 +1190,7 @@ export async function claimMinedCryptoBlock(
   };
 
   await saveBankAccount(next);
+  recordCryptoEconomySignal(tenantId, 'crypto_mine', Math.max(1, Math.round(rewardMtc * 100))).catch(() => {});
   return {
     ok: true,
     message: `⛏️ Bloco #${nextBlockNumber} minerado! Recompensa: +${rewardMtc.toFixed(4)} MTC`,

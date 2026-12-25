@@ -24,7 +24,7 @@ import SkinBuffIcon from './SkinBuffIcon';
 import ItemIcon from './ItemIcon';
 import ItemTooltip from './ItemTooltip';
 import { processExpiredSales, formatSaleRemaining, getUnseenBazarCount, markBazarAsSeen } from '../lib/bazar';
-import { creditBankCashback, getBankAccountTotalValue, getBankTierByTotal, isBankUnlockedForStudent, loadBankAccount, type BankAccountTier } from '../lib/bank';
+import { creditBankCashback, getBankAccountTotalValue, getBankTierByTotal, isBankUnlockedForStudent, loadBankAccount, recordCryptoEconomySignal, type BankAccountTier } from '../lib/bank';
 
 interface MarketItem {
   id: string;
@@ -731,6 +731,9 @@ gameEffect: item.gameEffect || 'none',
       }
 
       let cbText = '';
+      if (!isStaff && method === 'coins' && tenantId && finalCost > 0) {
+        recordCryptoEconomySignal(tenantId, 'store_spend', finalCost).catch(() => {});
+      }
       if (!isStaff && method === 'coins' && tenantId && finalCost > 0 && (bankTier?.cashbackRate || 0) > 0) {
         try {
           const cb = await creditBankCashback(userData.uid, tenantId, finalCost, item.title);
@@ -907,6 +910,9 @@ gameEffect: item.gameEffect || 'none',
 
       let cbText = '';
       const paidWithCoins = economyType === 'coins' || marketBuyPaymentMethod === 'coins';
+      if (!isStaff && paidWithCoins && tenantId && totalCost > 0) {
+        recordCryptoEconomySignal(tenantId, 'store_spend', totalCost).catch(() => {});
+      }
       if (!isStaff && paidWithCoins && tenantId && totalCost > 0 && (bankTier?.cashbackRate || 0) > 0) {
         try {
           const cb = await creditBankCashback(userData.uid, tenantId, totalCost, marketBuyModalItem.title);

@@ -32,8 +32,10 @@ import {
   getBankAccountTotalValue,
   getBankTierByTotal,
   getCryptoMarketSnapshot,
+  loadTenantCryptoMarket,
   getMarketSnapshot,
   getNextBankTier,
+  type CryptoMarketSnapshot,
   hashBankPin,
   investInFund,
   isCryptoUnlockedForTier,
@@ -186,7 +188,15 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
   const [mathInput, setMathInput] = useState('');
 
   const market = useMemo(() => getMarketSnapshot(marketTick), [marketTick]);
-  const cryptoMarket = useMemo(() => getCryptoMarketSnapshot(marketTick), [marketTick]);
+  const [cryptoMarket, setCryptoMarket] = useState<CryptoMarketSnapshot>(() => getCryptoMarketSnapshot(marketTick));
+
+  useEffect(() => {
+    let active = true;
+    loadTenantCryptoMarket(tenantId, marketTick)
+      .then(snap => { if (active) setCryptoMarket(snap); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [tenantId, marketTick]);
 
   useEffect(() => {
     let active = true;
@@ -235,6 +245,7 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
         setAccount(res.account);
         setCryptoBuyCoins('');
         setToast({ type: 'ok', text: res.message });
+        loadTenantCryptoMarket(tenantId, Date.now()).then(setCryptoMarket).catch(() => {});
       } else {
         setToast({ type: 'err', text: res.message });
       }
@@ -257,6 +268,7 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
         setAccount(res.account);
         setCryptoSellMtc('');
         setToast({ type: 'ok', text: res.message });
+        loadTenantCryptoMarket(tenantId, Date.now()).then(setCryptoMarket).catch(() => {});
       } else {
         setToast({ type: 'err', text: res.message });
       }
@@ -279,6 +291,7 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
       if (res.ok && res.account) {
         setAccount(res.account);
         setToast({ type: 'ok', text: res.message });
+        loadTenantCryptoMarket(tenantId, Date.now()).then(setCryptoMarket).catch(() => {});
       } else {
         setToast({ type: 'err', text: res.message });
       }
@@ -944,7 +957,7 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#38bdf8' }}>MathCoin (MTC) • Simulador Educativo</h3>
+                      <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#38bdf8' }}>MathCoin (MTC) • Mercado Econômico da Escola</h3>
                       <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.55rem', borderRadius: '999px', background: 'rgba(56,189,248,0.15)', border: '1px solid rgba(56,189,248,0.4)', color: '#7dd3fc' }}>
                         Carteira: 0xMM...{account.accountNumber.slice(-4)}
                       </span>
@@ -999,6 +1012,18 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
                 <div style={{ background: 'rgba(2,6,23,0.65)', borderRadius: '12px', padding: '0.75rem', border: '1px solid rgba(56,189,248,0.2)' }}>
                   <CryptoCandlesChart candles={cryptoMarket.candles} history={cryptoMarket.history} mode={cryptoChartMode} />
                 </div>
+
+                {cryptoMarket.drivers && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 1rem', alignItems: 'center', justifyContent: 'space-between', padding: '0.55rem 0.85rem', borderRadius: '10px', background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.2)', fontSize: '0.76rem', color: '#cbd5e1' }}>
+                    <span>📡 <strong>Último movimento:</strong> {cryptoMarket.drivers.lastReason}</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', color: '#94a3b8' }}>
+                      <span>Loja: <strong style={{ color: '#e2e8f0' }}>{cryptoMarket.drivers.storeVolume.toLocaleString('pt-BR')}</strong></span>
+                      <span>Compras MTC: <strong style={{ color: '#4ade80' }}>{cryptoMarket.drivers.cryptoBuyVolume.toLocaleString('pt-BR')}</strong></span>
+                      <span>Vendas MTC: <strong style={{ color: '#f87171' }}>{cryptoMarket.drivers.cryptoSellVolume.toLocaleString('pt-BR')}</strong></span>
+                      <span>Blocos: <strong style={{ color: '#38bdf8' }}>{cryptoMarket.drivers.minedBlocks}</strong></span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Grid: Compra/Venda + Minerador Proof-of-Work */}
