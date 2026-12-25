@@ -714,6 +714,7 @@ export default function Rubik3DGame({
     onCoinsUpdated,
   });
   const bestPlayerProgressRef = useRef<number>(0);
+  const prevPlayerProgressRef = useRef<number>(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [category, setCategory] = useState<RubikCategory>(lockedCategory || '3x3');
 
@@ -1107,6 +1108,7 @@ export default function Rubik3DGame({
   useEffect(() => {
     if (!scrambled) {
       bestPlayerProgressRef.current = 0;
+      prevPlayerProgressRef.current = 0;
     }
   }, [scrambled]);
 
@@ -1133,11 +1135,18 @@ export default function Rubik3DGame({
       setScrambled(false);
       oppSolutionRef.current = [];
       if (p1RigRef.current) triggerAvatarState(p1RigRef.current, 'celebrate', 2.4);
-      setSolvedBanner(`Resolvido em ${formatStopwatchMs(finalMs)}!`);
-      coinDrops.triggerCoinDrop(1.5);
+      const wonBeforeOpponent = !oppSolvedRef.current;
+      const runScore = Math.max(50, 300 - Math.floor(finalMs / 1000));
+      const winCoins = wonBeforeOpponent ? Math.max(40, Math.round(runScore * 0.4)) : 0;
+      setSolvedBanner(
+        wonBeforeOpponent
+          ? `Resolvido em ${formatStopwatchMs(finalMs)}! (+${winCoins} moedas)`
+          : `Resolvido em ${formatStopwatchMs(finalMs)}!`
+      );
+      coinDrops.triggerCoinDrop(wonBeforeOpponent ? 1.5 : 0.8);
 
       // Evolui levemente a habilidade da CPU conforme o aluno vence (aprendendo junto)
-      if (!isPvp && !oppSolvedRef.current) {
+      if (!isPvp && wonBeforeOpponent) {
         try {
           const skKey = `rubik_cpu_skill_${userData.uid}`;
           const cur = Number(localStorage.getItem(skKey) || '1');
@@ -1160,10 +1169,13 @@ export default function Rubik3DGame({
       if (isPvp && roomChannelRef.current) {
         roomChannelRef.current.send({ type: 'broadcast', event: 'rubik_solved', payload: { name: displayName, timeMs: finalMs } });
       }
-      const runScore = Math.max(50, 300 - Math.floor(finalMs / 1000));
-      if (userData?.uid) {
-        const winCoins = Math.max(40, Math.round(runScore * 0.4));
-        supabase.rpc('collect_combat_coin', { p_student_id: userData.uid, p_value: winCoins }).then(({ data }: any) => {
+      if (userData?.uid && winCoins > 0) {
+        // award_spectate_coins aceita até 500 moedas por chamada (collect_combat_coin barra > 50)
+        supabase.rpc('award_spectate_coins', {
+          p_student_id: userData.uid,
+          p_coins: Math.min(500, winCoins),
+          p_reason: `Vitória no Cubo Mágico (${category})`,
+        }).then(({ data }: any) => {
           if (data?.ok && typeof data?.coins === 'number') {
             userData.coins = data.coins;
             onCoinsUpdated?.(data.coins);
@@ -1174,11 +1186,17 @@ export default function Rubik3DGame({
       return;
     }
 
-    // Dropa moedas quando o jogador avança na resolução e está à frente do oponente
+    // Dropa moedas quando o jogador avança na resolução e está à frente do oponente/CPU
     const pProg = computePuzzleProgress(mainPuzzleRef.current);
     const oProg = computePuzzleProgress(oppMainPuzzleRef.current);
-    if (pProg > bestPlayerProgressRef.current + 0.05 && pProg > oProg) {
-      bestPlayerProgressRef.current = pProg;
+    const isAhead = !oppSolvedRef.current && (
+      pProg > oProg ||
+      (playerRemainingSteps !== null && oppRemainingSteps !== null && playerRemainingSteps < oppRemainingSteps)
+    );
+    const improved = pProg > bestPlayerProgressRef.current + 0.025 || pProg > prevPlayerProgressRef.current + 0.015;
+    prevPlayerProgressRef.current = pProg;
+    if (improved && isAhead) {
+      bestPlayerProgressRef.current = Math.max(bestPlayerProgressRef.current, pProg);
       coinDrops.triggerCoinDrop(1);
     }
   }, [movesCount, mode, scrambled, timerRunning, checkIsSolved, computePuzzleProgress, coinDrops, elapsedMs, userData, category, tenantId, isPvp, onQuestComplete]);
