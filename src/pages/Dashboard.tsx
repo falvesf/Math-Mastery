@@ -1673,7 +1673,7 @@ export default function Dashboard() {
     }
   };
 
-  // Destacar a guia Banco na primeira vez que o jogador logar com patente Ouro ou superior
+  // Destacar a guia Banco na primeira vez que o jogador logar com patente Bronze I ou superior
   useEffect(() => {
     if (!userData || userData.role !== 'student' || !ranksLoaded) return;
     const unlocked = isBankUnlockedForStudent(userData.xp || 0, userData.classId);

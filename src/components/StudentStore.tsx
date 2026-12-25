@@ -24,7 +24,7 @@ import SkinBuffIcon from './SkinBuffIcon';
 import ItemIcon from './ItemIcon';
 import ItemTooltip from './ItemTooltip';
 import { processExpiredSales, formatSaleRemaining, getUnseenBazarCount, markBazarAsSeen } from '../lib/bazar';
-import { creditBankCashback, getBankAccountTotalValue, getBankTierByTotal, loadBankAccount, type BankAccountTier } from '../lib/bank';
+import { creditBankCashback, getBankAccountTotalValue, getBankTierByTotal, isBankUnlockedForStudent, loadBankAccount, type BankAccountTier } from '../lib/bank';
 
 interface MarketItem {
   id: string;
@@ -157,6 +157,8 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
   const [marketBuyQuantity, setMarketBuyQuantity] = useState(1);
   const [marketBuyPaymentMethod, setMarketBuyPaymentMethod] = useState<'xp' | 'coins'>('xp');
   const [bankTier, setBankTier] = useState<BankAccountTier | null>(null);
+  const [bankBalance, setBankBalance] = useState<number>(0);
+  const bankUnlocked = isStaff || isBankUnlockedForStudent(userData?.xp || 0, userData?.classId);
 
   useEffect(() => {
     if (!userData?.uid || !tenantId) return;
@@ -164,11 +166,12 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
     loadBankAccount(userData.uid, tenantId)
       .then(acc => {
         if (!active) return;
-        setBankTier(getBankTierByTotal(getBankAccountTotalValue(acc)));
+        setBankBalance(acc.balance || 0);
+        setBankTier(bankUnlocked ? getBankTierByTotal(getBankAccountTotalValue(acc)) : null);
       })
       .catch(() => {});
     return () => { active = false; };
-  }, [userData?.uid, tenantId]);
+  }, [userData?.uid, tenantId, bankUnlocked]);
 
   // Preview Modal
   const [previewItem, setPreviewItem] = useState<StoreItem | MarketItem | null>(null);
@@ -1288,14 +1291,20 @@ gameEffect: item.gameEffect || 'none',
           </div>
         )}
 
-        {bankTier && (bankTier.storeDiscountRate > 0 || bankTier.cashbackRate > 0) && (
+        {bankUnlocked && bankTier && (bankTier.storeDiscountRate > 0 || bankTier.cashbackRate > 0) && (
           <div style={{ padding: '0.42rem 0.75rem', borderRadius: '8px', background: bankTier.badgeBg, border: `1px solid ${bankTier.borderColor}`, color: bankTier.accentColor, fontSize: '0.78rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.35rem' }}>
-            <span>💳 {bankTier.accountName} ativo</span>
+            <span>💳 {bankTier.accountName} ativa</span>
             <span>
               {bankTier.storeDiscountRate > 0 ? `-${(bankTier.storeDiscountRate * 100).toFixed(0)}% na Loja` : ''}
               {bankTier.storeDiscountRate > 0 && bankTier.cashbackRate > 0 ? ' • ' : ''}
               {bankTier.cashbackRate > 0 ? `+${(bankTier.cashbackRate * 100).toFixed(1).replace(/\.0$/, '')}% cashback em moedas direto no Banco` : ''}
             </span>
+          </div>
+        )}
+        {!bankUnlocked && bankBalance > 0 && (
+          <div style={{ padding: '0.42rem 0.75rem', borderRadius: '8px', background: 'rgba(148, 163, 184, 0.12)', border: '1px solid rgba(148, 163, 184, 0.3)', color: 'var(--text-secondary)', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.35rem' }}>
+            <span>🏦 Saldo guardado no Banco: <strong style={{ color: 'var(--gold-primary)' }}>{bankBalance.toLocaleString('pt-BR')} moedas</strong></span>
+            <span>Uso do saldo e benefícios do cartão liberados na patente Bronze I</span>
           </div>
         )}
 

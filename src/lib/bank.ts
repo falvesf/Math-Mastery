@@ -104,7 +104,7 @@ export const BANK_ACCOUNT_TIERS: BankAccountTier[] = [
     id: 'vantagem',
     accountName: 'Conta Vantagem',
     cardTitle: 'CARTÃO PRATA • MATH MASTERY',
-    minTotal: 5000,
+    minTotal: 50000,
     depositFeeRate: 0.015,
     withdrawFeeRate: 0.025,
     maintenanceFeeRate: 0.01,
@@ -122,7 +122,7 @@ export const BANK_ACCOUNT_TIERS: BankAccountTier[] = [
     id: 'prime',
     accountName: 'Conta Prime',
     cardTitle: 'CARTÃO OURO • MATH MASTERY',
-    minTotal: 15000,
+    minTotal: 150000,
     depositFeeRate: 0.01,
     withdrawFeeRate: 0.02,
     maintenanceFeeRate: 0.0075,
@@ -140,7 +140,7 @@ export const BANK_ACCOUNT_TIERS: BankAccountTier[] = [
     id: 'prestige',
     accountName: 'Conta Prestige',
     cardTitle: 'CARTÃO PLATINA • MATH MASTERY',
-    minTotal: 35000,
+    minTotal: 350000,
     depositFeeRate: 0.005,
     withdrawFeeRate: 0.01,
     maintenanceFeeRate: 0.004,
@@ -158,7 +158,7 @@ export const BANK_ACCOUNT_TIERS: BankAccountTier[] = [
     id: 'black',
     accountName: 'Conta Private',
     cardTitle: 'CARTÃO BLACK • MATH MASTERY',
-    minTotal: 75000,
+    minTotal: 1000000,
     depositFeeRate: 0,
     withdrawFeeRate: 0.005,
     maintenanceFeeRate: 0,
@@ -198,13 +198,13 @@ export function getNextBankTier(currentTierId: BankAccountTier['id']): BankAccou
 
 export function isBankUnlockedForStudent(xp: number, classId?: string): boolean {
   const rankList = RANKS.length > 0 ? RANKS : DEFAULT_RANKS;
-  const firstOuro = rankList.find(r => r.name.toLowerCase().includes('ouro'));
-  if (firstOuro) {
-    return xp >= firstOuro.minXp;
+  const firstBronze = rankList.find(r => r.name.toLowerCase().includes('bronze'));
+  if (firstBronze) {
+    return xp >= firstBronze.minXp;
   }
   const current = getRankForXp(xp, classId);
   const idx = rankList.findIndex(r => r.name === current.name);
-  return idx >= 8;
+  return idx >= 1;
 }
 
 export async function hashBankPin(pin: string): Promise<string> {

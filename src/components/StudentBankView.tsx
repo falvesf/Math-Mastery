@@ -931,7 +931,7 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
               <Lock size={40} color="#fbbf24" style={{ marginBottom: '0.6rem' }} />
               <h3 style={{ margin: '0 0 0.5rem', color: '#fbbf24' }}>Exchange & Mineração MathCoin (MTC)</h3>
               <p style={{ margin: '0 auto 0.9rem', maxWidth: '540px', color: '#cbd5e1', fontSize: '0.9rem', lineHeight: 1.5 }}>
-                O simulador educativo de criptomoeda (com gráficos de velas, taxas de rede e mineração Proof-of-Work) é desbloqueado a partir da <strong>Conta Prime • Cartão Ouro</strong> (15.000 moedas no banco).
+                O simulador educativo de criptomoeda (com gráficos de velas, taxas de rede e mineração Proof-of-Work) é desbloqueado a partir da <strong>Conta Prime • Cartão Ouro</strong> (150.000 moedas no banco).
               </p>
               <div style={{ display: 'inline-block', padding: '0.45rem 0.9rem', borderRadius: '999px', background: 'rgba(251,191,36,0.14)', border: '1px solid rgba(251,191,36,0.4)', color: '#fde68a', fontSize: '0.84rem', fontWeight: 700 }}>
                 Seu patrimônio atual: {totalBankPatrimony.toLocaleString('pt-BR')} / 15.000 moedas
@@ -1206,7 +1206,7 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
               </button>
             </div>
             <p style={{ margin: '0 0 1rem', fontSize: '0.84rem', color: '#cbd5e1' }}>
-              Quanto maior o seu patrimônio no banco (Saldo + Investimentos), maior o nível da sua conta e menores são as taxas, além de bônus extras no lucro dos resgates.
+              Quanto maior o seu patrimônio mantido no banco (Saldo + Investimentos), maior o nível da sua conta e menores são as taxas, além de bônus extras no lucro dos resgates. Para conservar o cartão e os benefícios, é necessário manter esse valor mínimo de forma estável — se o saldo cair abaixo do mínimo, o nível da conta é reajustado automaticamente.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
               {BANK_ACCOUNT_TIERS.map(tier => {
