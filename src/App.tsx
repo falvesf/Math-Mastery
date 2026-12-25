@@ -6,6 +6,7 @@ import { DialogProvider } from './contexts/DialogContext';
 import PendingApprovalToasts from './components/PendingApprovalToasts';
 import InstallPwaPrompt from './components/InstallPwaPrompt';
 import AdminConsole from './components/AdminConsole';
+import VirtualAssistant from './components/VirtualAssistant';
 import LandingPage from './pages/LandingPage';
 import Dashboard from './pages/Dashboard';
 import AdminDashboard from './pages/AdminDashboard';
@@ -222,6 +223,7 @@ function App() {
             <StaffApprovalNotifications />
             <InstallPwaPrompt />
             <AdminConsole />
+            <VirtualAssistant />
           </DialogProvider>
         </TenantProvider>
       </AuthProvider>
