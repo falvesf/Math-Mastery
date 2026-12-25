@@ -159,6 +159,7 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
   const [bankTier, setBankTier] = useState<BankAccountTier | null>(null);
   const [bankBalance, setBankBalance] = useState<number>(0);
   const [hasActiveCard, setHasActiveCard] = useState<boolean>(false);
+  const [cardStatus, setCardStatus] = useState<'none' | 'locked' | 'active' | 'expired'>('none');
   const [cardCheckoutModal, setCardCheckoutModal] = useState<
     | { kind: 'official'; item: StoreItem; isGift: boolean; amount: number; label: string }
     | { kind: 'market'; amount: number; label: string }
@@ -182,7 +183,19 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
         if (!active) return;
         setBankBalance(acc.balance || 0);
         setBankTier(bankUnlocked ? getBankTierByTotal(getBankAccountTotalValue(acc)) : null);
-        setHasActiveCard(!!(acc.card && !acc.card.locked && new Date(acc.card.expiresAt).getTime() > Date.now()));
+        if (!acc.card) {
+          setHasActiveCard(false);
+          setCardStatus('none');
+        } else if (new Date(acc.card.expiresAt).getTime() <= Date.now()) {
+          setHasActiveCard(false);
+          setCardStatus('expired');
+        } else if (acc.card.locked) {
+          setHasActiveCard(false);
+          setCardStatus('locked');
+        } else {
+          setHasActiveCard(true);
+          setCardStatus('active');
+        }
       })
       .catch(() => {});
     return () => { active = false; };
@@ -1314,7 +1327,10 @@ gameEffect: item.gameEffect || 'none',
 
         {bankUnlocked && bankTier && (bankTier.storeDiscountRate > 0 || bankTier.cashbackRate > 0) && (
           <div style={{ padding: '0.42rem 0.75rem', borderRadius: '8px', background: bankTier.badgeBg, border: `1px solid ${bankTier.borderColor}`, color: bankTier.accentColor, fontSize: '0.78rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.35rem' }}>
-            <span>💳 {bankTier.accountName} ativa</span>
+            <span>
+              💳 {bankTier.accountName} ativa
+              {cardStatus === 'active' ? ' • Cartão liberado (clique no ícone 💳 do item)' : cardStatus === 'locked' ? ' • 🔒 Cartão bloqueado (desbloqueie em Banco → Meu Cartão)' : ''}
+            </span>
             <span>
               {bankTier.storeDiscountRate > 0 ? `-${(bankTier.storeDiscountRate * 100).toFixed(0)}% na Loja` : ''}
               {bankTier.storeDiscountRate > 0 && bankTier.cashbackRate > 0 ? ' • ' : ''}
@@ -1584,32 +1600,50 @@ gameEffect: item.gameEffect || 'none',
                               )}
                              </>
                           ) : (
-                            <button 
-                              className="login-btn hover-brightness" 
-                              disabled={!canAfford || purchasing === item.id}
-                              title={canAfford ? 'Comprar com Moedas' : 'Sem Moedas'}
-                              onClick={() => handlePurchase(item, false, 'coins')}
-                              style={{ 
-                                flex: 1,
-                                background: canAfford ? 'var(--gold-primary)' : 'rgba(255,255,255,0.1)', 
-                                color: canAfford ? 'var(--text-on-gold, #000000)' : 'var(--text-secondary)', 
-                                border: 'none', 
-                                padding: '0.3rem 0.4rem',
-                                opacity: canAfford ? 1 : 0.5,
-                                cursor: canAfford ? 'pointer' : 'not-allowed',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '0.25rem'
-                              }}
-                            >
-                              {purchasing === item.id ? <span style={{ fontSize: '0.75rem' }}>...</span> : (
-                                <>
-                                  <Coins size={13} />
-                                  <span style={{ fontWeight: 'bold', fontSize: '0.75rem' }}>{totalCostCoins}</span>
-                                </>
+                            <>
+                              <button 
+                                className="login-btn hover-brightness" 
+                                disabled={!canAfford || purchasing === item.id}
+                                title={canAfford ? 'Comprar com Moedas' : 'Sem Moedas'}
+                                onClick={() => handlePurchase(item, false, 'coins')}
+                                style={{ 
+                                  flex: 1,
+                                  background: canAfford ? 'var(--gold-primary)' : 'rgba(255,255,255,0.1)', 
+                                  color: canAfford ? 'var(--text-on-gold, #000000)' : 'var(--text-secondary)', 
+                                  border: 'none', 
+                                  padding: '0.3rem 0.4rem',
+                                  opacity: canAfford ? 1 : 0.5,
+                                  cursor: canAfford ? 'pointer' : 'not-allowed',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: '0.25rem'
+                                }}
+                              >
+                                {purchasing === item.id ? <span style={{ fontSize: '0.75rem' }}>...</span> : (
+                                  <>
+                                    <Coins size={13} />
+                                    <span style={{ fontWeight: 'bold', fontSize: '0.75rem' }}>{totalCostCoins}</span>
+                                  </>
+                                )}
+                              </button>
+                              {hasActiveCard && bankUnlocked && (
+                                <button
+                                  type="button"
+                                  className="login-btn hover-brightness"
+                                  disabled={purchasing === item.id}
+                                  title="Pagar com Cartão do Banco (Débito ou Crédito)"
+                                  onClick={() => {
+                                    setCardMode('debit');
+                                    setCardInstallments(1);
+                                    setCardCheckoutModal({ kind: 'official', item, isGift: false, amount: totalCostCoins, label: item.title });
+                                  }}
+                                  style={{ padding: '0.3rem 0.45rem', background: 'rgba(56,189,248,0.14)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.38)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                >
+                                  <CreditCard size={13} />
+                                </button>
                               )}
-                            </button>
+                            </>
                           )}
                           </div>
 
@@ -1865,28 +1899,52 @@ gameEffect: item.gameEffect || 'none',
                         </button>
                       </div>
                     ) : (
-                      <button 
-                        className="login-btn hover-brightness" 
-                        disabled={!canAfford || purchasing === item.id}
-                        onClick={() => {
-                          setMarketBuyModalItem(item);
-                          setMarketBuyQuantity(1);
-                          setMarketBuyPaymentMethod('xp');
-                        }}
-                        title={canAfford ? 'Comprar' : 'Sem Saldo'}
-                        style={{ 
-                          flex: 1,
-                          display: 'flex', justifyContent: 'center', alignItems: 'center',
-                          background: canAfford ? 'var(--gold-primary)' : 'rgba(255,255,255,0.1)', 
-                          color: canAfford ? 'var(--text-on-gold, #000000)' : 'var(--text-secondary)', 
-                          border: 'none', 
-                          padding: '0.35rem',
-                          opacity: canAfford ? 1 : 0.5,
-                          cursor: canAfford ? 'pointer' : 'not-allowed'
-                        }}
-                      >
-                        {purchasing === item.id ? <span style={{ fontSize: '0.75rem' }}>...</span> : <ShoppingCart size={15} />}
-                      </button>
+                      <>
+                        <button 
+                          className="login-btn hover-brightness" 
+                          disabled={(!canAfford && !(hasActiveCard && bankUnlocked && (economyType === 'coins' || economySettings?.coinsCanBuyItems))) || purchasing === item.id}
+                          onClick={() => {
+                            setMarketBuyModalItem(item);
+                            setMarketBuyQuantity(1);
+                            setMarketBuyPaymentMethod(economyType === 'coins' ? 'coins' : 'xp');
+                          }}
+                          title={canAfford ? 'Comprar' : (hasActiveCard && bankUnlocked ? 'Comprar com Cartão do Banco' : 'Sem Saldo')}
+                          style={{ 
+                            flex: 1,
+                            display: 'flex', justifyContent: 'center', alignItems: 'center',
+                            background: canAfford ? 'var(--gold-primary)' : 'rgba(255,255,255,0.1)', 
+                            color: canAfford ? 'var(--text-on-gold, #000000)' : 'var(--text-secondary)', 
+                            border: 'none', 
+                            padding: '0.35rem',
+                            opacity: (canAfford || (hasActiveCard && bankUnlocked)) ? 1 : 0.5,
+                            cursor: (canAfford || (hasActiveCard && bankUnlocked)) ? 'pointer' : 'not-allowed'
+                          }}
+                        >
+                          {purchasing === item.id ? <span style={{ fontSize: '0.75rem' }}>...</span> : <ShoppingCart size={15} />}
+                        </button>
+                        {hasActiveCard && bankUnlocked && (economyType === 'coins' || economySettings?.coinsCanBuyItems) && (
+                          <button
+                            type="button"
+                            className="login-btn hover-brightness"
+                            disabled={purchasing === item.id}
+                            title="Pagar com Cartão do Banco (Débito ou Crédito)"
+                            onClick={() => {
+                              const mAmt = economyType === 'xp'
+                                ? (item.price || 0) * (economySettings?.coinToXPRatio || 10)
+                                : (item.price || 0);
+                              setMarketBuyModalItem(item);
+                              setMarketBuyQuantity(1);
+                              setMarketBuyPaymentMethod('coins');
+                              setCardMode('debit');
+                              setCardInstallments(1);
+                              setCardCheckoutModal({ kind: 'market', amount: mAmt, label: `1x ${item.itemTitle}` });
+                            }}
+                            style={{ padding: '0.35rem 0.48rem', background: 'rgba(56,189,248,0.14)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.38)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                          >
+                            <CreditCard size={14} />
+                          </button>
+                        )}
+                      </>
                     )}
                     
                     {(((item as any).itemType === 'equippable' || (item as any).type === 'equippable') || item.gameEffect === 'unlock_skin') && (
@@ -2002,13 +2060,14 @@ gameEffect: item.gameEffect || 'none',
 
             <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.75rem', position: 'sticky', bottom: 0, background: 'inherit', paddingTop: '0.5rem', flexWrap: 'wrap' }}>
               <button onClick={() => setMarketBuyModalItem(null)} className="login-btn hover-brightness" style={{ flex: 1, background: 'var(--btn-bg)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)' }}>Cancelar</button>
-              {hasActiveCard && bankUnlocked && (economyType === 'coins' || marketBuyPaymentMethod === 'coins') && (
+              {hasActiveCard && bankUnlocked && (economyType === 'coins' || economySettings?.coinsCanBuyItems) && (
                 <button
                   type="button"
                   onClick={() => {
                     const mAmt = economyType === 'xp'
                       ? (marketBuyModalItem.price || 0) * (economySettings?.coinToXPRatio || 10) * marketBuyQuantity
                       : (marketBuyModalItem.price || 0) * marketBuyQuantity;
+                    setMarketBuyPaymentMethod('coins');
                     setCardMode('debit');
                     setCardInstallments(1);
                     setCardCheckoutModal({ kind: 'market', amount: mAmt, label: `${marketBuyQuantity}x ${marketBuyModalItem.itemTitle}` });
