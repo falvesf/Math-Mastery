@@ -38,6 +38,17 @@ export interface MailboxMessage {
   expiresAt?: string;
   readBy: string[];
   claimedBy: string[];
+  deletedBy?: string[];
+}
+
+export function hasUnclaimedMailboxAttachments(m: MailboxMessage, userId: string): boolean {
+  const hasAtt = !!(
+    (m.attachments?.coins || 0) > 0 ||
+    (m.attachments?.xp || 0) > 0 ||
+    (m.attachments?.items?.length || 0) > 0 ||
+    !!m.attachments?.bankCard
+  );
+  return hasAtt && !(m.claimedBy || []).includes(userId);
 }
 
 const COLLECTION = 'mailbox_messages';
@@ -69,11 +80,12 @@ export async function fetchStudentMailboxMessages(
         (m.targetType === 'class' && classId && m.targetValue === classId) ||
         (m.targetType === 'user' && m.targetValue === userId);
 
-      if (matches) {
+      if (matches && !(Array.isArray(m.deletedBy) && m.deletedBy.includes(userId))) {
         msgs.push({
           ...m,
           readBy: Array.isArray(m.readBy) ? m.readBy : [],
           claimedBy: Array.isArray(m.claimedBy) ? m.claimedBy : [],
+          deletedBy: Array.isArray(m.deletedBy) ? m.deletedBy : [],
         });
       }
     }
@@ -139,6 +151,50 @@ export async function sendMailboxMessage(input: {
   } catch (e: any) {
     return { ok: false, error: e?.message || 'Erro ao enviar mensagem' };
   }
+}
+
+export async function deleteMailboxMessagesForUser(
+  tenantId: string,
+  messageIds: string[],
+  userId: string
+): Promise<{ deletedIds: string[]; blockedIds: string[] }> {
+  const deletedIds: string[] = [];
+  const blockedIds: string[] = [];
+  for (const messageId of messageIds) {
+    const docId = `mail_${tenantId}_${messageId}`;
+    try {
+      const { data: row } = await supabase
+        .from('system_collections')
+        .select('id, data')
+        .eq('collection_name', COLLECTION)
+        .eq('doc_id', docId)
+        .maybeSingle();
+      if (!row?.data) continue;
+      const msg = row.data as MailboxMessage;
+      if (hasUnclaimedMailboxAttachments(msg, userId)) {
+        blockedIds.push(messageId);
+        continue;
+      }
+      if (msg.targetType === 'user' && msg.targetValue === userId) {
+        const { error: delErr } = await supabase
+          .from('system_collections')
+          .delete()
+          .eq('id', row.id);
+        if (!delErr) {
+          deletedIds.push(messageId);
+          continue;
+        }
+      }
+      const deletedBy = Array.isArray(msg.deletedBy) ? [...msg.deletedBy] : [];
+      if (!deletedBy.includes(userId)) deletedBy.push(userId);
+      const { error: updErr } = await supabase
+        .from('system_collections')
+        .update({ data: { ...msg, deletedBy } })
+        .eq('id', row.id);
+      if (!updErr) deletedIds.push(messageId);
+    } catch { /* noop */ }
+  }
+  return { deletedIds, blockedIds };
 }
 
 export async function markMailboxMessageRead(

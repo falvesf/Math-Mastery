@@ -4,7 +4,9 @@ import {
   ArrowUpRight,
   Award,
   Building2,
+  Check,
   Coins,
+  Copy,
   Cpu,
   CreditCard,
   Eye,
@@ -195,6 +197,7 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
   const [unlockPinInput, setUnlockPinInput] = useState('');
   const [cardDueDay, setCardDueDay] = useState<number>(12);
   const [revealCardDetails, setRevealCardDetails] = useState(false);
+  const [copiedCardNumber, setCopiedCardNumber] = useState(false);
   const [hideBalances, setHideBalances] = useState(false);
   const [depositAmt, setDepositAmt] = useState('');
   const [withdrawAmt, setWithdrawAmt] = useState('');
@@ -1445,15 +1448,52 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
                   />
 
                   {!card.locked && (
-                    <button
-                      type="button"
-                      onClick={() => setRevealCardDetails(v => !v)}
-                      className="login-btn"
-                      style={{ padding: '0.35rem 0.85rem', fontSize: '0.78rem', background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                    >
-                      {revealCardDetails ? <EyeOff size={14} /> : <Eye size={14} />}
-                      {revealCardDetails ? 'Ocultar número e CVC' : 'Mostrar número e CVC'}
-                    </button>
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                      <button
+                        type="button"
+                        onClick={() => setRevealCardDetails(v => !v)}
+                        className="login-btn"
+                        style={{ padding: '0.35rem 0.85rem', fontSize: '0.78rem', background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                      >
+                        {revealCardDetails ? <EyeOff size={14} /> : <Eye size={14} />}
+                        {revealCardDetails ? 'Ocultar número e CVC' : 'Mostrar número e CVC'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(card.cardNumber);
+                          } catch {
+                            const ta = document.createElement('textarea');
+                            ta.value = card.cardNumber;
+                            ta.style.position = 'fixed';
+                            ta.style.opacity = '0';
+                            document.body.appendChild(ta);
+                            ta.select();
+                            document.execCommand('copy');
+                            document.body.removeChild(ta);
+                          }
+                          setCopiedCardNumber(true);
+                          setToast({ type: 'ok', text: 'Número do cartão copiado para a área de transferência!' });
+                          setTimeout(() => setCopiedCardNumber(false), 2000);
+                        }}
+                        className="login-btn"
+                        style={{
+                          padding: '0.35rem 0.85rem',
+                          fontSize: '0.78rem',
+                          background: copiedCardNumber ? 'rgba(16, 185, 129, 0.2)' : 'rgba(56, 189, 248, 0.14)',
+                          color: copiedCardNumber ? '#34d399' : '#38bdf8',
+                          border: `1px solid ${copiedCardNumber ? 'rgba(16, 185, 129, 0.45)' : 'rgba(56, 189, 248, 0.4)'}`,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {copiedCardNumber ? <Check size={14} /> : <Copy size={14} />}
+                        {copiedCardNumber ? 'Copiado!' : 'Copiar número'}
+                      </button>
+                    </div>
                   )}
                 </div>
 

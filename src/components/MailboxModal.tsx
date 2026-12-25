@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { X, Mail, Gift, Coins, Star, Package, CheckCircle2, Landmark, ShieldCheck } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, Mail, Gift, Coins, Star, Package, CheckCircle2, Landmark, ShieldCheck, Trash2, CheckSquare, Square } from 'lucide-react';
 import {
   fetchStudentMailboxMessages,
   markMailboxMessageRead,
   claimMailboxAttachments,
+  deleteMailboxMessagesForUser,
+  hasUnclaimedMailboxAttachments,
   type MailboxMessage,
 } from '../lib/mailbox';
 import { useDialog } from '../contexts/DialogContext';
@@ -33,14 +35,31 @@ export default function MailboxModal({
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
+  const viewedIdRef = useRef<string | null>(null);
+
+  const markIdRead = async (msgId: string | null) => {
+    if (!msgId) return;
+    const target = messages.find(x => x.id === msgId);
+    if (!target || target.readBy.includes(userId)) return;
+    setMessages(prev => prev.map(x => (x.id === msgId ? { ...x, readBy: [...x.readBy, userId] } : x)));
+    await markMailboxMessageRead(tenantId, msgId, userId);
+    onRewardsClaimed?.();
+  };
 
   const load = async () => {
     if (!userId || !tenantId) return;
     setLoading(true);
     const list = await fetchStudentMailboxMessages(userId, tenantId, classId);
     setMessages(list);
-    if (list.length > 0 && !selectedId) {
+    setCheckedIds([]);
+    if (list.length > 0 && (!selectedId || !list.some(m => m.id === selectedId))) {
       setSelectedId(list[0].id);
+      viewedIdRef.current = list[0].id;
+    } else if (list.length === 0) {
+      setSelectedId(null);
+      viewedIdRef.current = null;
     }
     setLoading(false);
   };
@@ -54,11 +73,69 @@ export default function MailboxModal({
 
   const selected = messages.find(m => m.id === selectedId) || null;
 
+  const handleClose = async () => {
+    const idToMark = viewedIdRef.current || selectedId;
+    if (idToMark) {
+      await markIdRead(idToMark);
+    }
+    viewedIdRef.current = null;
+    onClose();
+  };
+
   const handleSelect = async (m: MailboxMessage) => {
+    const prevId = viewedIdRef.current || selectedId;
+    if (prevId && prevId !== m.id) {
+      await markIdRead(prevId);
+    }
     setSelectedId(m.id);
-    if (!m.readBy.includes(userId)) {
-      setMessages(prev => prev.map(x => (x.id === m.id ? { ...x, readBy: [...x.readBy, userId] } : x)));
-      await markMailboxMessageRead(tenantId, m.id, userId);
+    viewedIdRef.current = m.id;
+  };
+
+  const toggleChecked = (id: string) => {
+    setCheckedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const handleDeleteIds = async (idsToDelete: string[]) => {
+    if (idsToDelete.length === 0 || deleting) return;
+    const targets = messages.filter(m => idsToDelete.includes(m.id));
+    const blocked = targets.filter(m => hasUnclaimedMailboxAttachments(m, userId));
+    const allowed = targets.filter(m => !hasUnclaimedMailboxAttachments(m, userId));
+
+    if (allowed.length === 0) {
+      showToast('Resgate os prêmios anexados antes de excluir esta(s) mensagem(ns)!', 'error');
+      return;
+    }
+
+    setDeleting(true);
+    try {
+      const res = await deleteMailboxMessagesForUser(
+        tenantId,
+        allowed.map(m => m.id),
+        userId
+      );
+      if (res.deletedIds.length > 0) {
+        const deletedSet = new Set(res.deletedIds);
+        const remaining = messages.filter(m => !deletedSet.has(m.id));
+        setMessages(remaining);
+        setCheckedIds(prev => prev.filter(id => !deletedSet.has(id)));
+        if (selectedId && deletedSet.has(selectedId)) {
+          const nextSel = remaining[0]?.id || null;
+          setSelectedId(nextSel);
+          viewedIdRef.current = nextSel;
+        }
+        onRewardsClaimed?.();
+      }
+      if (blocked.length > 0 || res.blockedIds.length > 0) {
+        const bCount = blocked.length + res.blockedIds.length;
+        showToast(
+          `${res.deletedIds.length} excluída(s). ${bCount} com anexo pendente não foi(ram) apagada(s) — resgate antes!`,
+          'error'
+        );
+      } else if (res.deletedIds.length > 0) {
+        showToast(`${res.deletedIds.length} mensagem(ns) excluída(s).`, 'success');
+      }
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -109,7 +186,7 @@ export default function MailboxModal({
         justifyContent: 'center',
         padding: '1rem',
       }}
-      onClick={onClose}
+      onClick={handleClose}
     >
       <div
         className="glass-panel"
@@ -148,7 +225,7 @@ export default function MailboxModal({
             </div>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleClose}
             style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}
           >
             <X size={22} />
@@ -168,6 +245,53 @@ export default function MailboxModal({
               gap: '0.45rem',
             }}
           >
+            {messages.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', paddingBottom: '0.35rem', borderBottom: '1px solid var(--border-glass)' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (checkedIds.length === messages.length) setCheckedIds([]);
+                    else setCheckedIds(messages.map(m => m.id));
+                  }}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    fontSize: '0.72rem',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.3rem',
+                    padding: '0.2rem 0.25rem',
+                  }}
+                >
+                  {checkedIds.length === messages.length ? <CheckSquare size={13} color="var(--gold-primary)" /> : <Square size={13} />}
+                  <span>{checkedIds.length === messages.length ? 'Desmarcar' : 'Selecionar tudo'}</span>
+                </button>
+                {checkedIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => handleDeleteIds(checkedIds)}
+                    style={{
+                      background: 'rgba(239, 68, 68, 0.16)',
+                      border: '1px solid rgba(239, 68, 68, 0.4)',
+                      color: '#fca5a5',
+                      borderRadius: '6px',
+                      padding: '0.22rem 0.5rem',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      cursor: deleting ? 'wait' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.25rem',
+                    }}
+                  >
+                    <Trash2 size={12} /> Excluir ({checkedIds.length})
+                  </button>
+                )}
+              </div>
+            )}
             {loading ? (
               <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', padding: '0.5rem' }}>Carregando...</p>
             ) : messages.length === 0 ? (
@@ -185,8 +309,9 @@ export default function MailboxModal({
                 );
                 const isClaimed = m.claimedBy.includes(userId);
                 const isSelected = m.id === selectedId;
+                const isChecked = checkedIds.includes(m.id);
                 return (
-                  <button
+                  <div
                     key={m.id}
                     onClick={() => handleSelect(m)}
                     style={{
@@ -200,22 +325,40 @@ export default function MailboxModal({
                       flexDirection: 'column',
                       gap: '0.25rem',
                       position: 'relative',
+                      opacity: isRead && !isSelected ? 0.56 : 1,
+                      transition: 'opacity 0.2s ease',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
-                      <span
-                        style={{
-                          fontSize: '0.68rem',
-                          fontWeight: 700,
-                          color: m.senderType === 'bank' ? '#38bdf8' : 'var(--gold-primary)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                        }}
-                      >
-                        {m.senderType === 'bank' ? <Landmark size={11} /> : <ShieldCheck size={11} />}
-                        {m.senderName}
-                      </span>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleChecked(m.id);
+                          }}
+                          title="Selecionar mensagem"
+                          style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', display: 'inline-flex', color: isChecked ? 'var(--gold-primary)' : 'var(--text-secondary)' }}
+                        >
+                          {isChecked ? <CheckSquare size={14} /> : <Square size={14} />}
+                        </button>
+                        <span
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            color: m.senderType === 'bank' ? '#38bdf8' : 'var(--gold-primary)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.25rem',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {m.senderType === 'bank' ? <Landmark size={11} /> : <ShieldCheck size={11} />}
+                          {m.senderName}
+                        </span>
+                      </div>
                       {!isRead && (
                         <span
                           style={{
@@ -248,7 +391,7 @@ export default function MailboxModal({
                         </span>
                       )}
                     </div>
-                  </button>
+                  </div>
                 );
               })
             )}
@@ -263,25 +406,55 @@ export default function MailboxModal({
               </div>
             ) : (
               <>
-                <div style={{ borderBottom: '1px solid var(--border-glass)', paddingBottom: '0.75rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
-                    <span
-                      style={{
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        padding: '0.15rem 0.55rem',
-                        borderRadius: '999px',
-                        background: selected.senderType === 'bank' ? 'rgba(56,189,248,0.16)' : 'rgba(251,191,36,0.16)',
-                        color: selected.senderType === 'bank' ? '#38bdf8' : 'var(--gold-primary)',
-                      }}
-                    >
-                      {selected.senderName}
-                    </span>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                      {new Date(selected.createdAt).toLocaleString('pt-BR')}
-                    </span>
+                <div style={{ borderBottom: '1px solid var(--border-glass)', paddingBottom: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
+                      <span
+                        style={{
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          padding: '0.15rem 0.55rem',
+                          borderRadius: '999px',
+                          background: selected.senderType === 'bank' ? 'rgba(56,189,248,0.16)' : 'rgba(251,191,36,0.16)',
+                          color: selected.senderType === 'bank' ? '#38bdf8' : 'var(--gold-primary)',
+                        }}
+                      >
+                        {selected.senderName}
+                      </span>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                        {new Date(selected.createdAt).toLocaleString('pt-BR')}
+                      </span>
+                    </div>
+                    <h4 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-primary)' }}>{selected.title}</h4>
                   </div>
-                  <h4 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-primary)' }}>{selected.title}</h4>
+                  {(() => {
+                    const blockedByPrize = hasUnclaimedMailboxAttachments(selected, userId);
+                    return (
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => handleDeleteIds([selected.id])}
+                        title={blockedByPrize ? 'Resgate os prêmios anexados antes de excluir' : 'Excluir mensagem'}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.3rem',
+                          padding: '0.35rem 0.65rem',
+                          borderRadius: '8px',
+                          border: blockedByPrize ? '1px solid rgba(148,163,184,0.25)' : '1px solid rgba(239,68,68,0.4)',
+                          background: blockedByPrize ? 'rgba(148,163,184,0.08)' : 'rgba(239,68,68,0.14)',
+                          color: blockedByPrize ? 'var(--text-secondary)' : '#fca5a5',
+                          cursor: 'pointer',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          flexShrink: 0,
+                          opacity: blockedByPrize ? 0.65 : 1,
+                        }}
+                      >
+                        <Trash2 size={13} /> Excluir
+                      </button>
+                    );
+                  })()}
                 </div>
 
                 <div style={{ fontSize: '0.92rem', color: 'var(--text-primary)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
