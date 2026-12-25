@@ -11,6 +11,14 @@ export interface AssistantUserContext {
   rankName?: string;
   coins?: number;
   currentPath?: string;
+  activeSection?: string;
+}
+
+export function notifyAssistantSection(section: string) {
+  try {
+    (window as any).__MM_ASSISTANT_SECTION__ = section;
+    window.dispatchEvent(new CustomEvent('mm-assistant-context', { detail: { section } }));
+  } catch {}
 }
 
 /**
@@ -71,12 +79,17 @@ Seu papel é tirar dúvidas de alunos, professores, coordenadores e administrado
 - Virada de Ano: Reinicia apenas os **alunos** (professores, coordenadores, administradores e superadmin não são resetados). As moedas dos alunos são depositadas no banco, os itens vão para o Baú de Lembranças, e as missões ativas voltam a ficar disponíveis para serem concluídas novamente no novo ano. Ao entrar no novo ano, o admin vê um aviso no Painel Master para iniciar a virada se o tenant ainda não tiver virado.
 
 8. PAINEL MASTER (PROFESSORES, COORDENAÇÃO E ADMIN):
-- Guias Favoritas: As abas do Painel Master ficam em ordem alfabética, e cada usuário pode favoritar (estrela) as guias mais usadas para fixá-las no início (salvo nas preferências do usuário).
-- Planilha de Notas: Lançamento e acompanhamento de notas/médias por turma e bimestre.
-- Hierarquias: Controle granular de permissões por cargo. Funções sem acesso ao Painel Master não acessam a área de Hierarquias; cargos só podem editar funções de nível inferior ao seu (apenas Superadmin edita tudo).
-- Falas (Companion Tips): Cadastro de falas e dicas exibidas pelos personagens/companheiros.
-- Entidades 3D / Moldes 3D: Gerenciamento de modelos .glb, posições, escalas, animações e ataques de monstros.
+- Gerenciamento de Usuários: Cadastro, edição, reset de senha, alternância rápida de alunos entre turmas da mesma série (ex: 6º ano A ↔ B ↔ C) e suporte.
+- Avaliação: Configuração dos critérios e pesos de avaliação (ex.: Prova Regular, Trabalho/Projeto, Desafio Matemático Semanal, Participação Extra) usando a fórmula **Nota × Peso = XP Final**, além de integrações externas e atalho direto para a Planilha de Notas.
+- Planilha de Notas: Lançamento e acompanhamento de notas/médias por turma e bimestre, convertendo automaticamente em XP conforme os pesos definidos na guia Avaliação.
+- Bancos (Hub de Bancos do Sistema): Central unificada de recursos com acesso ao **Banco de Itens** (equipamentos e consumíveis), **Banco de Questões** (perguntas matemáticas e gabaritos), **Banco de Áudio & Forja** (efeitos sonoros, trilhas e bigorna), **Banco de Monstros & 3D** (criaturas, skins, golpes e drops), **Banco de Falas** e **Banco de Patentes**. (Observação: é diferente do "Banco" do aluno, que cuida de moedas, cartões e MTC).
+- Hierarquias: Controle granular de permissões por cargo. Funções sem acesso ao Painel Master não acessam Hierarquias; cargos só podem editar funções de nível inferior ao seu (apenas Superadmin edita tudo).
+- Falas (Companion Tips): Cadastro de falas introdutórias, dicas e frases de combate dos personagens/companheiros.
+- Patentes: Configuração dos níveis de patente, XP necessário, limites de atributos e desbloqueios.
+- Premiação / Gala: Gestão dos melhores do ano, pódio e apresentação em telão (/gala) com exportação.
+- Entidades (3D) / Cenários: Gerenciamento de modelos .glb, posições, escalas, animações, ataques de monstros e cenários 3D.
 - Solicitações: Aprovação ou recusa de cadastros pendentes de alunos e professores.
+- Guias Favoritas: As abas do Painel Master ficam em ordem alfabética, e cada usuário pode favoritar (estrela) as guias mais usadas para fixá-las no início (salvo nas preferências do usuário).
 
 REGRAS DE RESPOSTA:
 - Responda sempre de forma clara, concisa (ideal para ler em um balão de conversa sobre o personagem — prefira 2 a 5 frases curtas ou tópicos curtos, a menos que o usuário peça detalhes completos).
@@ -90,6 +103,12 @@ REGRAS DE RESPOSTA:
 function generateOfflineAssistantReply(question: string, ctx?: AssistantUserContext): string {
   const q = question.toLowerCase();
 
+  if (q.includes('hub de bancos') || q.includes('banco de itens') || q.includes('banco de quest') || q.includes('banco de áudio') || q.includes('banco de audio') || (ctx?.activeSection?.includes('Hub de Bancos'))) {
+    return 'O **Hub de Bancos do Sistema** (no Painel Master) centraliza os repositórios do jogo: **Banco de Itens**, **Banco de Questões**, **Banco de Áudio & Forja**, **Banco de Monstros & 3D**, **Banco de Falas** e **Banco de Patentes**.';
+  }
+  if (q.includes('avaliação') || q.includes('avaliacao') || q.includes('peso')) {
+    return 'Na guia **Avaliação** (Painel Master), você cria e edita os critérios avaliativos (como Prova Regular, Trabalho/Projeto e Desafios) definindo o multiplicador **Nota × Peso = XP Final**, que alimenta a **Planilha de Notas**.';
+  }
   if (q.includes('banco') || q.includes('cartão') || q.includes('cartao') || q.includes('fatura') || q.includes('crédito') || q.includes('credito') || q.includes('débito') || q.includes('debito')) {
     return 'O **Banco** é liberado na patente **Bronze I**. Lá você acompanha saldo, extrato, criptomoeda MTC e seu **Cartão**! Quando o cartão fica disponível, ele leva 1 dia para ser emitido e chega pelo **Correio** bloqueado; após resgatar, vá em **Banco → Meu Cartão & Faturas** e digite sua senha para desbloquear e usar no débito ou crédito parcelado na Loja.';
   }
@@ -147,6 +166,7 @@ export async function askSystemAssistant(
   if (userContext?.rankName) contextLines.push(`Patente atual: ${userContext.rankName}`);
   if (typeof userContext?.coins === 'number') contextLines.push(`Moedas na carteira: ${userContext.coins}`);
   if (userContext?.currentPath) contextLines.push(`Tela atual: ${userContext.currentPath}`);
+  if (userContext?.activeSection) contextLines.push(`Aba/Seção aberta agora: ${userContext.activeSection}`);
 
   const systemPrompt = contextLines.length > 0
     ? `${MATH_MASTERY_KNOWLEDGE_BASE}\n\n=== CONTEXTO DO USUÁRIO ATUAL ===\n${contextLines.join('\n')}`

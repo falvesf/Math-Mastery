@@ -600,6 +600,13 @@ export default function AdminDashboard() {
   useEffect(() => {
     try { sessionStorage.setItem('admin_active_general_tab', generalTab); } catch {}
   }, [generalTab]);
+  useEffect(() => {
+    const section = activeTab === 'general' ? `admin:${generalTab}` : `admin:${activeTab}`;
+    try {
+      (window as any).__MM_ASSISTANT_SECTION__ = section;
+      window.dispatchEvent(new CustomEvent('mm-assistant-context', { detail: { section } }));
+    } catch {}
+  }, [activeTab, generalTab]);
 
   // Se o ano virou e o tenant atual ainda não executou a virada, abre direto na guia Virada de Ano
   const rolloverAutoTabRef = useRef<string | null>(null);

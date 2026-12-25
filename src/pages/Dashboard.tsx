@@ -174,6 +174,12 @@ export default function Dashboard() {
   if (!userData) return null;
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('quests');
+  useEffect(() => {
+    try {
+      (window as any).__MM_ASSISTANT_SECTION__ = activeTab;
+      window.dispatchEvent(new CustomEvent('mm-assistant-context', { detail: { section: activeTab } }));
+    } catch {}
+  }, [activeTab]);
   const [bankInitialSubTab, setBankInitialSubTab] = useState<'overview' | 'card'>('overview');
   const [bazarUnseenCount, setBazarUnseenCount] = useState<number>(0);
   const [isMailboxOpen, setIsMailboxOpen] = useState(false);
