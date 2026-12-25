@@ -716,6 +716,7 @@ export default function Rubik3DGame({
   const bestPlayerProgressRef = useRef<number>(0);
   const prevPlayerProgressRef = useRef<number>(0);
   const prevPlayerStepsRef = useRef<number>(Infinity);
+  const lastOppStepsRef = useRef<number>(Infinity);
   const lastDropMoveRef = useRef<number>(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [category, setCategory] = useState<RubikCategory>(lockedCategory || '3x3');
@@ -741,7 +742,7 @@ export default function Rubik3DGame({
   const [timerRunning, setTimerRunning] = useState<boolean>(() => Boolean(savedRubikSession?.scrambled && !savedRubikSession?.solvedBanner));
   const [elapsedMs, setElapsedMs] = useState<number>(() => Number(savedRubikSession?.elapsedMs) || 0);
   const [solvedBanner, setSolvedBanner] = useState<string>(() => savedRubikSession?.solvedBanner || '');
-  const [, setSolutionVersion] = useState(0);
+  const [solutionVersion, setSolutionVersion] = useState(0);
   const [opponentWon, setOpponentWon] = useState<boolean>(() => Boolean(savedRubikSession?.opponentWon));
   const scrambleSeqRef = useRef<string[]>(Array.isArray(savedRubikSession?.scrambleSeq) ? savedRubikSession.scrambleSeq : []);
   const restoredSessionMovesRef = useRef<boolean>(false);
@@ -749,6 +750,7 @@ export default function Rubik3DGame({
   const [autoSolveQueue, setAutoSolveQueue] = useState<string[]>([]);
   const [autoSolveStepIdx, setAutoSolveStepIdx] = useState(0);
   const [activeHighlightMove, setActiveHighlightMove] = useState<string | null>(null);
+  const [showAdminDebug, setShowAdminDebug] = useState(false);
   const [isCompactScreen, setIsCompactScreen] = useState(
     () => typeof window !== 'undefined' && (window.innerWidth <= 960 || window.innerHeight <= 540)
   );
@@ -1055,9 +1057,17 @@ export default function Rubik3DGame({
   }, [isPvp, category]);
   executeMoveRef.current = executeMove;
 
-  // Atalhos de teclado (WASD / Setas / Q E Z X / Shift para inverso)
+  // Atalhos de teclado (WASD / Setas / Q E Z X / Shift para inverso + CTRL+ALT+D Debug Admin)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && (e.key === 'd' || e.key === 'D' || e.code === 'KeyD')) {
+        const isAdmin = userData?.role === 'admin' || userData?.role === 'superadmin';
+        if (isAdmin) {
+          e.preventDefault();
+          setShowAdminDebug(v => !v);
+        }
+        return;
+      }
       const tag = ((e.target as HTMLElement | null)?.tagName || '').toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1112,6 +1122,7 @@ export default function Rubik3DGame({
       bestPlayerProgressRef.current = 0;
       prevPlayerProgressRef.current = 0;
       prevPlayerStepsRef.current = Infinity;
+      lastOppStepsRef.current = Infinity;
       lastDropMoveRef.current = 0;
     } else {
       prevPlayerStepsRef.current = playerSolutionRef.current.length || Infinity;
@@ -1192,21 +1203,31 @@ export default function Rubik3DGame({
       return;
     }
 
-    // Dropa moedas quando o jogador avança na resolução (reduz passos restantes ou melhora alinhamento) e está à frente da CPU
+    // Dropa moedas quando o jogador avança (reduz passos restantes ou alinha mais peças) e está à frente da CPU
     if (movesCount > lastDropMoveRef.current) {
       lastDropMoveRef.current = movesCount;
+      const optPlayer = mainPuzzleRef.current?.cubies ? computeOptimalSolution(category, mainPuzzleRef.current.cubies) : null;
+      if (optPlayer) {
+        playerSolutionRef.current = optPlayer;
+      }
+      // Só recalcula solver da CPU quando ela não está no meio de uma rotação
+      const optOpp = (!oppActiveAnimRef.current && oppMainPuzzleRef.current?.cubies)
+        ? computeOptimalSolution(category, oppMainPuzzleRef.current.cubies)
+        : null;
+      if (optOpp) {
+        lastOppStepsRef.current = optOpp.length;
+      }
+      const playerSteps = optPlayer ? optPlayer.length : playerSolutionRef.current.length;
+      const oppSteps = optOpp
+        ? optOpp.length
+        : (Number.isFinite(lastOppStepsRef.current) ? lastOppStepsRef.current : oppSolutionRef.current.length);
+
       const pProg = computePuzzleProgress(mainPuzzleRef.current);
-      const oProg = computePuzzleProgress(oppMainPuzzleRef.current);
-      const playerSteps = playerSolutionRef.current.length;
-      const oppSteps = oppSolutionRef.current.length;
-      const isAhead = !oppSolvedRef.current && (
-        (playerSteps > 0 && oppSteps > 0 && playerSteps < oppSteps) ||
-        pProg > oProg
-      );
+      const isAhead = !oppSolvedRef.current && playerSteps < oppSteps;
       const stepImproved = playerSteps < prevPlayerStepsRef.current;
-      const progImproved = pProg > bestPlayerProgressRef.current + 0.025 || pProg > prevPlayerProgressRef.current + 0.015;
-      prevPlayerProgressRef.current = pProg;
+      const progImproved = pProg > prevPlayerProgressRef.current + 0.015 || pProg > bestPlayerProgressRef.current + 0.025;
       prevPlayerStepsRef.current = playerSteps;
+      prevPlayerProgressRef.current = pProg;
       if ((stepImproved || progImproved) && isAhead) {
         bestPlayerProgressRef.current = Math.max(bestPlayerProgressRef.current, pProg);
         coinDrops.triggerCoinDrop(1);
@@ -1764,6 +1785,8 @@ export default function Rubik3DGame({
           activeAnimRef.current = null;
           if (wasRecorded) {
             setMovesCount(c => c + 1);
+          } else if (moveQueueRef.current.length === 0) {
+            setSolutionVersion(v => v + 1);
           }
         }
       }
@@ -1828,9 +1851,13 @@ export default function Rubik3DGame({
               c.gy = Math.round((c.mesh.position.y / MINI_UNIT) * 2) / 2;
               c.gz = Math.round((c.mesh.position.z / MINI_UNIT) * 2) / 2;
             });
+            oppMainP?.root.remove(anim.miniPivot);
             oppMiniP.root.remove(anim.miniPivot);
           }
           oppActiveAnimRef.current = null;
+          if (oppMoveQueueRef.current.length === 0) {
+            setSolutionVersion(v => v + 1);
+          }
         }
       }
 
@@ -2019,6 +2046,11 @@ export default function Rubik3DGame({
     setTimerRunning(false);
     startTimeRef.current = null;
     oppSolvedRef.current = false;
+    lastDropMoveRef.current = 0;
+    prevPlayerStepsRef.current = Infinity;
+    lastOppStepsRef.current = Infinity;
+    prevPlayerProgressRef.current = 0;
+    bestPlayerProgressRef.current = 0;
 
     const seq: string[] = [];
     for (let i = 0; i < 10; i++) {
@@ -2057,7 +2089,14 @@ export default function Rubik3DGame({
     resetPuzzleToSolved(oppMainPuzzleRef, mainUnit);
     resetPuzzleToSolved(oppMiniPuzzleRef, 0.14);
     oppSolutionRef.current = [];
+    playerSolutionRef.current = [];
     oppSolvedRef.current = false;
+    lastDropMoveRef.current = 0;
+    prevPlayerStepsRef.current = Infinity;
+    lastOppStepsRef.current = Infinity;
+    prevPlayerProgressRef.current = 0;
+    bestPlayerProgressRef.current = 0;
+    coinDrops.clearCoins();
     setMoveHistory([]);
     setMovesCount(0);
     setElapsedMs(0);
@@ -2086,6 +2125,24 @@ export default function Rubik3DGame({
         : ['R', "R'", 'L', "L'", 'U', "U'", 'D', "D'", 'F', "F'", 'B', "B'"],
     [category]
   );
+
+  const debugAdminData = useMemo(() => {
+    if (!showAdminDebug || (userData?.role !== 'admin' && userData?.role !== 'superadmin')) return null;
+    const playerBusy = !!(activeAnimRef.current || moveQueueRef.current.length > 0);
+    const oppBusy = !!(oppActiveAnimRef.current || oppMoveQueueRef.current.length > 0);
+    const optPlayer = (!playerBusy && mainPuzzleRef.current?.cubies)
+      ? computeOptimalSolution(category, mainPuzzleRef.current.cubies)
+      : null;
+    const optOpp = (!oppBusy && oppMainPuzzleRef.current?.cubies)
+      ? computeOptimalSolution(category, oppMainPuzzleRef.current.cubies)
+      : null;
+    const playerSteps = optPlayer ? optPlayer.length : playerSolutionRef.current.length;
+    const oppSteps = optOpp
+      ? optOpp.length
+      : (Number.isFinite(lastOppStepsRef.current) ? lastOppStepsRef.current : oppSolutionRef.current.length);
+    const isAhead = !oppSolvedRef.current && playerSteps < oppSteps;
+    return { playerSteps, oppSteps, isAhead };
+  }, [showAdminDebug, userData?.role, category, movesCount, scrambled, solutionVersion, oppMoveHistoryRef.current.length]);
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100vh', background: 'var(--bg-primary, #0f172a)', overflow: 'hidden', color: 'var(--text-primary)' }}>
@@ -2238,6 +2295,37 @@ export default function Rubik3DGame({
             )}
           </div>
         </div>
+      )}
+
+      {debugAdminData && (
+          <div style={{
+            position: 'fixed',
+            top: '68px',
+            left: '16px',
+            zIndex: 45,
+            pointerEvents: 'none',
+            padding: '0.6rem 0.85rem',
+            borderRadius: '10px',
+            background: 'rgba(15, 23, 42, 0.88)',
+            border: '1px solid rgba(56, 189, 248, 0.55)',
+            color: '#e2e8f0',
+            fontSize: '0.75rem',
+            lineHeight: 1.45,
+            fontFamily: 'monospace',
+            boxShadow: '0 8px 20px rgba(0,0,0,0.4)',
+            backdropFilter: 'blur(6px)',
+          }}>
+            <div style={{ color: '#38bdf8', fontWeight: 800, marginBottom: '0.2rem' }}>
+              🔧 DEBUG ADMIN ({category.toUpperCase()} • {mode})
+            </div>
+            <div>Jogador: <strong style={{ color: '#4ade80' }}>{debugAdminData.playerSteps} passos</strong></div>
+            <div>CPU: <strong style={{ color: '#f87171' }}>{debugAdminData.oppSteps} passos</strong></div>
+            <div>Jogadas: {movesCount} • Embaralhado: {scrambled ? 'Sim' : 'Não'} • Timer: {timerRunning ? 'On' : 'Off'}</div>
+            <div>
+              Posição: <strong style={{ color: debugAdminData.isAhead ? '#4ade80' : '#fbbf24' }}>{debugAdminData.isAhead ? 'À frente da CPU' : 'Atrás / Empatado'}</strong> • Moedas na tela: {coinDrops.droppedCoins.length}
+            </div>
+            <div style={{ color: '#94a3b8', fontSize: '0.68rem', marginTop: '0.15rem' }}>CTRL+ALT+D para ocultar</div>
+          </div>
       )}
 
       {solvedBanner && (
