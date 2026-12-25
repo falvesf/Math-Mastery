@@ -1327,7 +1327,7 @@ gameEffect: item.gameEffect || 'none',
           >
             <Filter size={16} />
           </button>
-          {(userData.role !== 'student' && !userData.studentViewActive) && (
+          {activeTab === 'official' && (userData.role !== 'student' && !userData.studentViewActive) && (
             <button
               onClick={() => setShowHiddenItems(v => !v)}
               style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.4rem 0.75rem', background: showHiddenItems ? 'rgba(168,85,247,0.25)' : 'var(--btn-bg)', color: showHiddenItems ? '#c084fc' : 'var(--text-secondary)', borderRadius: '8px', border: `1px solid ${showHiddenItems ? '#a855f7' : 'var(--border-glass)'}`, cursor: 'pointer', transition: 'all 0.2s', fontSize: '0.85rem' }}
