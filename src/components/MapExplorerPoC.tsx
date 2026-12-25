@@ -328,6 +328,7 @@ export default function MapExplorerPoC({
   const [playerItems, setPlayerItems] = useState<EquippedItem[]>(itemsProp || []);
   const [consumables, setConsumables] = useState<any[]>([]);
   const [itemsReady, setItemsReady] = useState(false);
+  const [showPetTutorial, setShowPetTutorial] = useState(false);
   const [stamina, setStamina] = useState(100);
   const [oxygen, setOxygen] = useState(100);
   const [heldKeysCount, setHeldKeysCount] = useState(0);
@@ -6551,23 +6552,94 @@ revealedKeys.add(k); explored.add(k);
           </div>
         </div>
       )}
-<div style={{ padding: 8, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', background: 'rgba(0,0,0,0.4)', zIndex: 5 }}>
-        {playerMode ? (
-          <strong style={{ color: '#fff', textShadow: '0 1px 2px #000' }}>🗺️ Explore o mapa até o chefe!</strong>
-        ) : (
-          <>
-            <strong style={{ color: '#fff', textShadow: '0 1px 2px #000' }}>🗺️ Mapa Explorável (POC)</strong>
-            {(Object.keys(THEMES) as ThemeKey[]).map((tk) => (
-              <button key={tk} onClick={() => { setThemeKey(tk); regenerate(); }}
-                style={{ padding: '4px 10px', borderRadius: 6, border: tk === themeKey ? '2px solid #fbbf24' : '1px solid rgba(255,255,255,0.4)', background: tk === themeKey ? 'rgba(251,191,36,0.3)' : 'rgba(0,0,0,0.45)', color: '#fff', cursor: 'pointer', fontSize: '0.75rem' }}>
-                {THEMES[tk].label}
-              </button>
-            ))}
-            <button onClick={regenerate} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #4ade80', background: 'rgba(74,222,128,0.25)', color: '#fff', cursor: 'pointer', fontSize: '0.75rem' }}>🎲 Regenerar</button>
-          </>
-        )}
-        {onExit && <button onClick={onExit} style={{ marginLeft: 'auto', padding: '4px 10px', borderRadius: 6, border: '1px solid #f87171', background: 'rgba(248,113,113,0.25)', color: '#fff', cursor: 'pointer', fontSize: '0.75rem' }}>✖ Sair</button>}
-      </div>
+        {showPetTutorial && (() => {
+          const ranchUnlocked = !!(userData?.ranchUnlocked || (userData as any)?.ranch_unlocked);
+          const hasFoodTrough = ranchKindsRef.current.includes('food_trough');
+          const hasWaterTrough = ranchKindsRef.current.includes('water_trough');
+          const hasHay = ranchKindsRef.current.includes('hay');
+          const hasRanchBasics = hasFoodTrough && hasWaterTrough && hasHay;
+          const feedCount = feedItemsRef.current.size;
+          return (
+            <div
+              onClick={() => setShowPetTutorial(false)}
+              style={{ position: 'absolute', inset: 0, zIndex: 65, background: 'rgba(0,0,0,0.72)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', pointerEvents: 'auto' }}
+            >
+              <div
+                onClick={e => e.stopPropagation()}
+                style={{ maxWidth: 520, width: '100%', maxHeight: '86vh', overflowY: 'auto', background: 'rgba(15,23,42,0.97)', border: '1px solid rgba(52,211,153,0.45)', borderRadius: 16, padding: '1.3rem', color: '#f8fafc', boxShadow: '0 16px 42px rgba(0,0,0,0.65)', display: 'flex', flexDirection: 'column', gap: '0.8rem' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h3 style={{ margin: 0, fontSize: '1.1rem', color: '#34d399' }}>🐾 Tutorial: Como Domar & Ter um Pet</h3>
+                  <button onClick={() => setShowPetTutorial(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '1.1rem', fontWeight: 700 }}>✕</button>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', fontSize: '0.82rem', lineHeight: 1.45 }}>
+                  <div style={{ padding: '0.6rem 0.75rem', borderRadius: 10, background: ranchUnlocked ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.12)', border: `1px solid ${ranchUnlocked ? 'rgba(16,185,129,0.35)' : 'rgba(239,68,68,0.35)'}` }}>
+                    <strong>1. Licença do Rancho {ranchUnlocked ? '✅ Liberada' : '❌ Pendente'}</strong>
+                    <div style={{ color: '#cbd5e1', marginTop: 2 }}>Compre e use o item <strong>Licença do Rancho</strong> na Loja Oficial para desbloquear seu Rancho e os itens de pets.</div>
+                  </div>
+
+                  <div style={{ padding: '0.6rem 0.75rem', borderRadius: 10, background: hasRanchBasics ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)', border: `1px solid ${hasRanchBasics ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.35)'}` }}>
+                    <strong>2. Estrutura Básica do Rancho {hasRanchBasics ? '✅ Pronta' : '⚠️ Incompleta'}</strong>
+                    <div style={{ color: '#cbd5e1', marginTop: 2 }}>
+                      Em <strong>Meu Perfil → Meu Rancho</strong>, instale os 3 itens básicos:
+                      {' '}{hasFoodTrough ? '✅' : '❌'} Cocho de Comida •
+                      {' '}{hasWaterTrough ? '✅' : '❌'} Bebedouro •
+                      {' '}{hasHay ? '✅' : '❌'} Palha.
+                    </div>
+                  </div>
+
+                  <div style={{ padding: '0.6rem 0.75rem', borderRadius: 10, background: feedCount > 0 ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)', border: `1px solid ${feedCount > 0 ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.35)'}` }}>
+                    <strong>3. Ração na Mochila {feedCount > 0 ? `✅ (${feedCount} tipo(s))` : '⚠️ Sem ração'}</strong>
+                    <div style={{ color: '#cbd5e1', marginTop: 2 }}>Compre na <strong>Loja (guia Rancho)</strong> a ração favorita do animal que deseja domar.</div>
+                  </div>
+
+                  <div style={{ padding: '0.6rem 0.75rem', borderRadius: 10, background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.3)' }}>
+                    <strong>4. Atrair o Animal no Mapa (balão 💭)</strong>
+                    <div style={{ color: '#cbd5e1', marginTop: 2 }}>Quando você tem a ração favorita e o rancho montado, aparece um <strong>💭</strong> sobre o animal no cenário. Aproxime-se e interaja para oferecer a ração (45% de chance de aceitar e começar a seguir você).</div>
+                  </div>
+
+                  <div style={{ padding: '0.6rem 0.75rem', borderRadius: 10, background: 'rgba(250,204,21,0.1)', border: '1px solid rgba(250,204,21,0.35)' }}>
+                    <strong>5. Levar ao Anel Amarelo & Equipar</strong>
+                    <div style={{ color: '#cbd5e1', marginTop: 2 }}>Quando ele estiver seguindo você, conduza-o até o <strong>círculo amarelo</strong> no chão do mapa sem se afastar demais. Ele irá para o seu <strong>Rancho</strong>, onde você o alimenta, cuida e equipa como <strong>Companheiro</strong>!</div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowPetTutorial(false)}
+                  style={{ alignSelf: 'flex-end', padding: '0.5rem 1.2rem', borderRadius: 8, background: '#10b981', color: '#022c22', border: 'none', fontWeight: 800, cursor: 'pointer', fontSize: '0.82rem' }}
+                >
+                  Entendi!
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+        <div style={{ padding: 8, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', background: 'rgba(0,0,0,0.4)', zIndex: 5 }}>
+          {playerMode ? (
+            <strong style={{ color: '#fff', textShadow: '0 1px 2px #000' }}>🗺️ Explore o mapa até o chefe!</strong>
+          ) : (
+            <>
+              <strong style={{ color: '#fff', textShadow: '0 1px 2px #000' }}>🗺️ Mapa Explorável (POC)</strong>
+              {(Object.keys(THEMES) as ThemeKey[]).map((tk) => (
+                <button key={tk} onClick={() => { setThemeKey(tk); regenerate(); }}
+                  style={{ padding: '4px 10px', borderRadius: 6, border: tk === themeKey ? '2px solid #fbbf24' : '1px solid rgba(255,255,255,0.4)', background: tk === themeKey ? 'rgba(251,191,36,0.3)' : 'rgba(0,0,0,0.45)', color: '#fff', cursor: 'pointer', fontSize: '0.75rem' }}>
+                  {THEMES[tk].label}
+                </button>
+              ))}
+              <button onClick={regenerate} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #4ade80', background: 'rgba(74,222,128,0.25)', color: '#fff', cursor: 'pointer', fontSize: '0.75rem' }}>🎲 Regenerar</button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowPetTutorial(true)}
+            style={{ marginLeft: onExit ? 'auto' : 'auto', padding: '4px 10px', borderRadius: 6, border: '1px solid rgba(52,211,153,0.65)', background: 'rgba(16,185,129,0.22)', color: '#6ee7b7', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 700 }}
+          >
+            🐾 Como Domar Pets
+          </button>
+          {onExit && <button onClick={onExit} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #f87171', background: 'rgba(248,113,113,0.25)', color: '#fff', cursor: 'pointer', fontSize: '0.75rem' }}>✖ Sair</button>}
+        </div>
       <div style={{ padding: '6px 10px', color: '#fff', background: 'rgba(0,0,0,0.5)', fontSize: '0.78rem', zIndex: 5, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
           {Array.from({ length: maxHearts }).map((_, i) => {

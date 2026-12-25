@@ -355,9 +355,7 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
       // Rancho já desbloqueado → a Licença do Rancho não fica mais disponível para compra.
       (ranchUnlocked && isRanchLicense(i));
 
-    const loaded: StoreItem[] = rawItems.filter((i: any) => (showHiddenItems ? true : !isHiddenFromStore(i)));
-    setItems(loaded);
-
+    let ownsRanchLicense = false;
     if (userData.uid) {
       const { data: myItemsSnap } = await supabase.from('user_items').select('*').eq('student_id', userData.uid);
       let count = 0;
@@ -368,6 +366,9 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
       (myItemsSnap || []).forEach(doc => {
         const d = doc.data as any;
         if (!d.forSale && !d.isDropped && doc.student_id !== 'dropped' && doc.student_id !== DROPPED_STUDENT_ID) {
+          if (isRanchLicense(d) || d.gameEffect === 'ranch_license') {
+            ownsRanchLicense = true;
+          }
           if (doc.equipped) {
             equippedItemsForStats.push(d);
           }
@@ -395,6 +396,14 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
       setGiftWrapItemIds(wrapIds);
       setTotalEquippedStats(calculateTotalStats(equippedItemsForStats, userData?.distributedStats));
     }
+
+    const loaded: StoreItem[] = rawItems.filter((i: any) => {
+      if (showHiddenItems) return true;
+      if (isHiddenFromStore(i)) return false;
+      if (ownsRanchLicense && isRanchLicense(i)) return false;
+      return true;
+    });
+    setItems(loaded);
 
     let userQuery = supabase.from('users').select('*').eq('role', 'student');
     if (tenantId) {
@@ -647,9 +656,18 @@ gameEffect: item.gameEffect || 'none',
 
     const isStaff = userData.role !== 'student' && !userData.studentViewActive;
     const method = paymentMethod || economyType;
-    let quantityToBuy = isStackableItemType(item.type) ? (quantities[item.id] || 1) : 1;
+    let quantityToBuy = (isStackableItemType(item.type) && !isRanchLicense(item)) ? (quantities[item.id] || 1) : 1;
     let wasCapped = false;
     let autoUseSpaceBuff = false;
+
+    if (isRanchLicense(item) && !isGift) {
+      const alreadyOwned = ranchUnlocked || (myConsumableQuantities[item.id] || 0) > 0;
+      if (alreadyOwned) {
+        showToast('Você já possui a Licença do Rancho (limite de 1 por jogador)!', 'error');
+        return;
+      }
+      quantityToBuy = 1;
+    }
     
     if (!isStaff) {
       const currentRank = getRankForXp(userData.xp || 0, (userData as any).classId);
@@ -1093,9 +1111,13 @@ gameEffect: item.gameEffect || 'none',
     } else if (officialCategoryTab === 'defense') {
       result = result.filter(i => i.type === 'equippable' && i.itemCategory === 'defense');
     } else if (officialCategoryTab === 'other') {
-      result = result.filter(i => i.type === 'equippable' && i.itemCategory !== 'attack' && i.itemCategory !== 'defense');
+      result = result.filter(i =>
+        (i.type === 'equippable' && i.itemCategory !== 'attack' && i.itemCategory !== 'defense') ||
+        i.type === 'other' ||
+        (!ranchUnlocked && !isStaffUser && i.gameEffect === 'ranch_license')
+      );
     } else if (officialCategoryTab === 'ranch') {
-      result = result.filter(i => i.type === 'ranch' || i.gameEffect === 'ranch_license');
+      result = result.filter(i => i.type === 'ranch' || i.gameEffect === 'ranch_license' || i.gameEffect === 'pet_feed');
     }
 
     if (filterType !== 'all') result = result.filter(i => i.type === filterType);
@@ -1437,7 +1459,7 @@ gameEffect: item.gameEffect || 'none',
                 >
                   <Package size={14} /> <span className="category-tab-text">Outros</span>
                 </button>
-                {ranchUnlocked && (
+                {(ranchUnlocked || isStaffUser) && (
                   <button
                     onClick={() => setOfficialCategoryTab('ranch')}
                     title="Itens do Rancho"
@@ -1462,7 +1484,7 @@ gameEffect: item.gameEffect || 'none',
           <div className={viewMode === 'list' ? 'store-grid-list' : ''} style={getGridStyle()}>
           {processedItems.map(item => {
             const isStaff = userData.role !== 'student' && !userData.studentViewActive;
-            const itemQty = item.type === 'consumable' ? (quantities[item.id] || 1) : 1;
+            const itemQty = (item.type === 'consumable' && !isRanchLicense(item)) ? (quantities[item.id] || 1) : 1;
             const discountMultiplier = Math.max(0.4, 1 - (totalEquippedStats.persuasion / 100) - (bankTier?.storeDiscountRate || 0));
             const totalCost = Math.floor(item.cost * discountMultiplier) * itemQty;
             const ratio = economyType === 'xp' ? (economySettings?.coinToXPRatio || 10) : 1;
@@ -1521,7 +1543,7 @@ gameEffect: item.gameEffect || 'none',
                       <Eye size={12} />
                     </button>
                   )}
-                  {item.type === 'consumable' && (
+                  {item.type === 'consumable' && !isRanchLicense(item) && (
                     <div style={{
                       position: 'absolute',
                       bottom: '4px',

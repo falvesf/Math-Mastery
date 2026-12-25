@@ -87,7 +87,8 @@ Seu papel é tirar dúvidas de alunos, professores, coordenadores e administrado
 - Falas (Companion Tips): Cadastro de falas introdutórias, dicas e frases de combate dos personagens/companheiros.
 - Patentes: Configuração dos níveis de patente, XP necessário, limites de atributos e desbloqueios.
 - Premiação / Gala: Gestão dos melhores do ano, pódio e apresentação em telão (/gala) com exportação.
-- Entidades (3D) / Cenários: Gerenciamento de modelos .glb, posições, escalas, animações, ataques de monstros e cenários 3D.
+- Entidades (3D) / Cenários: Gerenciamento de modelos .glb, posições, escalas, animações, ataques de monstros e cenários 3D. Na guia exclusiva **Pets**, o admin cadastra e edita os **animais domesticáveis** (como Porco, Ovelha — separados dos monstros!), seus sons, falas, rações favoritas, além de acompanhar itens do rancho e pets dos alunos.
+- Pets & Rancho (Passo a Passo para Domar): 1) Comprar e usar a **Licença do Rancho** na Loja Oficial; 2) Instalar no Rancho (**Meu Perfil → Meu Rancho**) os 3 itens básicos: **Cocho de Comida (food_trough)**, **Bebedouro (water_trough)** e **Palha (hay)**; 3) Comprar a **Ração favorita (pet_feed)** na Loja (guia Rancho); 4) No cenário 3D, aproximar-se do animal com balão **💭** e dar a ração (45% de chance de aceitar e começar a seguir); 5) Conduzir o animal até o **círculo amarelo** no mapa para enviá-lo ao Rancho, onde o jogador cuida das barras (fome, sede, interação) e equipa como Companheiro (equipado, as barras não caem).
 - Solicitações: Aprovação ou recusa de cadastros pendentes de alunos e professores.
 - Guias Favoritas: As abas do Painel Master ficam em ordem alfabética, e cada usuário pode favoritar (estrela) as guias mais usadas para fixá-las no início (salvo nas preferências do usuário).
 

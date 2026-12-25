@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '../lib/supabase';
-import { Plus, Trash2, Edit2, Save, X, Box, Globe, Building2, Swords, Package, Coins, Check, Image as ImageIcon, Key } from 'lucide-react';
+import { Plus, Trash2, Edit2, Save, X, Box, Globe, Building2, Swords, Package, Coins, Check, Image as ImageIcon, Key, FlaskConical } from 'lucide-react';
 import { useDialog } from '../contexts/DialogContext';
 import { useTenant } from '../contexts/TenantContext';
+import { useAuth } from '../contexts/AuthContext';
+import CustomModelViewer from './CustomModelViewer';
 import DirectUploadButton from './DirectUploadButton';
 import ImageGalleryModal from './ImageGalleryModal';
 import AudioBankPicker from './AudioBankPicker';
@@ -100,19 +102,20 @@ const SCENE_THEMES: { value: string; label: string }[] = [
   { value: 'end', label: '🌌 O Fim (apocalíptico)' },
 ];
 
-export default function Admin3DModelsManager() {
-  const { showAlert, showConfirm } = useDialog();
+export default function Admin3DModelsManager({ mode = 'models' }: { mode?: 'models' | 'animalsOnly' } = {}) {
+  const { showAlert, showConfirm, showToast } = useDialog();
   const { tenantId, isSuperAdmin } = useTenant();
+  const { userData, updateUserDataLocally } = useAuth();
   const [models, setModels] = useState<Model3D[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<ModelCategory>('skin');
+  const [activeTab, setActiveTab] = useState<ModelCategory>(mode === 'animalsOnly' ? 'animal' : 'skin');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
-  const [category, setCategory] = useState<ModelCategory>('skin');
+  const [category, setCategory] = useState<ModelCategory>(mode === 'animalsOnly' ? 'animal' : 'skin');
   const [rarity, setRarity] = useState<string>('common');
   const [openUrl, setOpenUrl] = useState('');
   const [slotCount, setSlotCount] = useState(4);
@@ -569,6 +572,75 @@ export default function Admin3DModelsManager() {
     }
   };
 
+  const handleTestAnimalInMyRanch = async (model: Model3D) => {
+    if (!userData?.uid) return;
+    try {
+      // 1. Garante que o rancho do admin esteja desbloqueado
+      if (!userData.ranchUnlocked) {
+        await supabase.from('users').update({ ranch_unlocked: true }).eq('id', userData.uid);
+        updateUserDataLocally({ ranchUnlocked: true });
+      }
+      // 2. Garante os 3 itens básicos do rancho para poder cuidar do pet
+      const { data: existingRanch } = await supabase
+        .from('ranch_items')
+        .select('kind')
+        .eq('student_id', userData.uid);
+      const existingKinds = new Set(((existingRanch as any[]) || []).map(r => String(r.kind)));
+      const basics = [
+        { kind: 'food_trough', name: 'Cocho de Comida' },
+        { kind: 'water_trough', name: 'Cocho de Água' },
+        { kind: 'hay', name: 'Palha' },
+      ];
+      for (const b of basics) {
+        if (!existingKinds.has(b.kind)) {
+          await supabase.from('ranch_items').insert({
+            student_id: userData.uid,
+            tenant_id: tenantId || null,
+            kind: b.kind,
+            name: b.name,
+          });
+        }
+      }
+      // 3. Insere o pet diretamente no rancho do administrador
+      const st = model.config?.stats || {};
+      const stats = {
+        hp: Math.round(Number(st.hp) || 100),
+        attack: Math.round(Number(st.attack) || 12),
+        defense: Math.round(Number(st.defense) || 6),
+        evasion: Math.round(Number(st.evasion) || 5),
+        critChance: Math.round(Number(st.critChance) || 5),
+        speed: Number(model.config?.moveSpeed) || 1,
+        attackSpeed: 1,
+      };
+      const { error: petErr } = await supabase.from('pets').insert({
+        student_id: userData.uid,
+        tenant_id: tenantId || null,
+        animal_model_id: model.id,
+        species_name: model.name,
+        name: model.name,
+        level: 1,
+        xp: 0,
+        relationship: 2,
+        hunger: 100,
+        thirst: 100,
+        interaction: 100,
+        training: 0,
+        state: 'ranch',
+        equipped: false,
+        stats,
+        history: [{ at: new Date().toISOString(), type: 'record', text: `Adicionado ao rancho para teste do administrador (${model.name}).` }],
+      });
+      if (petErr) {
+        showToast(`Erro ao adicionar pet de teste: ${petErr.message}`, 'error');
+        return;
+      }
+      window.dispatchEvent(new CustomEvent('pets-changed'));
+      showToast(`🐾 "${model.name}" adicionado ao seu Rancho! Acesse Meu Perfil → Meu Rancho para testar.`, 'success');
+    } catch (e: any) {
+      showToast(`Erro ao testar pet: ${e?.message || 'falha inesperada'}`, 'error');
+    }
+  };
+
   const handleActivateKey = async (model: Model3D) => {
     if (model._isGlobal && !isSuperAdmin) {
       showAlert('Modelos globais só podem ser editados pelo superadmin.');
@@ -624,43 +696,49 @@ export default function Admin3DModelsManager() {
   };
 
   return (
-    <div style={{ background: 'var(--bg-card)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--border-color)', marginTop: '2rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+    <div style={{ background: 'var(--bg-card)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--border-color)', marginTop: mode === 'animalsOnly' ? '0' : '2rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '0.75rem' }}>
         <div>
           <h3 style={{ fontSize: '1.25rem', fontWeight: 'bold', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Box size={20} color="var(--accent-primary)" /> Moldes 3D Customizados
+            <Box size={20} color="var(--accent-primary)" /> {mode === 'animalsOnly' ? 'Animais Domesticáveis (3D, Som, Falas & Rações)' : 'Moldes 3D Customizados'}
           </h3>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Cadastre moldes (.glb) para skins, baús de recompensa e moedas de batalha. Moldes globais (🌐) são somente leitura.</p>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+            {mode === 'animalsOnly'
+              ? 'Cadastre e edite os animais que vagam pelos cenários (ex: Porco, Ovelha), com som, falas, rações favoritas e drops.'
+              : 'Cadastre moldes (.glb) para skins, baús de recompensa e moedas de batalha. Moldes globais (🌐) são somente leitura.'}
+          </p>
         </div>
         <button onClick={() => handleOpenModal()} className="btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Plus size={18} /> Novo Molde
+          <Plus size={18} /> {mode === 'animalsOnly' ? 'Novo Animal' : 'Novo Molde'}
         </button>
       </div>
 
-      {/* Tabs de categoria */}
-      <div style={{ display: 'flex', gap: '1rem', borderBottom: '1px solid var(--border-glass)', paddingBottom: '0.75rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
-        {(Object.keys(CATEGORY_LABELS) as ModelCategory[]).map(cat => {
-          const color = CATEGORY_COLORS[cat];
-          return (
-            <button
-              key={cat}
-              onClick={() => { setActiveTab(cat); setCategory(cat); }}
-              style={{
-                background: 'none', border: 'none', cursor: 'pointer',
-                padding: '0.5rem 1.25rem', borderRadius: '8px',
-                color: activeTab === cat ? color : 'var(--text-secondary)',
-                backgroundColor: activeTab === cat ? `${color}1a` : 'transparent',
-                fontWeight: activeTab === cat ? 'bold' : 'normal',
-                display: 'flex', alignItems: 'center', gap: '0.5rem',
-                transition: 'all 0.2s'
-              }}
-            >
-              {cat === 'skin' ? <Swords size={16} /> : cat === 'chest' ? <Package size={16} /> : cat === 'coin' ? <Coins size={16} /> : cat === 'key' ? <Key size={16} /> : <Box size={16} />}
-              {CATEGORY_LABELS[cat]}
-            </button>
-          );
-        })}
-      </div>
+      {/* Tabs de categoria (ocultas no modo exclusivo de Animais/Pets; "animal" fica apenas na guia Pets) */}
+      {mode !== 'animalsOnly' && (
+        <div style={{ display: 'flex', gap: '1rem', borderBottom: '1px solid var(--border-glass)', paddingBottom: '0.75rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
+          {(Object.keys(CATEGORY_LABELS) as ModelCategory[]).filter(cat => cat !== 'animal').map(cat => {
+            const color = CATEGORY_COLORS[cat];
+            return (
+              <button
+                key={cat}
+                onClick={() => { setActiveTab(cat); setCategory(cat); }}
+                style={{
+                  background: 'none', border: 'none', cursor: 'pointer',
+                  padding: '0.5rem 1.25rem', borderRadius: '8px',
+                  color: activeTab === cat ? color : 'var(--text-secondary)',
+                  backgroundColor: activeTab === cat ? `${color}1a` : 'transparent',
+                  fontWeight: activeTab === cat ? 'bold' : 'normal',
+                  display: 'flex', alignItems: 'center', gap: '0.5rem',
+                  transition: 'all 0.2s'
+                }}
+              >
+                {cat === 'skin' ? <Swords size={16} /> : cat === 'chest' ? <Package size={16} /> : cat === 'coin' ? <Coins size={16} /> : cat === 'key' ? <Key size={16} /> : <Box size={16} />}
+                {CATEGORY_LABELS[cat]}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {isModalOpen ? (
         <div style={{ background: 'var(--bg-main)', borderRadius: '12px', overflow: 'hidden', border: '1px solid var(--border-color)', marginTop: '1rem' }}>
@@ -1177,8 +1255,12 @@ export default function Admin3DModelsManager() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '1rem' }}>
               {filteredModels.map(model => (
                 <div key={model.id} style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '1rem', background: 'rgba(255, 255, 255, 0.05)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                  <div style={{ width: '48px', height: '48px', borderRadius: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    {renderIcon(model.category || 'skin')}
+                  <div style={{ width: model.category === 'animal' ? '58px' : '48px', height: model.category === 'animal' ? '58px' : '48px', borderRadius: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-glass)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+                    {model.category === 'animal' && model.url && /\.(glb|gltf)/i.test(model.url) ? (
+                      <CustomModelViewer modelUrl={model.url} size={56} animation="idle" interactive={false} />
+                    ) : (
+                      renderIcon(model.category || 'skin')
+                    )}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <h4 style={{ fontWeight: 'bold', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', margin: '0 0 0.25rem 0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -1234,6 +1316,16 @@ export default function Admin3DModelsManager() {
                     {model.category === 'key' && !model.is_active && (
                       <button onClick={() => handleActivateKey(model)} disabled={model._isGlobal && !isSuperAdmin} title="Definir como chave padrão" style={{ padding: '0.5rem', color: '#eab308', background: 'rgba(234, 179, 8, 0.15)', borderRadius: '8px', cursor: model._isGlobal && !isSuperAdmin ? 'not-allowed' : 'pointer', border: 'none', opacity: model._isGlobal && !isSuperAdmin ? 0.4 : 1 }}>
                         <Check size={16} />
+                      </button>
+                    )}
+                    {mode === 'animalsOnly' && model.category === 'animal' && (
+                      <button
+                        type="button"
+                        onClick={() => handleTestAnimalInMyRanch(model)}
+                        title="Testar este pet direto no meu Rancho (sem precisar domar)"
+                        style={{ padding: '0.5rem 0.65rem', color: '#34d399', background: 'rgba(16, 185, 129, 0.14)', border: '1px solid rgba(16, 185, 129, 0.35)', borderRadius: '8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', fontWeight: 700 }}
+                      >
+                        <FlaskConical size={14} /> Testar
                       </button>
                     )}
                     <button onClick={() => handleOpenModal(model)} disabled={model._isGlobal && !isSuperAdmin} style={{ padding: '0.5rem', color: '#60a5fa', background: 'rgba(59, 130, 246, 0.1)', borderRadius: '8px', cursor: model._isGlobal && !isSuperAdmin ? 'not-allowed' : 'pointer', border: 'none', opacity: model._isGlobal && !isSuperAdmin ? 0.4 : 1 }}>

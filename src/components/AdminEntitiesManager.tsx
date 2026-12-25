@@ -4,6 +4,7 @@ import { User, Swords, Dog, Settings, Trash2, Edit2, Plus, Shield, Zap } from 'l
 import AvatarCustomizationModal from './AvatarCustomizationModal';
 import AdminPresetSkinsManager from './AdminPresetSkinsManager';
 import Admin3DModelsManager from './Admin3DModelsManager';
+import AdminPetsManager from './AdminPetsManager';
 import MonsterThumb from './MonsterThumb';
 import { supabase } from '../lib/supabase';
 import { useTenant } from '../contexts/TenantContext';
@@ -147,7 +148,7 @@ export default function AdminEntitiesManager() {
   return (
     <div>
       {/* Sticky Header Area */}
-      <div style={{ position: 'sticky', top: '-2rem', zIndex: 40, background: 'var(--bg-card)', padding: '1rem 2rem', margin: '-2rem -2rem 1rem -2rem', backdropFilter: 'blur(10px)', borderTopLeftRadius: '16px', borderTopRightRadius: '16px', borderBottom: '1px solid var(--border-glass)' }}>
+      <div style={{ position: 'sticky', top: '-2rem', zIndex: 40, background: 'var(--bg-dark, #0f172a)', padding: '1rem 2rem', margin: '-2rem -2rem 1rem -2rem', backdropFilter: 'blur(12px)', borderTopLeftRadius: '16px', borderTopRightRadius: '16px', borderBottom: '1px solid var(--border-glass)' }}>
         <h2 style={{ marginBottom: '1.5rem', color: 'var(--text-primary)' }}>Gerenciar Entidades 3D</h2>
 
         {/* Tabs */}
@@ -429,11 +430,7 @@ export default function AdminEntitiesManager() {
         )}
 
         {activeTab === 'pets' && (
-          <div style={{ textAlign: 'center', padding: '4rem 0', opacity: 0.7 }}>
-            <Dog size={64} style={{ marginBottom: '1rem', color: 'var(--gold-primary)' }} />
-            <h3 style={{ marginBottom: '0.5rem' }}>Sistema de Pets em Breve</h3>
-            <p style={{ color: 'var(--text-secondary)' }}>Esta funcionalidade está em desenvolvimento e estará disponível em atualizações futuras.</p>
-          </div>
+          <AdminPetsManager onGoToMonsters={() => setActiveTab('monsters')} />
         )}
 
         {activeTab === 'skins' && (
