@@ -36,6 +36,18 @@ import {
   getMarketSnapshot,
   getNextBankTier,
   type CryptoMarketSnapshot,
+  evaluateBankCardEligibility,
+  issueBankCard,
+  payCreditInvoice,
+  getCreditLimitForTier,
+  getCardUsedCredit,
+  getCardMonthSummary,
+  getCardBillingStatus,
+  getCardOverdueInfo,
+  CARD_BILLING_CYCLES,
+  CARD_MIN_BANK_TOTAL,
+  CARD_MIN_MOVEMENTS,
+  saveBankAccount,
   hashBankPin,
   investInFund,
   isCryptoUnlockedForTier,
@@ -48,6 +60,7 @@ import {
   type CryptoCandle,
   type MarketFundSnapshot,
 } from '../lib/bank';
+import { sendMailboxMessage } from '../lib/mailbox';
 
 interface StudentBankViewProps {
   userData: UserData;
@@ -166,7 +179,10 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
   const [pinError, setPinError] = useState('');
 
   // Banking UI states
-  const [subTab, setSubTab] = useState<'overview' | 'invest' | 'crypto' | 'statement'>('overview');
+  const [subTab, setSubTab] = useState<'overview' | 'invest' | 'crypto' | 'card' | 'statement'>('overview');
+  const [cardPinInput, setCardPinInput] = useState('');
+  const [cardDueDay, setCardDueDay] = useState<number>(12);
+  const [revealCardDetails, setRevealCardDetails] = useState(false);
   const [hideBalances, setHideBalances] = useState(false);
   const [depositAmt, setDepositAmt] = useState('');
   const [withdrawAmt, setWithdrawAmt] = useState('');
@@ -230,6 +246,62 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
   const currentTier = useMemo(() => getBankTierByTotal(totalBankPatrimony), [totalBankPatrimony]);
   const nextTier = useMemo(() => getNextBankTier(currentTier.id), [currentTier.id]);
   const cryptoUnlocked = isCryptoUnlockedForTier(currentTier);
+
+  // Envia oferta de Cartão para o Correio do aluno quando ele atingir os requisitos pela primeira vez
+  useEffect(() => {
+    if (!account || !tenantId || !userData?.uid) return;
+    if (account.card || account.cardOfferSent) return;
+    const elig = evaluateBankCardEligibility(account, userData.xp || 0, userData.classId);
+    if (!elig.eligible) return;
+
+    const updated = { ...account, cardOfferSent: true };
+    setAccount(updated);
+    saveBankAccount(updated).catch(() => {});
+    sendMailboxMessage({
+      tenantId,
+      senderType: 'bank',
+      senderName: 'Banco Central Math Mastery',
+      targetType: 'user',
+      targetValue: userData.uid,
+      dedupeKey: `bank_card_offer_${userData.uid}`,
+      title: '💳 Seu Cartão Math Mastery está disponível!',
+      body: `Parabéns! Pela sua boa movimentação e reserva no Banco (${totalBankPatrimony.toLocaleString('pt-BR')} moedas), você já pode emitir seu Cartão de Débito e Crédito (${currentTier.cardTitle}) com validade de 6 meses!\n\nAcesse a aba Banco → Meu Cartão & Faturas para definir a senha do seu cartão e começar a comprar na Loja e no Bazar no Débito ou Crédito parcelado!`,
+    }).catch(() => {});
+  }, [account, tenantId, userData?.uid, userData?.xp, userData?.classId, totalBankPatrimony, currentTier.cardTitle]);
+
+  // Avisa no Correio quando a fatura do cartão fechar e informa a melhor data de pagamento/compra
+  useEffect(() => {
+    if (!account?.card || !tenantId || !userData?.uid) return;
+    const summary = getCardMonthSummary(account.card);
+    if (summary.openAmount <= 0) return;
+    const billing = getCardBillingStatus(account.card);
+    if (!billing.isClosed) return;
+
+    sendMailboxMessage({
+      tenantId,
+      senderType: 'bank',
+      senderName: 'Banco Central Math Mastery',
+      targetType: 'user',
+      targetValue: userData.uid,
+      dedupeKey: `bank_invoice_closed_${userData.uid}_${summary.month}`,
+      title: `📄 Fatura do Cartão Fechada (${summary.month})`,
+      body: `Sua fatura do cartão referente a ${summary.month} fechou no valor de ${summary.openAmount.toLocaleString('pt-BR')} moedas.\n\n• Vencimento ideal para pagamento: até o dia ${String(billing.dueDay).padStart(2, '0')}\n• Melhor data de compra: a partir do dia ${String(billing.bestPurchaseDay).padStart(2, '0')} (compras após o fechamento entram só na fatura do próximo mês!)\n\nAcesse Banco → Meu Cartão & Faturas para realizar o pagamento.`,
+    }).catch(() => {});
+
+    const overdue = getCardOverdueInfo(account.card);
+    if (overdue.isCreditBlocked) {
+      sendMailboxMessage({
+        tenantId,
+        senderType: 'bank',
+        senderName: 'Banco Central Math Mastery',
+        targetType: 'user',
+        targetValue: userData.uid,
+        dedupeKey: `bank_invoice_overdue_${userData.uid}_${summary.month}`,
+        title: `⚠️ Fatura Vencida — Crédito Bloqueado (${summary.month})`,
+        body: `Identificamos que a sua fatura venceu no dia ${String(billing.dueDay).padStart(2, '0')} e ainda está em aberto.\n\n• Valor vencido: ${overdue.overdueAmount.toLocaleString('pt-BR')} moedas\n• Multa por atraso (+5%): +${overdue.lateFee.toLocaleString('pt-BR')} moedas\n• Total para quitação: ${(overdue.overdueAmount + overdue.lateFee).toLocaleString('pt-BR')} moedas\n\nEnquanto a fatura não for paga, novas compras no Crédito ficam bloqueadas (o Débito continua funcionando normalmente). Acesse Banco → Meu Cartão & Faturas para regularizar.`,
+      }).catch(() => {});
+    }
+  }, [account?.card, tenantId, userData?.uid]);
 
   const handleBuyCrypto = async () => {
     const val = Number(cryptoBuyCoins);
@@ -657,6 +729,7 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
           { key: 'overview', label: 'Conta & Operações', icon: <Landmark size={16} /> },
           { key: 'invest', label: `Investimentos (${account.investments.length})`, icon: <TrendingUp size={16} /> },
           { key: 'crypto', label: cryptoUnlocked ? 'Cripto MathCoin (MTC)' : 'Cripto (Conta Prime+)', icon: cryptoUnlocked ? <Cpu size={16} /> : <Lock size={16} /> },
+          { key: 'card', label: 'Meu Cartão & Faturas', icon: <CreditCard size={16} /> },
           { key: 'statement', label: 'Extrato Bancário', icon: <History size={16} /> },
         ].map(t => (
           <button
@@ -1188,6 +1261,240 @@ export default function StudentBankView({ userData, tenantId, onWalletUpdated }:
           )}
         </div>
       )}
+
+      {/* ABA 4: MEU CARTÃO & FATURAS */}
+      {subTab === 'card' && (() => {
+        const isStaff = userData.role !== 'student' && !userData.studentViewActive;
+        const elig = evaluateBankCardEligibility(account, userData.xp || 0, userData.classId);
+        const card = account.card;
+        const isExpired = card ? new Date(card.expiresAt).getTime() <= Date.now() : false;
+        const creditLimit = getCreditLimitForTier(currentTier.id);
+        const usedCredit = getCardUsedCredit(card);
+        const availCredit = Math.max(0, creditLimit - usedCredit);
+        const monthSummary = getCardMonthSummary(card);
+        const futureInsts = (card?.installments || []).filter(i => !i.paid && i.dueMonth > monthSummary.month);
+
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {!card || isExpired ? (
+              <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                <h3 style={{ margin: 0, fontSize: '1.1rem', color: currentTier.accentColor }}>
+                  💳 {isExpired ? 'Renovar Cartão Expirado' : 'Solicitar Cartão de Débito & Crédito'}
+                </h3>
+                <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+                  Com o cartão físico na sua mochila, você compra na Loja ou Bazar no <strong>Débito</strong> (direto do saldo do banco) ou no <strong>Crédito</strong> (até 3x sem juros ou 12x com juros) com validade de 6 meses.
+                </p>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', padding: '0.8rem', borderRadius: '10px', background: 'rgba(0,0,0,0.22)', border: '1px solid var(--border-glass)', fontSize: '0.84rem' }}>
+                  <div style={{ color: elig.bankUnlocked ? '#4ade80' : '#f87171' }}>
+                    {elig.bankUnlocked ? '✓' : '✕'} Acesso ao Banco (Patente Bronze I+)
+                  </div>
+                  <div style={{ color: elig.totalInBank >= CARD_MIN_BANK_TOTAL ? '#4ade80' : '#fbbf24' }}>
+                    {elig.totalInBank >= CARD_MIN_BANK_TOTAL ? '✓' : '•'} Reserva no Banco: {elig.totalInBank.toLocaleString('pt-BR')} / {CARD_MIN_BANK_TOTAL.toLocaleString('pt-BR')} moedas
+                  </div>
+                  <div style={{ color: elig.movements >= CARD_MIN_MOVEMENTS ? '#4ade80' : '#fbbf24' }}>
+                    {elig.movements >= CARD_MIN_MOVEMENTS ? '✓' : '•'} Movimentações bancárias: {elig.movements} / {CARD_MIN_MOVEMENTS}
+                  </div>
+                </div>
+
+                {(elig.eligible || isStaff) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+                        Escolha a data de vencimento / fechamento da fatura:
+                      </label>
+                      <select
+                        value={cardDueDay}
+                        onChange={e => setCardDueDay(Number(e.target.value))}
+                        style={{ maxWidth: '420px', width: '100%', padding: '0.55rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'var(--bg-dark)', color: 'var(--text-primary)', fontSize: '0.84rem' }}
+                      >
+                        {CARD_BILLING_CYCLES.map(c => (
+                          <option key={c.dueDay} value={c.dueDay}>{c.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        type="password"
+                        maxLength={6}
+                        value={cardPinInput}
+                        onChange={e => setCardPinInput(e.target.value.replace(/\D/g, ''))}
+                        placeholder="Senha do cartão (4 a 6 dígitos)"
+                        style={{ width: '230px', padding: '0.6rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'var(--bg-dark)', color: 'var(--text-primary)' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          setToast(null);
+                          try {
+                            const res = await issueBankCard(
+                              userData.uid,
+                              tenantId,
+                              userData.characterName || userData.name || 'Titular',
+                              cardPinInput,
+                              userData.xp || 0,
+                              userData.classId,
+                              isStaff,
+                              cardDueDay
+                            );
+                            if (res.ok && res.account) {
+                              setAccount(res.account);
+                              setCardPinInput('');
+                              setToast({ type: 'ok', text: res.message });
+                            } else {
+                              setToast({ type: 'err', text: res.message });
+                            }
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="login-btn"
+                        style={{ padding: '0.6rem 1.15rem', background: 'var(--gold-primary)', color: 'var(--text-on-gold, #000)', border: 'none', fontWeight: 800 }}
+                      >
+                        {busy ? 'Emitindo...' : 'Emitir Cartão (6 meses)'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1rem' }}>
+                <div
+                  style={{
+                    background: currentTier.gradient,
+                    border: `2px solid ${currentTier.borderColor}`,
+                    borderRadius: '16px',
+                    padding: '1.35rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '1rem',
+                    boxShadow: '0 12px 28px rgba(0,0,0,0.45)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.06em', color: currentTier.accentColor }}>
+                      {currentTier.cardTitle}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRevealCardDetails(v => !v)}
+                      className="login-btn"
+                      style={{ padding: '0.28rem 0.6rem', fontSize: '0.74rem', background: 'rgba(0,0,0,0.35)', color: '#e2e8f0', border: '1px solid rgba(255,255,255,0.2)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                    >
+                      {revealCardDetails ? <EyeOff size={13} /> : <Eye size={13} />}
+                      {revealCardDetails ? 'Ocultar dados' : 'Ver dados'}
+                    </button>
+                  </div>
+
+                  <div style={{ fontFamily: 'monospace', fontSize: '1.22rem', fontWeight: 800, letterSpacing: '0.12em', color: '#f8fafc' }}>
+                    {revealCardDetails
+                      ? card.cardNumber.replace(/(\d{4})(?=\d)/g, '$1 ')
+                      : `•••• •••• •••• ${card.cardNumber.slice(-4)}`}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', fontSize: '0.8rem', color: '#e2e8f0' }}>
+                    <div>
+                      <div style={{ fontSize: '0.65rem', color: currentTier.labelColor }}>TITULAR</div>
+                      <div style={{ fontWeight: 700 }}>{card.holderName.toUpperCase()}</div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '0.65rem', color: currentTier.labelColor }}>VALIDADE</div>
+                      <div style={{ fontWeight: 700, fontFamily: 'monospace' }}>{card.expiryLabel}</div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '0.65rem', color: currentTier.labelColor }}>CVC</div>
+                      <div style={{ fontWeight: 700, fontFamily: 'monospace' }}>{revealCardDetails ? card.cvc : '•••'}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="glass-panel" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+                  <h4 style={{ margin: 0, color: '#fbbf24', fontSize: '1rem' }}>Limite de Crédito & Fatura</h4>
+                  {(() => {
+                    const billing = getCardBillingStatus(card);
+                    return (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 1rem', fontSize: '0.76rem', color: 'var(--text-secondary)', padding: '0.45rem 0.65rem', borderRadius: '8px', background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.22)' }}>
+                        <span>Fechamento: <strong style={{ color: '#e2e8f0' }}>dia {String(billing.closingDay).padStart(2, '0')}</strong></span>
+                        <span>Vencimento: <strong style={{ color: '#fbbf24' }}>dia {String(billing.dueDay).padStart(2, '0')}</strong></span>
+                        <span>Melhor dia de compra: <strong style={{ color: '#4ade80' }}>dia {String(billing.bestPurchaseDay).padStart(2, '0')}</strong></span>
+                        <span style={{ color: billing.isClosed ? '#fbbf24' : '#38bdf8', fontWeight: 700 }}>
+                          {billing.isClosed ? '• Fatura Fechada' : '• Fatura Aberta'}
+                        </span>
+                      </div>
+                    );
+                  })()}
+                  <div style={{ fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                    Disponível: <strong style={{ color: '#4ade80' }}>{availCredit.toLocaleString('pt-BR')}</strong> / {creditLimit.toLocaleString('pt-BR')} moedas
+                    <div style={{ height: '8px', borderRadius: '999px', background: 'rgba(255,255,255,0.1)', marginTop: '0.35rem', overflow: 'hidden' }}>
+                      <div style={{ width: `${Math.min(100, Math.round((usedCredit / Math.max(1, creditLimit)) * 100))}%`, height: '100%', background: usedCredit > creditLimit * 0.8 ? '#ef4444' : '#38bdf8' }} />
+                    </div>
+                  </div>
+
+                  <div style={{ padding: '0.75rem', borderRadius: '10px', background: 'rgba(0,0,0,0.24)', border: '1px solid var(--border-glass)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {(() => {
+                      const overdue = getCardOverdueInfo(card);
+                      const totalDueNow = monthSummary.openAmount + overdue.lateFee;
+                      return (
+                        <>
+                          <div>
+                            <div style={{ fontSize: '0.75rem', color: overdue.isCreditBlocked ? '#f87171' : 'var(--text-secondary)', fontWeight: overdue.isCreditBlocked ? 700 : 400 }}>
+                              {overdue.isCreditBlocked
+                                ? `⚠️ Fatura Vencida (${monthSummary.month}) • Crédito bloqueado (+5% multa: ${overdue.lateFee.toLocaleString('pt-BR')})`
+                                : `Fatura Atual (${monthSummary.month})`}
+                            </div>
+                            <div style={{ fontSize: '1.1rem', fontWeight: 800, color: overdue.isCreditBlocked ? '#f87171' : (totalDueNow > 0 ? '#fbbf24' : '#4ade80') }}>
+                              {totalDueNow.toLocaleString('pt-BR')} moedas
+                            </div>
+                          </div>
+                          {monthSummary.openAmount > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy || account.balance < totalDueNow}
+                              onClick={async () => {
+                                setBusy(true);
+                                setToast(null);
+                                try {
+                                  const res = await payCreditInvoice(userData.uid, tenantId, monthSummary.items.map(i => i.id));
+                                  if (res.ok && res.account) {
+                                    setAccount(res.account);
+                                    setToast({ type: 'ok', text: res.message });
+                                  } else {
+                                    setToast({ type: 'err', text: res.message });
+                                  }
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              className="login-btn"
+                              style={{ padding: '0.5rem 0.9rem', background: overdue.isCreditBlocked ? '#ef4444' : '#10b981', color: overdue.isCreditBlocked ? '#fff' : '#022c22', fontWeight: 800, border: 'none' }}
+                            >
+                              {overdue.isCreditBlocked ? 'Quitar Atraso' : 'Pagar Fatura'}
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  {(monthSummary.items.length > 0 || futureInsts.length > 0) && (
+                    <div style={{ maxHeight: '140px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                      {[...monthSummary.items, ...futureInsts].map(inst => (
+                        <div key={inst.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', padding: '0.35rem 0.55rem', borderRadius: '6px', background: 'rgba(255,255,255,0.04)', color: '#cbd5e1' }}>
+                          <span>{inst.dueMonth} • {inst.description} ({inst.installmentNumber}/{inst.totalInstallments})</span>
+                          <strong style={{ color: '#fbbf24' }}>{inst.amount.toLocaleString('pt-BR')}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ABA 3: EXTRATO BANCÁRIO */}
       {subTab === 'statement' && (

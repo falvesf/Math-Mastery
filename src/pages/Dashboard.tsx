@@ -26,8 +26,10 @@ import AvatarCustomizationModal from '../components/AvatarCustomizationModal';
 import RanchModal from '../components/RanchModal';
 import MonsterBestiaryModal from '../components/MonsterBestiaryModal';
 import { getProfileAvatarState, hasProfanity } from '../lib/avatarState';
-import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2, Landmark, Archive } from 'lucide-react';
+import { Edit3, MessageCircle, X, Box, Palette, Menu, Trash2, Landmark, Archive, Mail } from 'lucide-react';
 import { isBankUnlockedForStudent } from '../lib/bank';
+import MailboxModal from '../components/MailboxModal';
+import { fetchStudentMailboxMessages } from '../lib/mailbox';
 import { resolveClassEntry, resolveClassName, getClassBadgeStyle, type SimpleClassInfo } from '../lib/classResolution';
 import { loadStudentMemoryChests, needsTenantYearRollover, type YearMemoryChest } from '../lib/yearRollover';
 import StudentBankView from '../components/StudentBankView';
@@ -172,6 +174,20 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('quests');
   const [bazarUnseenCount, setBazarUnseenCount] = useState<number>(0);
+  const [isMailboxOpen, setIsMailboxOpen] = useState(false);
+  const [unreadMailboxCount, setUnreadMailboxCount] = useState(0);
+
+  const refreshMailboxUnread = () => {
+    if (!userData?.uid || !tenantId) return;
+    fetchStudentMailboxMessages(userData.uid, tenantId, userData.classId)
+      .then(msgs => setUnreadMailboxCount(msgs.filter(m => !m.readBy.includes(userData.uid)).length))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshMailboxUnread();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userData?.uid, tenantId, userData?.classId]);
 
   useEffect(() => {
     if (!userData?.uid) return;
@@ -3216,6 +3232,19 @@ export default function Dashboard() {
               </button>
             )}
             <button
+              onClick={() => setIsMailboxOpen(true)}
+              className="hover-brightness"
+              style={{ position: 'relative', background: 'transparent', border: 'none', color: 'var(--gold-primary)', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: '0.4rem' }}
+              title="Caixa de Mensagens & Correio"
+            >
+              <Mail size={22} />
+              {unreadMailboxCount > 0 && (
+                <span style={{ position: 'absolute', top: '0px', right: '0px', minWidth: '16px', height: '16px', borderRadius: '999px', background: '#ef4444', color: '#fff', fontSize: '0.65rem', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}>
+                  {unreadMailboxCount > 9 ? '9+' : unreadMailboxCount}
+                </span>
+              )}
+            </button>
+            <button
               onClick={async () => {
                 setIsSettingsModalOpen(true);
                 const { data } = await supabase.from('system_collections').select('*').eq('collection_name', 'themes');
@@ -4461,6 +4490,23 @@ export default function Dashboard() {
       />
 
       <AboutModal isOpen={showAboutModal} onClose={() => setShowAboutModal(false)} />
+
+      {userData?.uid && tenantId && (
+        <MailboxModal
+          isOpen={isMailboxOpen}
+          onClose={() => {
+            setIsMailboxOpen(false);
+            refreshMailboxUnread();
+          }}
+          userId={userData.uid}
+          tenantId={tenantId}
+          classId={userData.classId}
+          onRewardsClaimed={() => {
+            setInventoryRefresh(r => r + 1);
+            refreshMailboxUnread();
+          }}
+        />
+      )}
 
       {isBestiaryModalOpen && (
         <MonsterBestiaryModal

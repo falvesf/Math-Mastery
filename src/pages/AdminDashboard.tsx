@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { ShieldAlert, Users, BookOpen, Settings, LogOut, ArrowLeft, ArrowLeftRight, Plus, Star, X, GraduationCap, History, Trash2, Edit2, Medal, Swords, Save, Image as ImageIcon, Search, Store, RefreshCw, Box, Package, Play, UserCheck, Menu, CircleDollarSign, ChevronDown, MessageCircle, Gift, Filter, Eye, EyeOff, ShieldCheck, KeyRound, UserPlus, Copy, RefreshCcw, Volume2, Database, FileSpreadsheet, Map as MapIcon, Trophy, CalendarClock } from 'lucide-react';
+import { ShieldAlert, Users, BookOpen, Settings, LogOut, ArrowLeft, ArrowLeftRight, Plus, Star, X, GraduationCap, History, Trash2, Edit2, Medal, Swords, Save, Image as ImageIcon, Search, Store, RefreshCw, Box, Package, Play, UserCheck, Menu, CircleDollarSign, ChevronDown, MessageCircle, Gift, Filter, Eye, EyeOff, ShieldCheck, KeyRound, UserPlus, Copy, RefreshCcw, Volume2, Database, FileSpreadsheet, Map as MapIcon, Trophy, CalendarClock, Mail } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth, mapUserToClient, type UserData } from '../contexts/AuthContext';
 import { useTenant, type Tenant } from '../contexts/TenantContext';
@@ -16,6 +16,7 @@ import AdminRankManager from '../components/AdminRankManager';
 import AdminEntitiesManager from '../components/AdminEntitiesManager';
 import AdminScenarioManager from '../components/AdminScenarioManager';
 import AdminRolesManager from '../components/AdminRolesManager';
+import AdminMailboxSender from '../components/AdminMailboxSender';
 import { usePermissions, fetchRoles, fetchUserRoles, assignRoleToUser, removeRoleFromUser, getPanelRoleName, panelLabel, baseRolePanelLabel, STANDARD_ROLE_NAMES_SET, type RoleDef } from '../lib/permissions';
 import AdminSpeechesManager from '../components/AdminSpeechesManager';
 import AdminBanksHub from '../components/AdminBanksHub';
@@ -526,6 +527,7 @@ export default function AdminDashboard() {
     { key: 'rollover', label: 'Virada de Ano', icon: <CalendarClock size={17} />, check: canView('rollover', 'view') },
     { key: 'classes', label: 'Turmas', icon: <BookOpen size={17} />, check: canView('classes', 'view') },
     { key: 'speeches', label: 'Falas', icon: <MessageCircle size={17} />, check: canView('speeches', 'view') },
+    { key: 'mailbox', label: 'Correio', icon: <Mail size={17} />, check: canView('speeches', 'view') || canView('users', 'update') || userData?.role === 'teacher' || userData?.role === 'admin' || userData?.role === 'superadmin' },
   ];
   const canAccessGeneral = generalTabOptions.some(t => t.check);
   // Se o usuário tem acesso ao Gerenciamento de Usuários, ele é a primeira
@@ -549,7 +551,7 @@ export default function AdminDashboard() {
       return 'general';
     }
   });
-  const [generalTab, setGeneralTab] = useState<'users' | 'classes' | 'config' | 'banks' | 'ranks' | 'gala' | 'rollover' | 'roles' | 'tenants' | 'speeches' | 'gradebook'>(() => {
+  const [generalTab, setGeneralTab] = useState<'users' | 'classes' | 'config' | 'banks' | 'ranks' | 'gala' | 'rollover' | 'roles' | 'tenants' | 'speeches' | 'mailbox' | 'gradebook'>(() => {
     try {
       const saved = sessionStorage.getItem('admin_return_general_tab');
       if (saved) {
@@ -2794,6 +2796,21 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
         {activeTab === 'general' && generalTab === 'roles' && (canView('roles', 'view') || userData?.role === 'admin' || userData?.role === 'superadmin') && (
           <div style={{ animation: 'fadeIn 0.3s ease-out' }}>
             <AdminRolesManager />
+          </div>
+        )}
+
+        {/* Aba de Correio Geral / Caixa de Mensagens */}
+        {activeTab === 'general' && generalTab === 'mailbox' && tenantId && (
+          <div style={{ animation: 'fadeIn 0.3s ease-out' }}>
+            <AdminMailboxSender
+              tenantId={tenantId}
+              senderId={userData?.uid || ''}
+              senderName={userData?.name || 'Administração'}
+              senderRole={userData?.role || 'admin'}
+              classes={schoolClasses}
+              students={students}
+              storeItems={availableStoreItems}
+            />
           </div>
         )}
 

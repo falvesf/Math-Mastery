@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 // @ts-ignore
 import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
-import { ShoppingCart, Star, Coins, Store, Filter, Eye, X, ShieldAlert, Gift, Search, Edit3, Trash2, LayoutGrid, Grid, List as ListIcon, FlaskConical, Sword, Shield, Package, Sparkles, Swords } from 'lucide-react';
+import { ShoppingCart, Star, Coins, Store, Filter, Eye, X, ShieldAlert, Gift, Search, Edit3, Trash2, LayoutGrid, Grid, List as ListIcon, FlaskConical, Sword, Shield, Package, Sparkles, Swords, CreditCard } from 'lucide-react';
 import type { UserData } from '../contexts/AuthContext';
 import { isRanchUnlocked, isHiddenByRanchLock, isRanchLicense } from '../lib/ranch';
 import { computeMaxInventorySpace, applyInventorySpaceEffect, fetchUserInventorySpace } from '../lib/inventorySlots';
@@ -24,7 +24,7 @@ import SkinBuffIcon from './SkinBuffIcon';
 import ItemIcon from './ItemIcon';
 import ItemTooltip from './ItemTooltip';
 import { processExpiredSales, formatSaleRemaining, getUnseenBazarCount, markBazarAsSeen } from '../lib/bazar';
-import { creditBankCashback, getBankAccountTotalValue, getBankTierByTotal, isBankUnlockedForStudent, loadBankAccount, recordCryptoEconomySignal, type BankAccountTier } from '../lib/bank';
+import { creditBankCashback, getBankAccountTotalValue, getBankTierByTotal, isBankUnlockedForStudent, loadBankAccount, payWithBankCard, calculateCreditPlan, recordCryptoEconomySignal, type BankAccountTier } from '../lib/bank';
 
 interface MarketItem {
   id: string;
@@ -158,6 +158,19 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
   const [marketBuyPaymentMethod, setMarketBuyPaymentMethod] = useState<'xp' | 'coins'>('xp');
   const [bankTier, setBankTier] = useState<BankAccountTier | null>(null);
   const [bankBalance, setBankBalance] = useState<number>(0);
+  const [hasActiveCard, setHasActiveCard] = useState<boolean>(false);
+  const [cardCheckoutModal, setCardCheckoutModal] = useState<
+    | { kind: 'official'; item: StoreItem; isGift: boolean; amount: number; label: string }
+    | { kind: 'market'; amount: number; label: string }
+    | null
+  >(null);
+  const [cardMode, setCardMode] = useState<'debit' | 'credit'>('debit');
+  const [cardInstallments, setCardInstallments] = useState<number>(1);
+  const [cardNumberInput, setCardNumberInput] = useState('');
+  const [cardExpiryInput, setCardExpiryInput] = useState('');
+  const [cardCvcInput, setCardCvcInput] = useState('');
+  const [cardPinInput, setCardPinInput] = useState('');
+  const [cardProcessing, setCardProcessing] = useState(false);
   const isStaffUser = !!(userData && userData.role !== 'student' && !userData.studentViewActive);
   const bankUnlocked = isStaffUser || isBankUnlockedForStudent(userData?.xp || 0, userData?.classId);
 
@@ -169,6 +182,7 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
         if (!active) return;
         setBankBalance(acc.balance || 0);
         setBankTier(bankUnlocked ? getBankTierByTotal(getBankAccountTotalValue(acc)) : null);
+        setHasActiveCard(!!(acc.card && new Date(acc.card.expiresAt).getTime() > Date.now()));
       })
       .catch(() => {});
     return () => { active = false; };
@@ -400,7 +414,7 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
     setLoading(false);
   };
 
-  const handlePurchase = async (item: StoreItem, isGift: boolean = false, paymentMethod?: 'xp' | 'coins') => {
+  const handlePurchase = async (item: StoreItem, isGift: boolean = false, paymentMethod?: 'xp' | 'coins', paidViaCard: boolean = false) => {
     if (!userData.uid) return;
 
     // Itens OCULTOS (transmutáveis / Material / Refino) só podem ser comprados por staff via RPC
@@ -628,7 +642,7 @@ gameEffect: item.gameEffect || 'none',
     const finalCost = unitCost * quantityToBuy;
     const balanceToCheck = method === 'xp' ? (userData.xp || 0) : (userData.coins || 0);
     
-    if (!isStaff && balanceToCheck < finalCost) {
+    if (!isStaff && !paidViaCard && balanceToCheck < finalCost) {
       showToast(`Você não tem ${method === 'xp' ? 'XP' : 'Moedas'} suficiente para comprar ${quantityToBuy}x.`, 'error');
       return;
     }
@@ -648,7 +662,7 @@ gameEffect: item.gameEffect || 'none',
       }
 
       let newBalance = balanceToCheck;
-      if (!isStaff) {
+      if (!isStaff && !paidViaCard) {
         newBalance = balanceToCheck - finalCost;
         if (method === 'xp') {
           await supabase.from('users').update({ xp: newBalance }).eq('id', userData.uid);
@@ -784,7 +798,7 @@ gameEffect: item.gameEffect || 'none',
     setPurchasing(null);
   };
 
-  const submitMarketBuy = async () => {
+  const submitMarketBuy = async (paidViaCard: boolean = false) => {
     if (!userData.uid || !marketBuyModalItem) return;
     
     const isStaff = userData.role !== 'student' && !userData.studentViewActive;
@@ -802,7 +816,7 @@ gameEffect: item.gameEffect || 'none',
     }
     const totalCost = unitCost * marketBuyQuantity;
     
-    if (!isStaff && currentBalance < totalCost) {
+    if (!isStaff && !paidViaCard && currentBalance < totalCost) {
       await showAlert(`Você não tem saldo suficiente para comprar este item.`);
       return;
     }
@@ -820,7 +834,7 @@ gameEffect: item.gameEffect || 'none',
     setPurchasing(marketBuyModalItem.id);
 
     try {
-      if (!isStaff) {
+      if (!isStaff && !paidViaCard) {
         const newBalance = currentBalance - totalCost;
         if (economyType === 'xp') {
           if (marketBuyPaymentMethod === 'xp') {
@@ -1552,6 +1566,22 @@ gameEffect: item.gameEffect || 'none',
                                   )}
                                 </button>
                               )}
+                              {hasActiveCard && bankUnlocked && economySettings?.coinsCanBuyItems && (
+                                <button
+                                  type="button"
+                                  className="login-btn hover-brightness"
+                                  disabled={purchasing === item.id}
+                                  title="Pagar com Cartão do Banco (Débito ou Crédito)"
+                                  onClick={() => {
+                                    setCardMode('debit');
+                                    setCardInstallments(1);
+                                    setCardCheckoutModal({ kind: 'official', item, isGift: false, amount: totalCostCoins, label: item.title });
+                                  }}
+                                  style={{ padding: '0.3rem 0.45rem', background: 'rgba(56,189,248,0.14)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.38)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                >
+                                  <CreditCard size={13} />
+                                </button>
+                              )}
                              </>
                           ) : (
                             <button 
@@ -1970,10 +2000,130 @@ gameEffect: item.gameEffect || 'none',
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: '1rem', marginTop: '1.75rem', position: 'sticky', bottom: 0, background: 'inherit', paddingTop: '0.5rem' }}>
+            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.75rem', position: 'sticky', bottom: 0, background: 'inherit', paddingTop: '0.5rem', flexWrap: 'wrap' }}>
               <button onClick={() => setMarketBuyModalItem(null)} className="login-btn hover-brightness" style={{ flex: 1, background: 'var(--btn-bg)', color: 'var(--text-primary)', border: '1px solid var(--border-glass)' }}>Cancelar</button>
-              <button onClick={submitMarketBuy} className="login-btn" disabled={purchasing === marketBuyModalItem.id} style={{ flex: 1, background: 'var(--gold-primary)', color: 'var(--text-on-gold, #000000)' }}>Confirmar</button>
+              {hasActiveCard && bankUnlocked && (economyType === 'coins' || marketBuyPaymentMethod === 'coins') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const mAmt = economyType === 'xp'
+                      ? (marketBuyModalItem.price || 0) * (economySettings?.coinToXPRatio || 10) * marketBuyQuantity
+                      : (marketBuyModalItem.price || 0) * marketBuyQuantity;
+                    setCardMode('debit');
+                    setCardInstallments(1);
+                    setCardCheckoutModal({ kind: 'market', amount: mAmt, label: `${marketBuyQuantity}x ${marketBuyModalItem.itemTitle}` });
+                  }}
+                  className="login-btn"
+                  style={{ flex: 1, background: 'rgba(56,189,248,0.18)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.45)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.35rem' }}
+                >
+                  <CreditCard size={15} /> Cartão
+                </button>
+              )}
+              <button onClick={() => submitMarketBuy(false)} className="login-btn" disabled={purchasing === marketBuyModalItem.id} style={{ flex: 1, background: 'var(--gold-primary)', color: 'var(--text-on-gold, #000000)' }}>Confirmar</button>
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Modal Checkout com Cartão (Débito / Crédito) */}
+      {cardCheckoutModal && createPortal(
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.82)', backdropFilter: 'blur(6px)', zIndex: 10050, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }} onClick={() => !cardProcessing && setCardCheckoutModal(null)}>
+          <div className="glass-panel" onClick={e => e.stopPropagation()} style={{ width: '440px', maxWidth: '95vw', padding: '1.4rem', border: '1px solid rgba(56,189,248,0.45)', background: 'var(--bg-dark)', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: '1.1rem', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <CreditCard size={20} /> Pagar com Cartão
+              </h3>
+              <button onClick={() => !cardProcessing && setCardCheckoutModal(null)} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><X size={20} /></button>
+            </div>
+
+            <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+              Compra: <strong style={{ color: 'var(--text-primary)' }}>{cardCheckoutModal.label}</strong> • <strong style={{ color: 'var(--gold-primary)' }}>{cardCheckoutModal.amount.toLocaleString('pt-BR')} moedas</strong>
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button type="button" onClick={() => { setCardMode('debit'); setCardInstallments(1); }} className="login-btn" style={{ flex: 1, padding: '0.5rem', background: cardMode === 'debit' ? '#10b981' : 'var(--bg-card)', color: cardMode === 'debit' ? '#022c22' : 'var(--text-primary)', border: '1px solid var(--border-glass)', fontWeight: 700 }}>
+                Débito (Saldo Banco)
+              </button>
+              <button type="button" onClick={() => setCardMode('credit')} className="login-btn" style={{ flex: 1, padding: '0.5rem', background: cardMode === 'credit' ? '#38bdf8' : 'var(--bg-card)', color: cardMode === 'credit' ? '#082f49' : 'var(--text-primary)', border: '1px solid var(--border-glass)', fontWeight: 700 }}>
+                Crédito (Fatura)
+              </button>
+            </div>
+
+            {cardMode === 'credit' && (() => {
+              const maxInst = cardCheckoutModal.amount >= 300 ? 12 : cardCheckoutModal.amount >= 100 ? 6 : 3;
+              const plan = calculateCreditPlan(cardCheckoutModal.amount, cardInstallments);
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', padding: '0.65rem', borderRadius: '8px', background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.25)' }}>
+                  <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Parcelamento (1x–3x sem juros • 4x–12x com juros):</label>
+                  <select value={cardInstallments} onChange={e => setCardInstallments(Number(e.target.value))} style={{ width: '100%', padding: '0.5rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}>
+                    {Array.from({ length: maxInst }, (_, i) => i + 1).map(n => {
+                      const p = calculateCreditPlan(cardCheckoutModal.amount, n);
+                      return (
+                        <option key={n} value={n}>
+                          {n}x de {p.perInstallment.toLocaleString('pt-BR')} moedas {p.interestRatePct === 0 ? '(sem juros)' : `(+${p.interestRatePct}% juros • total ${p.totalWithInterest.toLocaleString('pt-BR')})`}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <span style={{ fontSize: '0.74rem', color: '#7dd3fc' }}>
+                    Total na fatura: <strong>{plan.totalWithInterest.toLocaleString('pt-BR')} moedas</strong>
+                  </span>
+                </div>
+              );
+            })()}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+              <input type="text" value={cardNumberInput} onChange={e => setCardNumberInput(e.target.value)} placeholder="Número do cartão (16 dígitos)" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                <input type="text" maxLength={5} value={cardExpiryInput} onChange={e => setCardExpiryInput(e.target.value)} placeholder="Validade (MM/AA)" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }} />
+                <input type="text" maxLength={3} value={cardCvcInput} onChange={e => setCardCvcInput(e.target.value.replace(/\D/g, ''))} placeholder="CVC (3 dígitos)" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }} />
+              </div>
+              <input type="password" maxLength={6} value={cardPinInput} onChange={e => setCardPinInput(e.target.value.replace(/\D/g, ''))} placeholder="Senha do cartão" style={{ padding: '0.55rem 0.7rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
+            </div>
+
+            <button
+              type="button"
+              disabled={cardProcessing}
+              onClick={async () => {
+                if (!userData?.uid || !tenantId || !cardCheckoutModal) return;
+                setCardProcessing(true);
+                try {
+                  const res = await payWithBankCard({
+                    studentId: userData.uid,
+                    tenantId,
+                    mode: cardMode,
+                    amount: cardCheckoutModal.amount,
+                    installments: cardMode === 'credit' ? cardInstallments : 1,
+                    cardNumberInput,
+                    expiryInput: cardExpiryInput,
+                    cvcInput: cardCvcInput,
+                    pinInput: cardPinInput,
+                    description: cardCheckoutModal.label,
+                  });
+                  if (!res.ok) {
+                    showToast(res.message, 'error');
+                    return;
+                  }
+                  if (res.account) setBankBalance(res.account.balance || 0);
+                  const target = cardCheckoutModal;
+                  setCardCheckoutModal(null);
+                  setCardPinInput('');
+                  showToast(res.message, 'success');
+                  if (target.kind === 'official') {
+                    await handlePurchase(target.item, target.isGift, 'coins', true);
+                  } else {
+                    await submitMarketBuy(true);
+                  }
+                } finally {
+                  setCardProcessing(false);
+                }
+              }}
+              className="login-btn"
+              style={{ padding: '0.65rem', background: 'var(--gold-primary)', color: 'var(--text-on-gold, #000)', border: 'none', fontWeight: 800 }}
+            >
+              {cardProcessing ? 'Processando...' : `Autorizar ${cardMode === 'debit' ? 'Débito' : 'Crédito'}`}
+            </button>
           </div>
         </div>,
         document.body

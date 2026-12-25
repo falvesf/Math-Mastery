@@ -1758,6 +1758,17 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh, 
                             <Archive size={viewMode === 'icons' ? 11 : 14} />
                             {viewMode !== 'icons' && 'Abrir'}
                           </button>
+                        ) : (item as any).isBankCardItem ? (
+                          <button
+                            title="Cartão Bancário (veja número e CVC na aba Banco → Meu Cartão & Faturas)"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              showAlert(`💳 ${item.itemTitle}\n\nCartão: ${(item as any).cardNumberMasked || '••••'}\nValidade: ${(item as any).expiryLabel || '--/--'}\n\nPara ver o número completo e CVC, acesse Banco → Meu Cartão & Faturas.`);
+                            }}
+                            style={{ background: 'rgba(56, 189, 248, 0.25)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.6)', padding: '0.25rem 0.45rem', borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.25rem', fontSize: viewMode === 'icons' ? '0.55rem' : '0.68rem', fontWeight: 700 }}
+                          >
+                            💳 {viewMode !== 'icons' && 'Ver'}
+                          </button>
                         ) : (
                           <>
                         {item.itemType === 'equippable' && (!item.gameEffect || item.gameEffect === 'none') ? (
@@ -1859,7 +1870,7 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh, 
                           borderRadius: '4px',
                           border: '1px solid var(--border-glass)'
                         }}>
-                          {item.isMemoryChest ? 'Baú de Lembrança' : (item.itemType === 'consumable' ? 'Consumível' : item.itemType === 'other' ? 'Material' : item.itemType === 'ranch' ? 'Rancho' : 'Equipável')}
+                          {item.isMemoryChest ? 'Baú de Lembrança' : (item as any).isBankCardItem ? 'Cartão Bancário' : (item.itemType === 'consumable' ? 'Consumível' : item.itemType === 'other' ? 'Material' : item.itemType === 'ranch' ? 'Rancho' : 'Equipável')}
                         </span>
                         <div style={{ display: 'flex', gap: '2px', marginLeft: 'auto', alignItems: 'center' }}>
                           {item.isMemoryChest ? (
@@ -1873,6 +1884,17 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh, 
                               style={{ background: 'rgba(251, 191, 36, 0.22)', color: '#fbbf24', border: '1px solid rgba(251, 191, 36, 0.5)', padding: '0.15rem 0.4rem', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.65rem', fontWeight: 700 }}
                             >
                               <Archive size={11} /> Abrir
+                            </button>
+                          ) : (item as any).isBankCardItem ? (
+                            <button
+                              title="Cartão Bancário"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                showAlert(`💳 ${item.itemTitle}\n\nCartão: ${(item as any).cardNumberMasked || '••••'}\nValidade: ${(item as any).expiryLabel || '--/--'}\n\nPara ver o número completo e CVC, acesse Banco → Meu Cartão & Faturas.`);
+                              }}
+                              style={{ background: 'rgba(56, 189, 248, 0.22)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.5)', padding: '0.15rem 0.4rem', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.65rem', fontWeight: 700 }}
+                            >
+                              💳 Info
                             </button>
                           ) : (
                             <>

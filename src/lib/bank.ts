@@ -29,6 +29,33 @@ export interface CryptoBlockRecord {
   minedAt: string;
 }
 
+export interface CreditInstallment {
+  id: string;
+  purchaseId: string;
+  description: string;
+  installmentNumber: number;
+  totalInstallments: number;
+  dueMonth: string; // YYYY-MM
+  amount: number;
+  paid: boolean;
+  paidAt?: string;
+}
+
+export interface BankCardInfo {
+  cardNumber: string; // 16 digits
+  holderName: string;
+  expiryLabel: string; // MM/AA
+  expiresAt: string;
+  cvc: string;
+  pinHash: string;
+  issuedAt: string;
+  tierId: BankAccountTier['id'];
+  closingDay?: number; // ex.: 5, 10, 15, 20
+  dueDay?: number;     // ex.: 12, 17, 22, 27
+  backpackItemDocId?: string;
+  installments: CreditInstallment[];
+}
+
 export interface BankAccount {
   studentId: string;
   tenantId: string;
@@ -42,6 +69,8 @@ export interface BankAccount {
   cryptoBalance?: number;
   cryptoMinedToday?: { date: string; count: number };
   cryptoBlocks?: CryptoBlockRecord[];
+  card?: BankCardInfo | null;
+  cardOfferSent?: boolean;
   updatedAt: string;
 }
 
@@ -1225,3 +1254,443 @@ export async function creditBankCashback(
   await saveBankAccount(next);
   return { cashback, tier };
 }
+
+// ============================================================
+// CARTÃO DE DÉBITO / CRÉDITO & FATURAS MENSAIS
+// ============================================================
+
+export const CARD_MIN_BANK_TOTAL = 5000;
+export const CARD_MIN_MOVEMENTS = 2;
+
+export const CARD_BILLING_CYCLES = [
+  { dueDay: 12, closingDay: 5, label: 'Vence dia 12 (Fecha dia 05 • Melhor compra: dia 06)' },
+  { dueDay: 17, closingDay: 10, label: 'Vence dia 17 (Fecha dia 10 • Melhor compra: dia 11)' },
+  { dueDay: 22, closingDay: 15, label: 'Vence dia 22 (Fecha dia 15 • Melhor compra: dia 16)' },
+  { dueDay: 27, closingDay: 20, label: 'Vence dia 27 (Fecha dia 20 • Melhor compra: dia 21)' },
+];
+
+export function getCreditLimitForTier(tierId: BankAccountTier['id']): number {
+  switch (tierId) {
+    case 'black': return 1000000;
+    case 'prestige': return 350000;
+    case 'prime': return 150000;
+    case 'vantagem': return 60000;
+    default: return 20000;
+  }
+}
+
+export function getCardBillingStatus(card?: BankCardInfo | null, now = new Date()): {
+  closingDay: number;
+  dueDay: number;
+  bestPurchaseDay: number;
+  isClosed: boolean;
+  isOverdue: boolean;
+  isBestPurchaseWindow: boolean;
+} {
+  const dueDay = card?.dueDay || 12;
+  const closingDay = card?.closingDay || Math.max(1, dueDay - 7);
+  const bestPurchaseDay = closingDay + 1;
+  const todayDay = now.getDate();
+  const isClosed = todayDay >= closingDay;
+  const isOverdue = todayDay > dueDay;
+  const isBestPurchaseWindow = todayDay >= bestPurchaseDay && todayDay <= bestPurchaseDay + 4;
+  return { closingDay, dueDay, bestPurchaseDay, isClosed, isOverdue, isBestPurchaseWindow };
+}
+
+export function getCardOverdueInfo(card?: BankCardInfo | null, now = new Date()): {
+  isCreditBlocked: boolean;
+  overdueAmount: number;
+  lateFee: number;
+  overdueIds: string[];
+} {
+  if (!card?.installments?.length) {
+    return { isCreditBlocked: false, overdueAmount: 0, lateFee: 0, overdueIds: [] };
+  }
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const dueDay = card.dueDay || 12;
+  const pastDueToday = now.getDate() > dueDay;
+
+  const overdue = card.installments.filter(
+    i => !i.paid && (i.dueMonth < currentMonth || (i.dueMonth === currentMonth && pastDueToday))
+  );
+  const overdueAmount = overdue.reduce((s, i) => s + (i.amount || 0), 0);
+  const lateFee = overdueAmount > 0 ? Math.max(1, Math.round(overdueAmount * 0.05)) : 0;
+  return {
+    isCreditBlocked: overdueAmount > 0,
+    overdueAmount,
+    lateFee,
+    overdueIds: overdue.map(i => i.id),
+  };
+}
+
+export function evaluateBankCardEligibility(
+  acc: BankAccount,
+  xp: number,
+  classId?: string
+): { eligible: boolean; bankUnlocked: boolean; totalInBank: number; movements: number; reason?: string } {
+  const bankUnlocked = isBankUnlockedForStudent(xp, classId);
+  const totalInBank = getBankAccountTotalValue(acc);
+  const movements = (acc.transactions || []).filter(t => t.type !== 'fee').length;
+  if (!bankUnlocked) {
+    return { eligible: false, bankUnlocked, totalInBank, movements, reason: 'Desbloqueie o Banco na patente Bronze I.' };
+  }
+  if (totalInBank < CARD_MIN_BANK_TOTAL) {
+    return {
+      eligible: false,
+      bankUnlocked,
+      totalInBank,
+      movements,
+      reason: `Guarde pelo menos ${CARD_MIN_BANK_TOTAL.toLocaleString('pt-BR')} moedas no banco (atual: ${totalInBank.toLocaleString('pt-BR')}).`,
+    };
+  }
+  if (movements < CARD_MIN_MOVEMENTS) {
+    return {
+      eligible: false,
+      bankUnlocked,
+      totalInBank,
+      movements,
+      reason: `Realize pelo menos ${CARD_MIN_MOVEMENTS} movimentações bancárias (atual: ${movements}).`,
+    };
+  }
+  return { eligible: true, bankUnlocked, totalInBank, movements };
+}
+
+export function calculateCreditPlan(baseAmount: number, installments: number): {
+  installments: number;
+  interestRatePct: number;
+  totalWithInterest: number;
+  perInstallment: number;
+} {
+  const n = Math.max(1, Math.min(12, Math.floor(installments)));
+  // 1x a 3x sem juros; 4x a 12x com 2% de juros ao mês sobre os meses extras
+  const extraMonths = Math.max(0, n - 3);
+  const interestRatePct = extraMonths * 2;
+  const totalWithInterest = Math.max(baseAmount, Math.round(baseAmount * (1 + interestRatePct / 100)));
+  const perInstallment = Math.max(1, Math.ceil(totalWithInterest / n));
+  return { installments: n, interestRatePct, totalWithInterest, perInstallment };
+}
+
+export function getCardUsedCredit(card?: BankCardInfo | null): number {
+  if (!card?.installments) return 0;
+  return card.installments
+    .filter(inst => !inst.paid)
+    .reduce((sum, inst) => sum + (inst.amount || 0), 0);
+}
+
+export function getCardMonthSummary(card?: BankCardInfo | null, targetMonth?: string): {
+  month: string;
+  openAmount: number;
+  items: CreditInstallment[];
+} {
+  const now = new Date();
+  const month = targetMonth || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const items = (card?.installments || []).filter(i => !i.paid && i.dueMonth <= month);
+  const openAmount = items.reduce((s, i) => s + (i.amount || 0), 0);
+  return { month, openAmount, items };
+}
+
+export async function issueBankCard(
+  studentId: string,
+  tenantId: string,
+  holderName: string,
+  cardPin: string,
+  xp: number,
+  classId?: string,
+  isStaff = false,
+  preferredDueDay = 12
+): Promise<{ ok: boolean; message: string; account?: BankAccount }> {
+  const cleanPin = cardPin.trim();
+  if (!/^\d{4,6}$/.test(cleanPin)) {
+    return { ok: false, message: 'A senha do cartão deve ter entre 4 e 6 dígitos numéricos.' };
+  }
+
+  const acc = await loadBankAccount(studentId, tenantId);
+  if (acc.card && new Date(acc.card.expiresAt).getTime() > Date.now()) {
+    return { ok: false, message: 'Você já possui um cartão ativo válido.' };
+  }
+
+  if (!isStaff) {
+    const elig = evaluateBankCardEligibility(acc, xp, classId);
+    if (!elig.eligible) {
+      return { ok: false, message: elig.reason || 'Você ainda não atingiu os requisitos para emitir o cartão.' };
+    }
+  }
+
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  const now = new Date();
+  const exp = new Date(now);
+  exp.setMonth(exp.getMonth() + 6);
+  const expiryLabel = `${String(exp.getMonth() + 1).padStart(2, '0')}/${String(exp.getFullYear()).slice(-2)}`;
+
+  const rand4 = () => String(Math.floor(1000 + Math.random() * 9000));
+  const cardNumber = `4532${rand4()}${rand4()}${rand4()}`;
+  const cvc = String(Math.floor(100 + Math.random() * 900));
+  const pinHash = await hashBankPin(cleanPin);
+
+  // Cria o item real do Cartão na mochila do aluno (sem ocupar slot extra)
+  let backpackItemDocId = acc.card?.backpackItemDocId;
+  try {
+    const cardPayload = {
+      itemTitle: `Cartão ${tier.accountName}`,
+      itemDescription: `Cartão oficial Math Mastery (${tier.cardTitle}). Validade: ${expiryLabel}. Use na Loja ou Mercado para compras no Débito ou Crédito parcelado!`,
+      itemType: 'other',
+      itemCategory: 'bank_card',
+      rarity: tier.id === 'black' ? 'legendary' : tier.id === 'prestige' ? 'epic' : tier.id === 'prime' ? 'rare' : tier.id === 'vantagem' ? 'uncommon' : 'common',
+      isBankCardItem: true,
+      noSlotCost: true,
+      nonSellable: true,
+      cardNumberMasked: `•••• •••• •••• ${cardNumber.slice(-4)}`,
+      expiryLabel,
+      holderName,
+      tierId: tier.id,
+      purchasedAt: now.toISOString(),
+    };
+
+    if (backpackItemDocId) {
+      await supabase.from('user_items').update({ data: cardPayload }).eq('id', backpackItemDocId);
+    } else {
+      const { data: ins } = await supabase
+        .from('user_items')
+        .insert({
+          student_id: studentId,
+          item_id: null,
+          equipped: false,
+          data: cardPayload,
+        })
+        .select('id')
+        .single();
+      if (ins?.id) backpackItemDocId = ins.id;
+    }
+  } catch (e) {
+    console.warn('Aviso ao criar item do cartão na mochila:', e);
+  }
+
+  const cycle = CARD_BILLING_CYCLES.find(c => c.dueDay === preferredDueDay) || CARD_BILLING_CYCLES[0];
+
+  const card: BankCardInfo = {
+    cardNumber,
+    holderName,
+    expiryLabel,
+    expiresAt: exp.toISOString(),
+    cvc,
+    pinHash,
+    issuedAt: now.toISOString(),
+    tierId: tier.id,
+    closingDay: cycle.closingDay,
+    dueDay: cycle.dueDay,
+    backpackItemDocId,
+    installments: acc.card?.installments || [],
+  };
+
+  const next: BankAccount = {
+    ...acc,
+    card,
+    cardOfferSent: true,
+    transactions: appendBankTx(acc, {
+      id: `tx_card_${Date.now()}`,
+      type: 'fee',
+      amount: 0,
+      fee: 0,
+      description: `Emissão do ${tier.cardTitle} (final ${cardNumber.slice(-4)})`,
+      createdAt: now.toISOString(),
+    }),
+  };
+
+  await saveBankAccount(next);
+  return { ok: true, message: `💳 ${tier.cardTitle} emitido com sucesso! Ele também já está guardado na sua mochila.`, account: next };
+}
+
+export async function payWithBankCard(params: {
+  studentId: string;
+  tenantId: string;
+  mode: 'debit' | 'credit';
+  amount: number;
+  installments: number;
+  cardNumberInput: string;
+  expiryInput: string;
+  cvcInput: string;
+  pinInput: string;
+  description: string;
+}): Promise<{ ok: boolean; message: string; account?: BankAccount; totalCharged?: number }> {
+  const { studentId, tenantId, mode, amount, installments, cardNumberInput, expiryInput, cvcInput, pinInput, description } = params;
+  if (amount <= 0) return { ok: false, message: 'Valor inválido.' };
+
+  const acc = await loadBankAccount(studentId, tenantId);
+  const card = acc.card;
+  if (!card) return { ok: false, message: 'Você ainda não possui um cartão do banco emitido.' };
+  if (new Date(card.expiresAt).getTime() <= Date.now()) {
+    return { ok: false, message: 'Seu cartão venceu! Emita um novo cartão no Banco.' };
+  }
+
+  const cleanNum = cardNumberInput.replace(/\D/g, '');
+  const cleanExp = expiryInput.trim();
+  const cleanCvc = cvcInput.trim();
+  if (cleanNum !== card.cardNumber) return { ok: false, message: 'Número do cartão incorreto.' };
+  if (cleanExp !== card.expiryLabel) return { ok: false, message: 'Data de vencimento (MM/AA) incorreta.' };
+  if (cleanCvc !== card.cvc) return { ok: false, message: 'CVC incorreto.' };
+
+  const enteredHash = await hashBankPin(pinInput);
+  if (enteredHash !== card.pinHash) return { ok: false, message: 'Senha do cartão incorreta.' };
+
+  if (mode === 'debit') {
+    if (acc.balance < amount) {
+      return { ok: false, message: `Saldo insuficiente no Banco para débito (disponível: ${acc.balance.toLocaleString('pt-BR')} moedas).` };
+    }
+    // Tenta RPC segura primeiro
+    try {
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('bank_card_debit_pay', {
+        p_tenant_id: tenantId,
+        p_amount: amount,
+        p_description: `Débito (${description})`,
+      });
+      if (!rpcErr && rpcRes && typeof rpcRes === 'object') {
+        const r = rpcRes as any;
+        return { ok: !!r.ok, message: r.message || '', account: r.account, totalCharged: amount };
+      }
+      if (rpcErr && !isRpcUnavailableError(rpcErr)) {
+        return { ok: false, message: rpcErr.message || 'Erro no pagamento no débito.' };
+      }
+    } catch { /* fallback abaixo */ }
+
+    const next: BankAccount = {
+      ...acc,
+      balance: acc.balance - amount,
+      transactions: appendBankTx(acc, {
+        id: `tx_deb_${Date.now()}`,
+        type: 'withdraw',
+        amount: -amount,
+        fee: 0,
+        description: `Cartão Débito: ${description}`,
+        createdAt: new Date().toISOString(),
+      }),
+    };
+    await saveBankAccount(next);
+    return { ok: true, message: `Pagamento de ${amount.toLocaleString('pt-BR')} moedas aprovado no Débito!`, account: next, totalCharged: amount };
+  }
+
+  // Crédito
+  const overdueInfo = getCardOverdueInfo(card);
+  if (overdueInfo.isCreditBlocked) {
+    return {
+      ok: false,
+      message: `Crédito bloqueado por fatura vencida (${overdueInfo.overdueAmount.toLocaleString('pt-BR')} moedas + ${overdueInfo.lateFee.toLocaleString('pt-BR')} multa). Pague em Banco → Meu Cartão & Faturas para liberar.`,
+    };
+  }
+  const tier = getBankTierByTotal(getBankAccountTotalValue(acc));
+  const limit = getCreditLimitForTier(tier.id);
+  const used = getCardUsedCredit(card);
+  const plan = calculateCreditPlan(amount, installments);
+  if (used + plan.totalWithInterest > limit) {
+    const avail = Math.max(0, limit - used);
+    return { ok: false, message: `Limite de crédito insuficiente! Disponível: ${avail.toLocaleString('pt-BR')} moedas.` };
+  }
+
+  const now = new Date();
+  const billing = getCardBillingStatus(card, now);
+  // Se comprou após o fechamento (melhor dia de compra), a 1ª parcela entra só no mês seguinte
+  const startOffset = now.getDate() > billing.closingDay ? 1 : 0;
+  const purchaseId = `pur_${Date.now()}`;
+  const newInstallments: CreditInstallment[] = [];
+  for (let i = 1; i <= plan.installments; i++) {
+    const due = new Date(now.getFullYear(), now.getMonth() + startOffset + (i - 1), 1);
+    const dueMonth = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}`;
+    const instAmount = i === plan.installments
+      ? Math.max(1, plan.totalWithInterest - plan.perInstallment * (plan.installments - 1))
+      : plan.perInstallment;
+    newInstallments.push({
+      id: `${purchaseId}_${i}`,
+      purchaseId,
+      description,
+      installmentNumber: i,
+      totalInstallments: plan.installments,
+      dueMonth,
+      amount: instAmount,
+      paid: false,
+    });
+  }
+
+  const next: BankAccount = {
+    ...acc,
+    card: {
+      ...card,
+      tierId: tier.id,
+      installments: [...(card.installments || []), ...newInstallments],
+    },
+    transactions: appendBankTx(acc, {
+      id: `tx_cred_${Date.now()}`,
+      type: 'fee',
+      amount: 0,
+      fee: 0,
+      description: `Cartão Crédito (${plan.installments}x): ${description} • Total ${plan.totalWithInterest} moedas`,
+      createdAt: now.toISOString(),
+    }),
+  };
+
+  await saveBankAccount(next);
+  return {
+    ok: true,
+    message: `Compra aprovada no Crédito em ${plan.installments}x de ${plan.perInstallment.toLocaleString('pt-BR')} moedas!`,
+    account: next,
+    totalCharged: plan.totalWithInterest,
+  };
+}
+
+export async function payCreditInvoice(
+  studentId: string,
+  tenantId: string,
+  installmentIds: string[]
+): Promise<{ ok: boolean; message: string; account?: BankAccount }> {
+  if (!installmentIds.length) return { ok: false, message: 'Nenhuma parcela selecionada.' };
+  const acc = await loadBankAccount(studentId, tenantId);
+  if (!acc.card) return { ok: false, message: 'Cartão não encontrado.' };
+
+  const idSet = new Set(installmentIds);
+  const toPay = (acc.card.installments || []).filter(i => !i.paid && idSet.has(i.id));
+  if (toPay.length === 0) return { ok: false, message: 'Todas as parcelas selecionadas já estão pagas.' };
+
+  const baseToPay = toPay.reduce((s, i) => s + (i.amount || 0), 0);
+  const overdueInfo = getCardOverdueInfo(acc.card);
+  const payingOverdue = toPay.some(i => overdueInfo.overdueIds.includes(i.id));
+  const lateFee = payingOverdue ? overdueInfo.lateFee : 0;
+  const totalToPay = baseToPay + lateFee;
+  if (acc.balance < totalToPay) {
+    return { ok: false, message: `Saldo insuficiente no Banco para pagar a fatura (${totalToPay.toLocaleString('pt-BR')} moedas${lateFee > 0 ? `, incluindo ${lateFee} de multa por atraso` : ''}).` };
+  }
+
+  // Tenta RPC segura primeiro
+  try {
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('bank_pay_credit_invoice', {
+      p_tenant_id: tenantId,
+      p_installment_ids: installmentIds,
+      p_late_fee: lateFee,
+    });
+    if (!rpcErr && rpcRes && typeof rpcRes === 'object') {
+      const r = rpcRes as any;
+      return { ok: !!r.ok, message: r.message || '', account: r.account };
+    }
+    if (rpcErr && !isRpcUnavailableError(rpcErr)) {
+      return { ok: false, message: rpcErr.message || 'Erro ao pagar fatura.' };
+    }
+  } catch { /* fallback abaixo */ }
+
+  const nowIso = new Date().toISOString();
+  const next: BankAccount = {
+    ...acc,
+    balance: acc.balance - totalToPay,
+    card: {
+      ...acc.card,
+      installments: acc.card.installments.map(i => (idSet.has(i.id) ? { ...i, paid: true, paidAt: nowIso } : i)),
+    },
+    transactions: appendBankTx(acc, {
+      id: `tx_invpay_${Date.now()}`,
+      type: 'withdraw',
+      amount: -totalToPay,
+      fee: lateFee,
+      description: `Pagamento de Fatura do Cartão (${toPay.length} parcela(s)${lateFee > 0 ? ` + multa atraso ${lateFee}` : ''})`,
+      createdAt: nowIso,
+    }),
+  };
+  await saveBankAccount(next);
+  return { ok: true, message: `Fatura paga com sucesso! (-${totalToPay.toLocaleString('pt-BR')} moedas do Banco)`, account: next };
+}
+
