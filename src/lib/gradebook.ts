@@ -832,21 +832,49 @@ export async function loadPreAuthorizedStudentsAsUsers(
 ): Promise<(UserData & { isPreAuthorizedOnly?: boolean })[]> {
   if (!tenantId) return [];
   try {
-    const [preRes, xpMap] = await Promise.all([
+    const [preRes, xpMap, tenantMembersRes, staffUsersRes] = await Promise.all([
       supabase
         .from('pre_authorized_students')
         .select('id, name, class_name, rejected')
         .eq('tenant_id', tenantId)
         .order('name'),
       loadPreAuthXpMap(tenantId),
+      supabase
+        .from('tenant_users')
+        .select('user_id, role')
+        .eq('tenant_id', tenantId),
+      supabase
+        .from('users')
+        .select('id, name, character_name, role')
+        .eq('tenant_id', tenantId)
+        .neq('role', 'student'),
     ]);
 
     if (preRes.error || !preRes.data) return [];
 
-    const existingCandidates = existingUsers.map(u => ({
-      normName: normalizeForComparison(u.name || ''),
-      normChar: normalizeForComparison(u.characterName || ''),
-    }));
+    // Carrega também nomes de staff vinculados via tenant_users (caso tenham users.tenant_id diferente)
+    const staffMemberIds = (tenantMembersRes.data || [])
+      .filter((r: any) => r.role && r.role !== 'student' && r.user_id)
+      .map((r: any) => r.user_id);
+    let extraStaffRows: any[] = [];
+    if (staffMemberIds.length > 0) {
+      const { data: extraStaff } = await supabase
+        .from('users')
+        .select('id, name, character_name, role')
+        .in('id', staffMemberIds);
+      extraStaffRows = extraStaff || [];
+    }
+
+    const existingCandidates = [
+      ...existingUsers.map(u => ({
+        normName: normalizeForComparison(u.name || ''),
+        normChar: normalizeForComparison(u.characterName || ''),
+      })),
+      ...[...(staffUsersRes.data || []), ...extraStaffRows].map((u: any) => ({
+        normName: normalizeForComparison(u.name || ''),
+        normChar: normalizeForComparison(u.character_name || ''),
+      })),
+    ];
 
     const isAlreadyInUsers = (name: string): boolean => {
       const norm = normalizeForComparison(name);

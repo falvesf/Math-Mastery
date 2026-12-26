@@ -99,6 +99,7 @@ export interface GalaConfig {
   awardLayoutModes?: Partial<Record<'redacao' | 'adventure' | 'superacao', 'individual' | 'grid'>>;
   categoryTexts?: Partial<Record<GalaCategoryTextKey, GalaCategoryTextConfig>>;
   programOrder?: GalaProgramBlockId[];
+  enabledProgramBlocks?: Partial<Record<GalaProgramBlockId, boolean>>;
   musicMoment1Url?: string;
   musicMoment2Url?: string;
   musicRedacaoUrl?: string;
@@ -143,6 +144,15 @@ export function createDefaultGalaConfig(schoolName = 'Colégio Adventista de Ibi
     adventureAwards: {},
     superacaoAwards: {},
     programOrder: [...DEFAULT_GALA_PROGRAM_ORDER],
+    enabledProgramBlocks: {
+      melhores: true,
+      redacao: true,
+      adventure: true,
+      superacao: true,
+      lendarios: true,
+      top_ranking: true,
+      especial: true,
+    },
     musicMoment1Url: '',
     musicMoment2Url: '',
     musicRedacaoUrl: '',
@@ -822,6 +832,10 @@ export function mergeGalaClassesAndStudents(
   };
 }
 
+export function isProgramBlockEnabled(config: GalaConfig, blockId: GalaProgramBlockId): boolean {
+  return config.enabledProgramBlocks?.[blockId] !== false;
+}
+
 export function buildGalaSlides(
   config: GalaConfig,
   allUsers: UserData[],
@@ -1372,7 +1386,9 @@ export function buildGalaSlides(
   DEFAULT_GALA_PROGRAM_ORDER.forEach(defId => {
     if (!fullOrder.includes(defId)) fullOrder.push(defId);
   });
-  const order: GalaProgramBlockId[] = onlyBlock ? [onlyBlock] : fullOrder;
+  const order: GalaProgramBlockId[] = onlyBlock
+    ? [onlyBlock]
+    : fullOrder.filter(id => isProgramBlockEnabled(config, id));
 
   const melhoresTitle = (config.melhoresTitle || 'Melhores do Ano').trim() || 'Melhores do Ano';
   const redacaoTitle = (config.redacaoTitle || 'Concurso de Redação').trim() || 'Concurso de Redação';
@@ -1383,6 +1399,7 @@ export function buildGalaSlides(
 
   for (const blockId of order) {
     if (blockId === 'melhores') {
+      const superacaoEnabled = isProgramBlockEnabled(config, 'superacao');
       const added = appendAwardSection(
         config.bestOfYear,
         melhoresTitle,
@@ -1395,7 +1412,7 @@ export function buildGalaSlides(
         config.bestOfYearOrderMode || 'class_desc',
         config.bestOfYearStudentSort || 'alpha',
         'individual',
-        config.superacaoAwards,
+        superacaoEnabled ? config.superacaoAwards : undefined,
         superacaoTitle
       );
       if (added) lastMusicKey = 'melhores';
@@ -1406,9 +1423,10 @@ export function buildGalaSlides(
       const added = appendAwardSection(config.adventureAwards, adventureTitle, 'intro_adventure', 'class_title_adventure', 'student_adventure', 'adventure', 'adventure', false, undefined, 'alpha', config.awardLayoutModes?.adventure || 'individual');
       if (added) lastMusicKey = 'adventure';
     } else if (blockId === 'superacao') {
-      // Na apresentação completa, Superação já é chamada dentro de Melhores do Ano (1º de cada turma).
-      // Só gera bloco separado na visualização isolada (?block=superacao) ou se Melhores do Ano estiver vazio.
-      if (onlyBlock === 'superacao' || Object.keys(config.bestOfYear || {}).length === 0) {
+      // Na apresentação completa, Superação já é chamada dentro de Melhores do Ano (1º de cada turma) quando Melhores está ativo.
+      // Gera bloco separado na visualização isolada (?block=superacao), se Melhores estiver vazio, ou se Melhores estiver desativado.
+      const melhoresActive = isProgramBlockEnabled(config, 'melhores') && Object.keys(config.bestOfYear || {}).length > 0;
+      if (onlyBlock === 'superacao' || !melhoresActive) {
         const added = appendAwardSection(config.superacaoAwards, superacaoTitle, 'intro_superacao', 'class_title_superacao', 'student_superacao', 'superacao', 'superacao', false, undefined, 'alpha', config.awardLayoutModes?.superacao || 'individual');
         if (added) lastMusicKey = 'superacao';
       }

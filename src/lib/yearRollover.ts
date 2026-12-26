@@ -377,11 +377,18 @@ export async function executeTenantYearRollover(params: {
     await initRanks(tenantId);
     const baseRank = getRankForXp(0);
 
-    const { data: usersData, error: usersErr } = await supabase
-      .from('users')
-      .select('*')
+    const { data: memberRows } = await supabase
+      .from('tenant_users')
+      .select('user_id')
       .eq('tenant_id', tenantId);
+    const memberIds = (memberRows || []).map((r: any) => r.user_id).filter(Boolean);
 
+    let usersQuery = supabase.from('users').select('*');
+    usersQuery = memberIds.length > 0
+      ? usersQuery.or(`tenant_id.eq.${tenantId},id.in.(${memberIds.join(',')})`)
+      : usersQuery.eq('tenant_id', tenantId);
+
+    const { data: usersData, error: usersErr } = await usersQuery;
     if (usersErr) throw usersErr;
 
     const allTenantUsers = usersData || [];
@@ -664,6 +671,16 @@ export async function executeTenantYearRollover(params: {
       .eq('collection_name', 'gradebook')
       .eq('tenant_id', tenantId);
 
+    // 5. Arquiva e zera XP de pré-autorizados + promove turmas em pre_authorized_students
+    onProgress?.('Zerando XP e promovendo turmas dos pré-autorizados...', 90);
+    const preAuthResult = await rolloverPreAuthorizedStudents({
+      tenantId,
+      closingYear,
+      promotions,
+      promoByName,
+      promoById,
+    });
+
     // Registra a virada de ano concluída
     onProgress?.('Finalizando registro da virada de ano...', 95);
     const rolloverDocId = `rollover_${tenantId}`;
@@ -672,7 +689,7 @@ export async function executeTenantYearRollover(params: {
       lastRolledOverFrom: closingYear,
       rolledOverAt: new Date().toISOString(),
       rolledOverBy: adminId,
-      studentsProcessed: students.length,
+      studentsProcessed: students.length + preAuthResult.preAuthPromoted,
       questsDeactivated,
       chatMessagesArchived,
     };
@@ -702,7 +719,7 @@ export async function executeTenantYearRollover(params: {
     onProgress?.('Virada de ano concluída!', 100);
     return {
       ok: true,
-      studentsProcessed: students.length,
+      studentsProcessed: students.length + preAuthResult.preAuthPromoted,
       questsDeactivated,
       chatMessagesArchived,
     };
@@ -714,6 +731,358 @@ export async function executeTenantYearRollover(params: {
       questsDeactivated: 0,
       chatMessagesArchived: 0,
       error: err?.message || 'Erro inesperado na virada de ano.',
+    };
+  }
+}
+
+function resolveClassTarget(
+  currentClass: string | null | undefined,
+  promotions: ClassPromotionMapping[],
+  promoByName: Map<string, string | null>,
+  promoById: Map<string, string | null>
+): { found: boolean; target: string | null } {
+  if (!currentClass) return { found: false, target: null };
+  if (promoByName.has(currentClass)) return { found: true, target: promoByName.get(currentClass) ?? null };
+  if (promoById.has(currentClass)) return { found: true, target: promoById.get(currentClass) ?? null };
+  if (currentClass !== 'Ex-alunos' && currentClass !== 'Sem Turma') {
+    const g = extractGradeOrder(currentClass);
+    if (g !== null) {
+      const match = promotions.find(p => extractGradeOrder(p.sourceClassName) === g);
+      if (match) return { found: true, target: match.targetClassName ?? null };
+    }
+  }
+  return { found: false, target: null };
+}
+
+async function rolloverPreAuthorizedStudents(params: {
+  tenantId: string;
+  closingYear: number;
+  promotions: ClassPromotionMapping[];
+  promoByName: Map<string, string | null>;
+  promoById: Map<string, string | null>;
+  skipIfAlreadyArchived?: boolean;
+  onProgress?: (stepLabel: string, percent: number) => void;
+}): Promise<{ preAuthXpResetCount: number; preAuthPromoted: number }> {
+  const { tenantId, closingYear, promotions, promoByName, promoById, skipIfAlreadyArchived, onProgress } = params;
+  let preAuthXpResetCount = 0;
+  let preAuthPromoted = 0;
+
+  const archiveDocId = `preauth_archive_${tenantId}_${closingYear}`;
+  const { data: existingArch } = await supabase
+    .from('system_collections')
+    .select('id')
+    .eq('collection_name', 'preauth_xp_archives')
+    .eq('doc_id', archiveDocId)
+    .maybeSingle();
+
+  // Arquiva e zera o mapa preauth_student_xp do tenant
+  const { data: preXpDoc } = await supabase
+    .from('system_collections')
+    .select('id, data')
+    .eq('collection_name', 'preauth_student_xp')
+    .eq('doc_id', tenantId)
+    .maybeSingle();
+
+  const rawMap = (preXpDoc?.data || {}) as Record<string, any>;
+  preAuthXpResetCount = Object.keys(rawMap).length;
+
+  // Se já foi arquivado neste ano e não há XP pendente em preauth_student_xp, evita promover turmas 2x
+  if (skipIfAlreadyArchived && existingArch?.id && preAuthXpResetCount === 0) {
+    return { preAuthXpResetCount: 0, preAuthPromoted: 0 };
+  }
+
+  if (preXpDoc?.id && preAuthXpResetCount > 0) {
+    if (existingArch?.id) {
+      await supabase
+        .from('system_collections')
+        .update({ data: rawMap, tenant_id: tenantId })
+        .eq('id', existingArch.id);
+    } else {
+      await supabase
+        .from('system_collections')
+        .insert({
+          collection_name: 'preauth_xp_archives',
+          doc_id: archiveDocId,
+          tenant_id: tenantId,
+          data: rawMap,
+        });
+    }
+    await supabase
+      .from('system_collections')
+      .update({ data: {} })
+      .eq('id', preXpDoc.id);
+  }
+
+  // Promove ou marca como 'Ex-alunos' os registros em pre_authorized_students
+  const { data: preRows } = await supabase
+    .from('pre_authorized_students')
+    .select('id, class_name')
+    .eq('tenant_id', tenantId);
+
+  const totalPreRows = (preRows || []).length;
+  for (let i = 0; i < totalPreRows; i++) {
+    const row = (preRows || [])[i];
+    const resolved = resolveClassTarget(row.class_name, promotions, promoByName, promoById);
+    if (!resolved.found) continue;
+    const nextClass = resolved.target === null ? 'Ex-alunos' : resolved.target;
+    if (nextClass !== row.class_name) {
+      await supabase
+        .from('pre_authorized_students')
+        .update({ class_name: nextClass })
+        .eq('id', row.id);
+    }
+    preAuthPromoted += 1;
+    if (onProgress && totalPreRows > 0 && (i % 10 === 0 || i === totalPreRows - 1)) {
+      const pct = 55 + Math.round(((i + 1) / totalPreRows) * 40);
+      onProgress(`Atualizando pré-autorizados (${i + 1}/${totalPreRows})...`, pct);
+    }
+  }
+
+  return { preAuthXpResetCount, preAuthPromoted };
+}
+
+/**
+ * Limpeza pós-virada para tenants que já executaram a virada de ano anteriormente
+ * e ficaram com alunos pré-autorizados ou vinculados via tenant_users sem zerar/promover.
+ */
+export async function cleanupPostRolloverStudents(params: {
+  tenantId: string;
+  closingYear: number;
+  promotions: ClassPromotionMapping[];
+  onProgress?: (stepLabel: string, percent: number) => void;
+}): Promise<{
+  ok: boolean;
+  usersReset: number;
+  preAuthXpResetCount: number;
+  preAuthPromoted: number;
+  error?: string;
+}> {
+  const { tenantId, closingYear, promotions, onProgress } = params;
+  if (!tenantId) {
+    return { ok: false, usersReset: 0, preAuthXpResetCount: 0, preAuthPromoted: 0, error: 'Tenant inválido.' };
+  }
+
+  try {
+    onProgress?.('Carregando patentes e contas pendentes...', 10);
+    await initRanks(tenantId);
+    const baseRank = RANKS[0] || getRankForXp(0);
+    const promoByName = new Map<string, string | null>();
+    const promoById = new Map<string, string | null>();
+    promotions.forEach(p => {
+      promoByName.set(p.sourceClassName, p.targetClassName);
+      promoById.set(p.sourceClassId, p.targetClassName);
+    });
+
+    const { data: memberRows } = await supabase
+      .from('tenant_users')
+      .select('user_id')
+      .eq('tenant_id', tenantId);
+    const memberIds = (memberRows || []).map((r: any) => r.user_id).filter(Boolean);
+
+    let usersQuery = supabase.from('users').select('id, role, xp, coins, class_id, inventory_preferences');
+    usersQuery = memberIds.length > 0
+      ? usersQuery.or(`tenant_id.eq.${tenantId},id.in.(${memberIds.join(',')})`)
+      : usersQuery.eq('tenant_id', tenantId);
+
+    const { data: usersData, error: usersErr } = await usersQuery;
+    if (usersErr) throw usersErr;
+
+    const pendingUsers = (usersData || []).filter((u: any) => u.role === 'student' && Number(u.xp || 0) > 0);
+    let usersReset = 0;
+    for (let i = 0; i < pendingUsers.length; i++) {
+      const st = pendingUsers[i];
+      onProgress?.(`Zerando contas vinculadas (${i + 1}/${pendingUsers.length})...`, 20 + Math.round(((i + 1) / Math.max(1, pendingUsers.length)) * 30));
+
+      const resolved = resolveClassTarget(st.class_id, promotions, promoByName, promoById);
+      let nextClass: string | null = st.class_id || null;
+      let graduated = false;
+      if (resolved.found) {
+        if (resolved.target === null) {
+          nextClass = 'Ex-alunos';
+          graduated = true;
+        } else {
+          nextClass = resolved.target;
+        }
+      }
+
+      const prevPrefs = st.inventory_preferences || {};
+      await supabase
+        .from('users')
+        .update({
+          class_id: nextClass,
+          xp: 0,
+          coins: 0,
+          rank: baseRank.name,
+          hp: 3,
+          distributed_stats: {},
+          inventory_preferences: {
+            ...prevPrefs,
+            lastSeenRank: baseRank.name,
+            highestRankIndex: 0,
+            ...(graduated ? { isAlumni: true, graduatedYear: closingYear } : {}),
+          },
+        })
+        .eq('id', st.id);
+      usersReset += 1;
+    }
+
+    onProgress?.('Arquivando XP e promovendo pré-autorizados...', 55);
+    const preAuthRes = await rolloverPreAuthorizedStudents({
+      tenantId,
+      closingYear,
+      promotions,
+      promoByName,
+      promoById,
+      skipIfAlreadyArchived: true,
+      onProgress,
+    });
+
+    try {
+      sessionCache.invalidateByPrefix('');
+    } catch {}
+
+    onProgress?.('Limpeza pós-virada concluída!', 100);
+
+    return {
+      ok: true,
+      usersReset,
+      preAuthXpResetCount: preAuthRes.preAuthXpResetCount,
+      preAuthPromoted: preAuthRes.preAuthPromoted,
+    };
+  } catch (err: any) {
+    console.error('Erro ao limpar pendentes da virada:', err);
+    return {
+      ok: false,
+      usersReset: 0,
+      preAuthXpResetCount: 0,
+      preAuthPromoted: 0,
+      error: err?.message || 'Erro inesperado na limpeza pós-virada.',
+    };
+  }
+}
+
+/**
+ * Restaura as turmas corretas dos alunos a partir da turma original salva no Baú do ano encerrado
+ * (ex: Baú 2026 -> aplica 1x a promoção configurada para 2027), desfazendo promoções duplicadas.
+ */
+export async function restoreClassesFromMemoryChests(params: {
+  tenantId: string;
+  closingYear: number;
+  promotions: ClassPromotionMapping[];
+  onProgress?: (stepLabel: string, percent: number) => void;
+}): Promise<{
+  ok: boolean;
+  updatedCount: number;
+  totalChecked: number;
+  error?: string;
+}> {
+  const { tenantId, closingYear, promotions, onProgress } = params;
+  if (!tenantId) {
+    return { ok: false, updatedCount: 0, totalChecked: 0, error: 'Tenant inválido.' };
+  }
+
+  try {
+    onProgress?.(`Lendo Baús de ${closingYear}...`, 10);
+    const { data: chestDocs, error: chestErr } = await supabase
+      .from('system_collections')
+      .select('doc_id, data')
+      .eq('collection_name', 'year_memory_chests')
+      .eq('tenant_id', tenantId);
+
+    if (chestErr) throw chestErr;
+
+    const promoByName = new Map<string, string | null>();
+    const promoById = new Map<string, string | null>();
+    promotions.forEach(p => {
+      promoByName.set(p.sourceClassName, p.targetClassName);
+      promoById.set(p.sourceClassId, p.targetClassName);
+    });
+
+    const prefix = `chest_${tenantId}_`;
+    const docs = (chestDocs || []).filter((d: any) => typeof d.doc_id === 'string' && d.doc_id.startsWith(prefix));
+    const studentIds = docs.map((d: any) => d.doc_id.slice(prefix.length));
+
+    const userPrefsMap = new Map<string, { class_id: string | null; prefs: Record<string, any> }>();
+    if (studentIds.length > 0) {
+      const { data: userRows } = await supabase
+        .from('users')
+        .select('id, class_id, inventory_preferences')
+        .in('id', studentIds);
+      for (const u of userRows || []) {
+        userPrefsMap.set(u.id, {
+          class_id: u.class_id ?? null,
+          prefs: (u.inventory_preferences || {}) as Record<string, any>,
+        });
+      }
+    }
+
+    let updatedCount = 0;
+    for (let i = 0; i < docs.length; i++) {
+      const doc = docs[i];
+      const studentId = doc.doc_id.slice(prefix.length);
+      const rawChests = Array.isArray(doc.data) ? doc.data : doc.data?.chests;
+      const chests = Array.isArray(rawChests) ? (rawChests as YearMemoryChest[]) : [];
+      const targetChest = chests.find(c => Number(c.year) === Number(closingYear));
+      const originalClass = targetChest?.className || targetChest?.scroll?.className;
+      if (!originalClass) continue;
+
+      const resolved = resolveClassTarget(originalClass, promotions, promoByName, promoById);
+      if (!resolved.found) continue;
+
+      const correctClass = resolved.target === null ? 'Ex-alunos' : resolved.target;
+      const shouldBeAlumni = resolved.target === null;
+
+      const currentUser = userPrefsMap.get(studentId);
+      if (!currentUser) continue;
+
+      const currentPrefs = currentUser.prefs || {};
+      const nextPrefs = { ...currentPrefs };
+      if (shouldBeAlumni) {
+        nextPrefs.isAlumni = true;
+        nextPrefs.graduatedYear = closingYear;
+      } else {
+        delete nextPrefs.isAlumni;
+        delete nextPrefs.graduatedYear;
+      }
+
+      const needsUpdate =
+        currentUser.class_id !== correctClass ||
+        Boolean(currentPrefs.isAlumni) !== shouldBeAlumni;
+
+      if (needsUpdate) {
+        await supabase
+          .from('users')
+          .update({
+            class_id: correctClass,
+            inventory_preferences: nextPrefs,
+          })
+          .eq('id', studentId);
+        updatedCount += 1;
+      }
+
+      if (onProgress && (i % 10 === 0 || i === docs.length - 1)) {
+        const pct = 20 + Math.round(((i + 1) / Math.max(1, docs.length)) * 75);
+        onProgress(`Restaurando turmas pelo Baú ${closingYear} (${i + 1}/${docs.length})...`, pct);
+      }
+    }
+
+    try {
+      sessionCache.invalidateByPrefix('');
+    } catch {}
+
+    onProgress?.('Turmas restauradas com sucesso!', 100);
+    return {
+      ok: true,
+      updatedCount,
+      totalChecked: docs.length,
+    };
+  } catch (err: any) {
+    console.error('Erro ao restaurar turmas pelo Baú:', err);
+    return {
+      ok: false,
+      updatedCount: 0,
+      totalChecked: 0,
+      error: err?.message || 'Erro inesperado ao restaurar turmas.',
     };
   }
 }

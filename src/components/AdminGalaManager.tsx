@@ -1286,17 +1286,38 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   <Film size={19} /> Ordem do Programa da Cerimônia (Arraste para Reordenar)
                 </h3>
                 <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
-                  Arraste os blocos ou use as setas ↑ / ↓ para definir exatamente a sequência em que as premiações e o Sempre no Topo serão exibidos (a música de cada bloco acompanha automaticamente).
+                  Arraste os blocos ou use as setas ↑ / ↓ para definir a sequência e marque quais momentos farão parte da cerimônia final.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setConfig(prev => ({ ...prev, programOrder: [...DEFAULT_GALA_PROGRAM_ORDER] }))}
-                className="login-btn"
-                style={{ padding: '0.42rem 0.8rem', fontSize: '0.78rem', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)' }}
-              >
-                Restaurar Ordem 2026
-              </button>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setConfig(prev => ({
+                    ...prev,
+                    enabledProgramBlocks: {
+                      melhores: true,
+                      redacao: true,
+                      adventure: true,
+                      superacao: true,
+                      lendarios: true,
+                      top_ranking: true,
+                      especial: true,
+                    },
+                  }))}
+                  className="login-btn"
+                  style={{ padding: '0.42rem 0.8rem', fontSize: '0.78rem', background: 'rgba(34, 197, 94, 0.14)', border: '1px solid rgba(34, 197, 94, 0.4)', color: '#86efac' }}
+                >
+                  Ativar Todos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfig(prev => ({ ...prev, programOrder: [...DEFAULT_GALA_PROGRAM_ORDER] }))}
+                  className="login-btn"
+                  style={{ padding: '0.42rem 0.8rem', fontSize: '0.78rem', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)' }}
+                >
+                  Restaurar Ordem 2026
+                </button>
+              </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.6rem' }}>
@@ -1311,6 +1332,7 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                   especial: { label: 'Medalha Especial (Sempre no Topo)', badge: `${config.specialMedals.length} homenagem(ns)`, color: '#EFBD39' },
                 };
                 const info = metaMap[blockId];
+                const isEnabled = config.enabledProgramBlocks?.[blockId] !== false;
                 return (
                   <div
                     key={blockId}
@@ -1330,20 +1352,36 @@ export default function AdminGalaManager({ students, schoolClasses }: AdminGalaM
                       gap: '0.6rem',
                       padding: '0.65rem 0.8rem',
                       borderRadius: '10px',
-                      border: dragBlockId === blockId ? '1px dashed #EFBD39' : '1px solid var(--border-glass)',
-                      background: 'rgba(15, 23, 42, 0.72)',
+                      border: dragBlockId === blockId ? '1px dashed #EFBD39' : isEnabled ? '1px solid var(--border-glass)' : '1px solid rgba(255,255,255,0.06)',
+                      background: isEnabled ? 'rgba(15, 23, 42, 0.72)' : 'rgba(15, 23, 42, 0.35)',
+                      opacity: isEnabled ? 1 : 0.58,
                       cursor: 'grab',
                     }}
                   >
                     <GripVertical size={17} color="#94a3b8" />
-                    <span style={{ width: '24px', height: '24px', borderRadius: '50%', background: 'rgba(239,189,57,0.18)', color: '#EFBD39', fontWeight: 'bold', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <input
+                      type="checkbox"
+                      checked={isEnabled}
+                      onChange={(e) => setConfig(prev => ({
+                        ...prev,
+                        enabledProgramBlocks: {
+                          ...(prev.enabledProgramBlocks || {}),
+                          [blockId]: e.target.checked,
+                        },
+                      }))}
+                      title={isEnabled ? 'Desativar este momento na cerimônia' : 'Ativar este momento na cerimônia'}
+                      style={{ width: '16px', height: '16px', accentColor: '#EFBD39', cursor: 'pointer', flexShrink: 0 }}
+                    />
+                    <span style={{ width: '24px', height: '24px', borderRadius: '50%', background: 'rgba(239,189,57,0.18)', color: '#EFBD39', fontWeight: 'bold', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                       {idx + 1}
                     </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 'bold', fontSize: '0.86rem', color: 'white', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      <div style={{ fontWeight: 'bold', fontSize: '0.86rem', color: 'white', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textDecoration: isEnabled ? 'none' : 'line-through' }}>
                         {info.label}
                       </div>
-                      <div style={{ fontSize: '0.73rem', color: info.color }}>{info.badge}</div>
+                      <div style={{ fontSize: '0.73rem', color: isEnabled ? info.color : '#64748b' }}>
+                        {isEnabled ? info.badge : `${info.badge} • Oculto na cerimônia`}
+                      </div>
                     </div>
                     <div style={{ display: 'flex', gap: '0.2rem' }}>
                       <button

@@ -1204,12 +1204,21 @@ export default function Dashboard() {
       let usersQuery = supabase.from('users').select('*').eq('role', 'student');
       // Filtrar por tenant_id (superadmin vê a escola selecionada, outros veem sua escola).
       // Sem tenantId não listamos alunos de todas as escolas (evita o "limbo").
+      const staffMemberIdSet = new Set<string>();
       if (tenantId) {
-        // Incluir também quem existe só em tenant_users (users.tenant_id pode estar nulo)
-        const { data: memberRows } = await supabase.from('tenant_users').select('user_id').eq('tenant_id', tenantId);
-        const memberIds = (memberRows || []).map(r => r.user_id).filter(Boolean);
-        usersQuery = memberIds.length > 0
-          ? usersQuery.or(`tenant_id.eq.${tenantId},id.in.(${memberIds.join(',')})`)
+        // Incluir também quem existe só em tenant_users (users.tenant_id pode estar nulo), excluindo staff do tenant
+        const { data: memberRows } = await supabase.from('tenant_users').select('user_id, role').eq('tenant_id', tenantId);
+        const studentMemberIds: string[] = [];
+        for (const r of memberRows || []) {
+          if (!r.user_id) continue;
+          if (r.role && r.role !== 'student') {
+            staffMemberIdSet.add(r.user_id);
+          } else {
+            studentMemberIds.push(r.user_id);
+          }
+        }
+        usersQuery = studentMemberIds.length > 0
+          ? usersQuery.or(`tenant_id.eq.${tenantId},id.in.(${studentMemberIds.join(',')})`)
           : usersQuery.eq('tenant_id', tenantId);
       } else {
         usersQuery = usersQuery.eq('tenant_id', '00000000-0000-0000-0000-000000000001');
@@ -1221,7 +1230,9 @@ export default function Dashboard() {
       ]);
       if (clsRows) setTenantClasses(clsRows as SimpleClassInfo[]);
       if (data) {
-        const loaded = data.map(d => mapUserToClient(d));
+        const loaded = data
+          .map(d => mapUserToClient(d))
+          .filter(u => u.role === 'student' && !staffMemberIdSet.has(u.uid));
         const [preAuthUsers, hiddenIds] = await Promise.all([
           loadPreAuthorizedStudentsAsUsers(tenantId || '', loaded),
           loadHiddenStudentIds(tenantId || ''),

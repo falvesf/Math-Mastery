@@ -630,20 +630,66 @@ export default function GalaPresentation() {
     };
   }, [bumpHud]);
 
+  const [navSearch, setNavSearch] = useState('');
+  const [selectedNavSectionIdx, setSelectedNavSectionIdx] = useState<number | null>(null);
+
   const sectionMarkers = useMemo(() => {
-    const list: { label: string; index: number }[] = [];
+    const raw: { label: string; index: number }[] = [];
     slides.forEach((s, idx) => {
-      if (s.type === 'intro_school') list.push({ label: 'Abertura', index: idx });
-      else if (s.type === 'intro_lendarios') list.push({ label: 'Momento 1: Os Lendários', index: idx });
-      else if (s.type === 'class_title_lendarios') list.push({ label: `Lendários — ${s.className}`, index: idx });
-      else if (s.type === 'top_ranking_title') list.push({ label: 'Top Ranking Geral', index: idx });
-      else if (s.type === 'special_medal_title') list.push({ label: 'Medalha Especial', index: idx });
-      else if (s.type === 'intro_melhores') list.push({ label: 'Momento 2: Melhores do Ano', index: idx });
-      else if (s.type === 'class_title_melhores') list.push({ label: `Melhores — ${s.className}`, index: idx });
-      else if (s.type === 'closing_thanks') list.push({ label: 'Encerramento', index: idx });
+      if (s.type === 'intro_school') raw.push({ label: 'Abertura', index: idx });
+      else if (s.type === 'intro_lendarios') raw.push({ label: 'Momento 1: Os Lendários', index: idx });
+      else if (s.type === 'class_title_lendarios') raw.push({ label: `Lendários — ${s.className}`, index: idx });
+      else if (s.type === 'top_ranking_title') raw.push({ label: 'Top Ranking Geral', index: idx });
+      else if (s.type === 'special_medal_title') raw.push({ label: 'Medalha Especial', index: idx });
+      else if (s.type === 'intro_melhores') raw.push({ label: s.sectionTitle || 'Melhores do Ano', index: idx });
+      else if (s.type === 'class_title_melhores') raw.push({ label: `Destaques — ${s.className}`, index: idx });
+      else if (s.type === 'intro_redacao') raw.push({ label: s.sectionTitle || 'Concurso de Redação', index: idx });
+      else if (s.type === 'class_title_redacao') raw.push({ label: `Redação — ${s.className}`, index: idx });
+      else if (s.type === 'intro_adventure') raw.push({ label: s.sectionTitle || 'Adventure School', index: idx });
+      else if (s.type === 'class_title_adventure') raw.push({ label: `Adventure — ${s.className}`, index: idx });
+      else if (s.type === 'intro_superacao') raw.push({ label: s.sectionTitle || 'Superação', index: idx });
+      else if (s.type === 'class_title_superacao') raw.push({ label: `Superação — ${s.className}`, index: idx });
+      else if (s.type === 'closing_thanks') raw.push({ label: 'Encerramento', index: idx });
     });
-    return list;
+    return raw.map((m, pos) => ({
+      ...m,
+      endIndex: pos + 1 < raw.length ? raw[pos + 1].index - 1 : slides.length - 1,
+    }));
   }, [slides]);
+
+  const getSlideNavInfo = (s: GalaSlide, idx: number): { title: string; subtitle: string; searchText: string } => {
+    if (s.student) {
+      const sub = [s.className || s.student.className, s.student.medalLabel].filter(Boolean).join(' • ');
+      return {
+        title: s.student.name,
+        subtitle: sub,
+        searchText: `${s.student.name} ${sub}`.toLowerCase(),
+      };
+    }
+    if (s.type === 'award_grid_summary') {
+      const names = (s.gridStudents || []).map(st => st.name).join(', ');
+      return {
+        title: `Mural (${(s.gridStudents || []).length} alunos)`,
+        subtitle: `${s.className || ''} ${names ? `• ${names}` : ''}`.trim(),
+        searchText: `${s.className || ''} ${names}`.toLowerCase(),
+      };
+    }
+    const title = s.sectionTitle || s.className || s.subtitle || `Slide ${idx + 1}`;
+    const sub = s.className && s.sectionTitle ? s.className : (s.subtitle || '');
+    return {
+      title,
+      subtitle: sub,
+      searchText: `${title} ${sub}`.toLowerCase(),
+    };
+  };
+
+  useEffect(() => {
+    if (showNavigator) {
+      const activeSection = sectionMarkers.find(m => currentIdx >= m.index && currentIdx <= m.endIndex);
+      setSelectedNavSectionIdx(activeSection ? activeSection.index : (sectionMarkers[0]?.index ?? null));
+      setNavSearch('');
+    }
+  }, [showNavigator, currentIdx, sectionMarkers]);
 
   if (loading) {
     return (
@@ -1800,37 +1846,176 @@ export default function GalaPresentation() {
               color: '#fff',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0, color: '#EFBD39' }}>Pular para Seção da Cerimônia</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <h3 style={{ margin: 0, color: '#EFBD39' }}>Pular para Seção ou Slide da Cerimônia</h3>
               <button onClick={() => setShowNavigator(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
                 <X size={20} />
               </button>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '0.6rem' }}>
-              {sectionMarkers.map(m => (
-                <button
-                  key={m.index}
-                  onClick={() => {
-                    setCurrentIdx(m.index);
-                    setShowNavigator(false);
-                  }}
-                  style={{
-                    padding: '0.7rem 0.9rem',
-                    borderRadius: '10px',
-                    border: currentIdx === m.index ? '1px solid #EFBD39' : '1px solid rgba(255,255,255,0.12)',
-                    background: currentIdx === m.index ? 'rgba(239,189,57,0.2)' : 'rgba(255,255,255,0.04)',
-                    color: '#F7E99C',
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                    fontSize: '0.86rem',
-                    fontWeight: 600,
-                  }}
-                >
-                  <div>{m.label}</div>
-                  <div style={{ fontSize: '0.72rem', color: '#A6A6A6' }}>Slide {m.index + 1}</div>
-                </button>
-              ))}
-            </div>
+            <input
+              type="text"
+              value={navSearch}
+              onChange={e => setNavSearch(e.target.value)}
+              placeholder="Buscar aluno por nome ou turma para ir direto ao slide..."
+              autoFocus
+              style={{
+                width: '100%',
+                marginBottom: '0.9rem',
+                padding: '0.6rem 0.85rem',
+                borderRadius: '10px',
+                border: '1px solid rgba(239,189,57,0.35)',
+                background: 'rgba(255,255,255,0.06)',
+                color: '#fff',
+                fontSize: '0.88rem',
+                outline: 'none',
+              }}
+            />
+            {navSearch.trim() ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', maxHeight: '52vh', overflowY: 'auto' }}>
+                {slides
+                  .map((s, idx) => ({ s, idx, info: getSlideNavInfo(s, idx) }))
+                  .filter(item => item.info.searchText.includes(navSearch.trim().toLowerCase()))
+                  .map(({ idx, info }) => (
+                    <button
+                      key={idx}
+                      onClick={() => {
+                        setCurrentIdx(idx);
+                        setShowNavigator(false);
+                      }}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '0.75rem',
+                        padding: '0.6rem 0.85rem',
+                        borderRadius: '9px',
+                        border: currentIdx === idx ? '1px solid #EFBD39' : '1px solid rgba(255,255,255,0.1)',
+                        background: currentIdx === idx ? 'rgba(239,189,57,0.2)' : 'rgba(255,255,255,0.04)',
+                        color: '#fff',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: '0.88rem', color: '#F7E99C' }}>{info.title}</div>
+                        {info.subtitle && <div style={{ fontSize: '0.74rem', color: '#94a3b8' }}>{info.subtitle}</div>}
+                      </div>
+                      <span style={{ fontSize: '0.75rem', color: '#EFBD39', fontWeight: 600, flexShrink: 0 }}>Slide {idx + 1}</span>
+                    </button>
+                  ))}
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '0.6rem' }}>
+                  {sectionMarkers.map(m => {
+                    const isSelected = selectedNavSectionIdx === m.index;
+                    const isCurrent = currentIdx >= m.index && currentIdx <= m.endIndex;
+                    const count = m.endIndex - m.index + 1;
+                    return (
+                      <button
+                        key={m.index}
+                        onClick={() => {
+                          if (count <= 1) {
+                            setCurrentIdx(m.index);
+                            setShowNavigator(false);
+                          } else {
+                            setSelectedNavSectionIdx(m.index);
+                          }
+                        }}
+                        style={{
+                          padding: '0.7rem 0.9rem',
+                          borderRadius: '10px',
+                          border: isSelected ? '1px solid #EFBD39' : isCurrent ? '1px solid rgba(239,189,57,0.5)' : '1px solid rgba(255,255,255,0.12)',
+                          background: isSelected ? 'rgba(239,189,57,0.22)' : 'rgba(255,255,255,0.04)',
+                          color: '#F7E99C',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          fontSize: '0.86rem',
+                          fontWeight: 600,
+                        }}
+                      >
+                        <div>{m.label}</div>
+                        <div style={{ fontSize: '0.72rem', color: '#A6A6A6' }}>
+                          {count > 1 ? `Slides ${m.index + 1}–${m.endIndex + 1} (${count})` : `Slide ${m.index + 1}`}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                {(() => {
+                  const activeSec = sectionMarkers.find(m => m.index === selectedNavSectionIdx);
+                  if (!activeSec || activeSec.endIndex <= activeSec.index) return null;
+                  const sectionSlides = slides.slice(activeSec.index, activeSec.endIndex + 1);
+                  return (
+                    <div style={{ marginTop: '1rem', paddingTop: '0.9rem', borderTop: '1px solid rgba(239,189,57,0.25)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.55rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#EFBD39' }}>
+                          Slides em: {activeSec.label}
+                        </span>
+                        <button
+                          onClick={() => {
+                            setCurrentIdx(activeSec.index);
+                            setShowNavigator(false);
+                          }}
+                          style={{
+                            padding: '0.35rem 0.7rem',
+                            borderRadius: '8px',
+                            border: '1px solid rgba(239,189,57,0.45)',
+                            background: 'rgba(239,189,57,0.14)',
+                            color: '#F7E99C',
+                            fontSize: '0.76rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Ir para início da seção (Slide {activeSec.index + 1})
+                        </button>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '0.45rem', maxHeight: '32vh', overflowY: 'auto' }}>
+                        {sectionSlides.map((s, offset) => {
+                          const idx = activeSec.index + offset;
+                          const info = getSlideNavInfo(s, idx);
+                          return (
+                            <button
+                              key={idx}
+                              onClick={() => {
+                                setCurrentIdx(idx);
+                                setShowNavigator(false);
+                              }}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: '0.5rem',
+                                padding: '0.5rem 0.7rem',
+                                borderRadius: '8px',
+                                border: currentIdx === idx ? '1px solid #EFBD39' : '1px solid rgba(255,255,255,0.1)',
+                                background: currentIdx === idx ? 'rgba(239,189,57,0.2)' : 'rgba(255,255,255,0.03)',
+                                color: '#fff',
+                                textAlign: 'left',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#F7E99C', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {info.title}
+                                </div>
+                                {info.subtitle && (
+                                  <div style={{ fontSize: '0.7rem', color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    {info.subtitle}
+                                  </div>
+                                )}
+                              </div>
+                              <span style={{ fontSize: '0.7rem', color: '#EFBD39', fontWeight: 600, flexShrink: 0 }}>#{idx + 1}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </>
+            )}
           </div>
         </div>
       )}

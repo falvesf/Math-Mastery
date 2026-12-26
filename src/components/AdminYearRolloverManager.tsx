@@ -6,9 +6,11 @@ import { useTenant } from '../contexts/TenantContext';
 import { useDialog } from '../contexts/DialogContext';
 import {
   buildDefaultClassPromotions,
+  cleanupPostRolloverStudents,
   executeTenantYearRollover,
   loadRolloverRecord,
   needsTenantYearRollover,
+  restoreClassesFromMemoryChests,
   type ClassPromotionMapping,
   type YearRolloverRecord,
 } from '../lib/yearRollover';
@@ -36,6 +38,7 @@ export default function AdminYearRolloverManager({
   const [running, setRunning] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [progressPct, setProgressPct] = useState(0);
+  const [cleaningPending, setCleaningPending] = useState(false);
   const [promptInfo, setPromptInfo] = useState<{ needed: boolean; closingYear: number; targetYear: number } | null>(null);
   const [promptDismissed, setPromptDismissed] = useState(false);
 
@@ -146,6 +149,74 @@ export default function AdminYearRolloverManager({
       );
     } else {
       await showAlert('Erro na Virada de Ano', res.error || 'Ocorreu um erro ao executar a virada de ano.');
+    }
+  };
+
+  const handleCleanupPending = async () => {
+    if (!tenantId) return;
+    const refClosingYear = record?.lastRolledOverFrom || closingYear;
+    const confirmed = await showConfirm(
+      'Zerar Pré-autorizados e Pendentes',
+      `Deseja arquivar e zerar o XP dos alunos pré-autorizados (e contas vinculadas em tenant_users) de "${tenant?.name || 'esta escola'}", aplicando também a promoção das turmas configurada ao lado?`
+    );
+    if (!confirmed) return;
+
+    setCleaningPending(true);
+    setProgressPct(5);
+    setProgressText('Iniciando limpeza dos pendentes...');
+    const res = await cleanupPostRolloverStudents({
+      tenantId,
+      closingYear: refClosingYear,
+      promotions,
+      onProgress: (label, pct) => {
+        setProgressText(label);
+        setProgressPct(pct);
+      },
+    });
+    setCleaningPending(false);
+
+    if (res.ok) {
+      onRefreshStudents?.();
+      await showAlert(
+        'Limpeza Concluída!',
+        `• Contas de alunos zeradas/promovidas: ${res.usersReset}\n• Registros de XP pré-autorizados zerados: ${res.preAuthXpResetCount}\n• Turmas pré-autorizadas atualizadas: ${res.preAuthPromoted}`
+      );
+    } else {
+      await showAlert('Erro na Limpeza', res.error || 'Não foi possível concluir a limpeza.');
+    }
+  };
+
+  const handleRestoreClassesFromChest = async () => {
+    if (!tenantId) return;
+    const refClosingYear = record?.lastRolledOverFrom || closingYear;
+    const confirmed = await showConfirm(
+      `Restaurar Turmas pelo Baú ${refClosingYear}`,
+      `Esta ação lê a turma original de ${refClosingYear} salva no Baú de cada aluno e aplica apenas 1 promoção conforme a tabela ao lado (ex: quem era 8º ano em ${refClosingYear} vai para 9º ano; quem era 6º vai para 7º).\n\nDeseja corrigir as turmas agora?`
+    );
+    if (!confirmed) return;
+
+    setCleaningPending(true);
+    setProgressPct(5);
+    setProgressText(`Lendo Baús de ${refClosingYear}...`);
+    const res = await restoreClassesFromMemoryChests({
+      tenantId,
+      closingYear: refClosingYear,
+      promotions,
+      onProgress: (label, pct) => {
+        setProgressText(label);
+        setProgressPct(pct);
+      },
+    });
+    setCleaningPending(false);
+
+    if (res.ok) {
+      onRefreshStudents?.();
+      await showAlert(
+        'Turmas Restauradas!',
+        `• Baús verificados: ${res.totalChecked}\n• Alunos com turma corrigida: ${res.updatedCount}`
+      );
+    } else {
+      await showAlert('Erro na Restauração', res.error || 'Não foi possível restaurar as turmas.');
     }
   };
 
@@ -299,7 +370,7 @@ export default function AdminYearRolloverManager({
             </div>
           </div>
 
-          {running && (
+          {(running || cleaningPending) && (
             <div style={{ padding: '0.9rem', borderRadius: '10px', border: '1px solid var(--gold-primary)', background: 'rgba(0,0,0,0.35)' }}>
               <div style={{ fontSize: '0.86rem', color: 'var(--gold-primary)', marginBottom: '0.4rem' }}>{progressText} ({progressPct}%)</div>
               <div style={{ height: '8px', borderRadius: '999px', background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
@@ -311,7 +382,7 @@ export default function AdminYearRolloverManager({
           <button
             type="button"
             onClick={handleExecuteRollover}
-            disabled={running}
+            disabled={running || cleaningPending}
             className="login-btn"
             style={{
               marginTop: 'auto',
@@ -329,6 +400,52 @@ export default function AdminYearRolloverManager({
             <ShieldAlert size={18} />
             {running ? 'Executando Virada de Ano...' : `Executar Virada de Ano (${closingYear} → ${newYear})`}
           </button>
+
+          <button
+            type="button"
+            onClick={handleCleanupPending}
+            disabled={running || cleaningPending}
+            className="login-btn"
+            style={{
+              padding: '0.65rem 1rem',
+              background: 'rgba(56, 189, 248, 0.14)',
+              color: '#7dd3fc',
+              fontWeight: 600,
+              fontSize: '0.86rem',
+              border: '1px solid rgba(56, 189, 248, 0.4)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '0.45rem',
+            }}
+          >
+            <RotateCcw size={16} />
+            {cleaningPending ? 'Processando...' : 'Zerar Pré-autorizados / Pendentes na Virada'}
+          </button>
+
+          {record?.lastRolledOverFrom && (
+            <button
+              type="button"
+              onClick={handleRestoreClassesFromChest}
+              disabled={running || cleaningPending}
+              className="login-btn"
+              style={{
+                padding: '0.65rem 1rem',
+                background: 'rgba(16, 185, 129, 0.14)',
+                color: '#6ee7b7',
+                fontWeight: 600,
+                fontSize: '0.86rem',
+                border: '1px solid rgba(16, 185, 129, 0.4)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.45rem',
+              }}
+            >
+              <Archive size={16} />
+              {`Corrigir Turmas pelo Baú ${record.lastRolledOverFrom}`}
+            </button>
+          )}
         </div>
 
         {/* Tabela de Promoção das Turmas */}
