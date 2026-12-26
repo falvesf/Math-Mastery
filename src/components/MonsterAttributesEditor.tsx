@@ -1133,9 +1133,10 @@ export const MonsterAttributesEditor: React.FC<MonsterAttributesEditorProps> = (
                 setIsGeneratingQuotes(true);
                 try {
                   const quotes = await generateMonsterQuotesWithAI({
-                    monsterName: monsterName || 'Monstro',
+                    monsterName: monsterName || (isAnimal ? 'Animal' : 'Monstro'),
                     gender: value.gender || 'male',
                     level: value.stats?.level || 1,
+                    isAnimal,
                     biography: value.biography,
                     attacks: monsterAttacks,
                     quotes: value.quotes
@@ -1345,10 +1346,12 @@ export const MonsterAttributesEditor: React.FC<MonsterAttributesEditorProps> = (
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <div>
               <h4 style={{ margin: 0, color: '#c084fc', fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <Sparkles size={16} /> Biografia & Alma da Criatura (Bestiário)
+                <Sparkles size={16} /> {isAnimal ? 'Biografia & Perfil do Animal' : 'Biografia & Alma da Criatura (Bestiário)'}
               </h4>
               <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                Esta é a biografia canônica completa. No Bestiário do aluno, ela se revela dinamicamente conforme os alunos enfrentam o monstro!
+                {isAnimal
+                  ? 'Descrição natural sobre o habitat, temperamento e convivência deste animal no rancho.'
+                  : 'Esta é a biografia canônica completa. No Bestiário do aluno, ela se revela dinamicamente conforme os alunos enfrentam o monstro!'}
               </p>
             </div>
             <button
@@ -1362,9 +1365,10 @@ export const MonsterAttributesEditor: React.FC<MonsterAttributesEditorProps> = (
                     return { itemId: d.itemId, itemTitle: found?.title || found?.name || 'Item' };
                   });
                   const bio = await generateMonsterBiographyWithAI({
-                    monsterName: monsterName || 'Monstro',
+                    monsterName: monsterName || (isAnimal ? 'Animal' : 'Monstro'),
                     gender: value.gender || 'male',
                     level: value.stats?.level || 1,
+                    isAnimal,
                     attacks: monsterAttacks,
                     drops: dropItemTitles,
                     quotes: value.quotes

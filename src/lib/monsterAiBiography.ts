@@ -4,6 +4,7 @@ export interface MonsterLoreContext {
   monsterName: string;
   gender?: string;
   level?: number;
+  isAnimal?: boolean;
   attacks?: any;
   drops?: Array<{ itemId: string; itemTitle?: string }>;
   quotes?: any;
@@ -20,7 +21,15 @@ export interface MonsterLoreContext {
  * Fallback procedural épico de RPG para biografia do monstro caso a IA esteja offline ou sem API key
  */
 function generateProceduralMonsterBio(ctx: MonsterLoreContext): string {
-  const name = ctx.monsterName || 'A Criatura';
+  const name = ctx.monsterName || (ctx.isAnimal ? 'Este Animal' : 'A Criatura');
+
+  if (ctx.isAnimal) {
+    return [
+      `${name} é um animal de hábitos tranquilos, adaptado à vida ao ar livre nos campos e bosques da região. Costuma caminhar em busca de alimento fresco e observar com curiosidade quem se aproxima com calma.`,
+      `Na natureza, prefere evitar conflitos, mantendo distância de predadores e reagindo apenas quando se sente ameaçado. Quando percebe gestos gentis ou sente o cheiro de sua comida favorita, aproxima-se aos poucos com confiança.`,
+      `Depois de domesticado e levado ao Rancho, torna-se um companheiro dedicado e afetuoso. Bem alimentado, hidratado e cuidado, acompanha o jogador nas jornadas e ajuda a coletar recompensas pelo caminho.`,
+    ].join('\n\n');
+  }
 
   const intros = [
     `Uma lenda ancestral ecoa pelos corredores das masmorras sobre ${name}, uma entidade temida até mesmo pelos guerreiros mais experientes.`,
@@ -49,14 +58,27 @@ export async function generateMonsterBiographyWithAI(ctx: MonsterLoreContext): P
 
   if (cfg?.apiKey) {
     try {
-      const systemPrompt = `Você é um sábio cronista e mestre de RPG medieval clássico. Escreva a biografia oficial de uma criatura para o Bestiário Oficial do jogo.
+      const systemPrompt = ctx.isAnimal
+        ? `Você é um naturalista e cuidador de animais de um jogo educativo. Escreva a biografia oficial de um animal domesticável (pet/fazenda) em português do Brasil.
+O texto deve ser NATURAL, REALISTA, ACOLHEDOR e educativo — SEM fantasia sombria, SEM tratá-lo como vilão, monstro maligno, espírito espectral ou criatura amaldiçoada.
+Divida em 3 parágrafos curtos:
+1. Habitat natural, aparência e hábitos típicos da espécie na natureza.
+2. Temperamento e comportamento ao encontrar exploradores (cauteloso, curioso, reage bem a calma e alimento).
+3. Convivência no Rancho e parceria com o jogador quando domesticado e bem cuidado.
+Mantenha o texto direto, envolvente, em português do Brasil, sem formatações estranhas ou emojis excessivos.`
+        : `Você é um sábio cronista e mestre de RPG medieval clássico. Escreva a biografia oficial de uma criatura para o Bestiário Oficial do jogo.
 O texto deve ser atmosférico, épico e dividido em 3 parágrafos curtos:
 1. Origem e lenda da criatura.
 2. Comportamento e perigos em combate (perigo GERAL, sem citar nomes de golpes/ataques específicos).
 3. Mistério sobre as relíquias e tesouros que ela guarda (sem revelar quais itens são nem quantos exatamente).
 REGRA IMPORTANTE: NÃO revele os golpes/ataques exatos nem os drops/espólios exatos — apenas insinue mistério, pois o aluno deve descobri-los enfrentando a criatura. Mantenha o texto imersivo, direto, em português do Brasil e sem formatações estranhas ou emojis excessivos.`;
 
-      const userPrompt = `Nome do Monstro: "${ctx.monsterName}"
+      const userPrompt = ctx.isAnimal
+        ? `Nome do Animal: "${ctx.monsterName}"
+Gênero: ${ctx.gender || 'indefinido'}
+Nível: ${ctx.level || 1}
+Sons/Reações: "${ctx.quotes?.defeat || '...'}"`
+        : `Nome do Monstro: "${ctx.monsterName}"
 Gênero: ${ctx.gender || 'indefinido'}
 Nível Estimado: ${ctx.level || 1}
 Falas do Monstro: "${ctx.quotes?.defeat || '...'}"`;
@@ -202,7 +224,11 @@ export async function generateMonsterQuotesWithAI(ctx: MonsterLoreContext): Prom
     try {
       const bioExcerpt = (ctx.biography || '').split('\n')[0].slice(0, 220);
 
-      const systemPrompt = `Você é um designer de diálogos de batalha de um RPG educativo. Gere as falas de um monstro para 5 faixas de vida, EM PORTUGUÊS DO BRASIL.
+      const systemPrompt = ctx.isAnimal
+        ? `Você é um designer de sons/reações de animais domesticáveis em um jogo educativo. Gere onomatopeias naturais do animal para 5 momentos, EM PORTUGUÊS DO BRASIL (sem tom maligno ou de vilão).
+Retorne APENAS JSON válido, sem markdown, no formato exato:
+{"hp100_80":"...","hp79_50":"...","hp49_25":"...","hp24_0":"...","defeat":"..."}`
+        : `Você é um designer de diálogos de batalha de um RPG educativo. Gere as falas de um monstro para 5 faixas de vida, EM PORTUGUÊS DO BRASIL.
 Cada fala deve ser uma ONOMATOPEIA ou grunhido curto (1 a 2 palavras, no máximo ~5 palavras), terminando sem pontuação exagerada, com tom crescente de desespero conforme a vida cai.
 Retorne APENAS JSON válido, sem markdown, no formato exato:
 {"hp100_80":"...","hp79_50":"...","hp49_25":"...","hp24_0":"...","defeat":"..."}`;
