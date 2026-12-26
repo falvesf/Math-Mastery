@@ -523,6 +523,7 @@ export const MonsterBestiaryModal: React.FC<MonsterBestiaryModalProps> = ({
                           {entry.avatarConfig ? (
                             <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
                               <MonsterThumb
+                                thumbKey={`bestiary-${entry.id}`}
                                 modelUrl={entry.avatarConfig.customModelUrl}
                                 skinUrl={entry.avatarConfig.customSkinUrl || entry.coverImageUrl}
                                 avatarConfig={entry.avatarConfig}
