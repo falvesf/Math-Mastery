@@ -5,6 +5,7 @@ import { SkinViewer, IdleAnimation } from 'skinview3d';
 import { supabase } from '../lib/supabase';
 import AvatarCharacter from './AvatarCharacter';
 import CustomModelViewer from './CustomModelViewer';
+import MonsterThumb from './MonsterThumb';
 import { buildDynamicStudentBiography } from '../lib/monsterAiBiography';
 import { fetchStudentBestiaryCompendium, type BestiaryCompendiumEntry, type StudentBestiaryCompendium } from '../lib/achievementHistory';
 
@@ -521,18 +522,13 @@ export const MonsterBestiaryModal: React.FC<MonsterBestiaryModalProps> = ({
                         }}>
                           {entry.avatarConfig ? (
                             <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-                              <AvatarCharacter
-                                key={`sidebar-avatar-${entry.id}`}
-                                config={{
-                                  ...entry.avatarConfig,
-                                  customSkinUrl: entry.avatarConfig.customSkinUrl || entry.coverImageUrl,
-                                  customZoom: entry.avatarConfig.customModelUrl ? 0.95 : (entry.avatarConfig.customZoom || 1)
-                                }}
-                                size={entry.avatarConfig.customModelUrl ? 32 : 18}
-                                animation="idle"
-                                interactive={false}
-                                paused={true}
-                                role="monster"
+                              <MonsterThumb
+                                modelUrl={entry.avatarConfig.customModelUrl}
+                                skinUrl={entry.avatarConfig.customSkinUrl || entry.coverImageUrl}
+                                avatarConfig={entry.avatarConfig}
+                                rotY={entry.avatarConfig.customRotY || 0}
+                                zoom={entry.avatarConfig.customZoom || 1}
+                                size={36}
                               />
                             </div>
                           ) : entry.coverImageUrl ? (
