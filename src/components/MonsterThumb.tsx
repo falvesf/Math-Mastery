@@ -5,6 +5,7 @@ import * as THREE from 'skinview3d/node_modules/three';
 import { GLTFLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import { PlayerObject } from 'skinview3d';
 import { applyEnvironment, tuneMaterialsForEnv, applyTextureAnisotropy } from '../lib/studioEnv';
+import { applyPetCoatColor, attachPetAccessories, type PetAppearance } from '../lib/petCustomization';
 import { generateMinecraftSkinUrl } from '../lib/SkinGenerator';
 
 /**
@@ -117,6 +118,13 @@ async function buildThumb(opts: { modelUrl?: string; skinUrl?: string; avatarCon
         } catch { /* mantém a textura do glb */ }
       }
       applyTextureAnisotropy(model, _renderer);
+      if (opts.petAppearance) {
+        const wrap = new THREE.Group();
+        wrap.add(model);
+        if (opts.petAppearance.coatColor) applyPetCoatColor(model, opts.petAppearance.coatColor);
+        attachPetAccessories(model, opts.petAppearance);
+        return renderObject(wrap, opts.rotY, opts.zoom, true);
+      }
       return renderObject(model, opts.rotY, opts.zoom, true);
     } catch { /* cai para skin/bloco */ }
   }
@@ -161,23 +169,26 @@ interface MonsterThumbProps {
   zoom?: number;
   size?: number;
   fallbackIcon?: any;
+  petAppearance?: PetAppearance | null;
+  transparentBg?: boolean;
 }
 
-export default function MonsterThumb({ thumbKey, modelUrl, skinUrl, avatarConfig, slim, rotY, zoom, size = 56, fallbackIcon }: MonsterThumbProps) {
+export default function MonsterThumb({ thumbKey, modelUrl, skinUrl, avatarConfig, slim, rotY, zoom, size = 56, fallbackIcon, petAppearance, transparentBg = false }: MonsterThumbProps) {
   const [url, setUrl] = useState<string | null>(thumbCache.has(thumbKey) ? thumbCache.get(thumbKey)! : null);
   const [err, setErr] = useState<string | null>(null);
+  const appKey = JSON.stringify(petAppearance || null);
   useEffect(() => {
     let alive = true;
     const cached = thumbCache.get(thumbKey);
     if (cached !== undefined) { setUrl(cached); return; }
     setUrl(null); setErr(null);
-    getOrBuild(thumbKey, { modelUrl, skinUrl, avatarConfig, slim, rotY, zoom })
+    getOrBuild(thumbKey, { modelUrl, skinUrl, avatarConfig, slim, rotY, zoom, petAppearance })
       .then((u) => { if (!alive) return; if (u) setUrl(u); else setErr('render vazio'); })
       .catch((e) => { if (alive) setErr(String((e && (e as any).message) || e)); });
     return () => { alive = false; };
-  }, [thumbKey, modelUrl, skinUrl, slim, rotY, zoom]);
+  }, [thumbKey, modelUrl, skinUrl, slim, rotY, zoom, appKey]);
   return (
-    <div style={{ width: size, height: size, flexShrink: 0, borderRadius: 8, background: 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
+    <div style={{ width: size, height: size, flexShrink: 0, borderRadius: transparentBg ? 0 : 8, background: transparentBg ? 'transparent' : 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
       {url ? (
         <img src={url} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
       ) : (fallbackIcon || null)}

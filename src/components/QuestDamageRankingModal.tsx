@@ -2,6 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { Trophy, Swords, X, Crown, Calendar, Eye, EyeOff, Sparkles, Shield, Award } from 'lucide-react';
 import LazyAnimatedAvatar from './LazyAnimatedAvatar';
 import CachedImage from './CachedImage';
+import MonsterThumb from './MonsterThumb';
+import { fetchAnimalModels } from '../lib/model3d';
+import { getSafeUrl } from '../lib/utils';
 import { type EquippedItem } from './AvatarCharacter';
 import { getRankForXp } from '../lib/ranks';
 import { supabase } from '../lib/supabase';
@@ -45,6 +48,7 @@ export const QuestDamageRankingModal: React.FC<QuestDamageRankingModalProps> = (
   const [ranking, setRanking] = useState<QuestDamageRankingData | null>(null);
   const [showAvatars, setShowAvatars] = useState(true);
   const [rankingEquippedItems, setRankingEquippedItems] = useState<Record<string, EquippedItem[]>>({});
+  const [equippedPetByStudent, setEquippedPetByStudent] = useState<Record<string, { name: string; level: number; model?: any; appearance?: any }>>({});
 
   useEffect(() => {
     if (!isOpen || !questId) return;
@@ -73,11 +77,19 @@ export const QuestDamageRankingModal: React.FC<QuestDamageRankingModalProps> = (
 
     const fetchEquipped = async () => {
       try {
-        const { data: snap } = await supabase
-          .from('user_items')
-          .select('*')
-          .eq('equipped', true)
-          .in('student_id', studentIds);
+        const [{ data: snap }, { data: petRows }, aModels] = await Promise.all([
+          supabase.from('user_items').select('*').eq('equipped', true).in('student_id', studentIds),
+          supabase.from('pets').select('student_id, name, species_name, level, animal_model_id, stats').eq('equipped', true).in('student_id', studentIds),
+          fetchAnimalModels(tenantId).catch(() => []),
+        ]);
+        const pMap: Record<string, { name: string; level: number; model?: any; appearance?: any }> = {};
+        (petRows || []).forEach((pr: any) => {
+          const mm = aModels.find((m: any) => pr.animal_model_id && String(m.id) === String(pr.animal_model_id))
+            || aModels.find((m: any) => pr.species_name && m.name?.toLowerCase() === String(pr.species_name).toLowerCase())
+            || null;
+          pMap[pr.student_id] = { name: pr.name || pr.species_name || 'Pet', level: pr.level || 1, model: mm, appearance: pr.stats?.appearance || null };
+        });
+        setEquippedPetByStudent(pMap);
 
         if (!snap) return;
         const missingTransformIds: string[] = [];
@@ -611,6 +623,32 @@ export const QuestDamageRankingModal: React.FC<QuestDamageRankingModalProps> = (
                                 fontWeight: 'bold'
                               }}>
                                 ⚔️
+                              </div>
+                            )}
+                            {equippedPetByStudent[entry.studentId] && (
+                              <div
+                                title={`Pet: ${equippedPetByStudent[entry.studentId].name} (Nv.${equippedPetByStudent[entry.studentId].level})`}
+                                style={{
+                                  position: 'absolute',
+                                  right: -Math.round(avatarSize * 0.48),
+                                  bottom: -Math.round(avatarSize * 0.24),
+                                  display: 'flex',
+                                  alignItems: 'flex-end',
+                                  justifyContent: 'center',
+                                  pointerEvents: 'none',
+                                  zIndex: 5,
+                                  animation: 'float 3s ease-in-out infinite',
+                                }}
+                              >
+                                {equippedPetByStudent[entry.studentId].model?.url && /\.(glb|gltf)/i.test(equippedPetByStudent[entry.studentId].model.url) ? (() => {
+                                  const ep = equippedPetByStudent[entry.studentId];
+                                  const m = ep.model;
+                                  const cfg = m.config as any;
+                                  const fwd = cfg?.modelForward || 'z';
+                                  const rotY = cfg?.customRotY != null ? Number(cfg.customRotY) + 180 : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
+                                  const appKey = JSON.stringify(ep.appearance || null);
+                                  return <MonsterThumb thumbKey={`dmg_pet_${m.id}_${m.url}_${appKey}`} modelUrl={getSafeUrl(m.url) || m.url} rotY={rotY} zoom={Number(cfg?.customZoom ?? 1)} size={Math.max(24, Math.round(avatarSize * 0.68))} petAppearance={ep.appearance} transparentBg fallbackIcon={<span style={{ fontSize: '0.85rem' }}>🐾</span>} />;
+                                })() : <span style={{ fontSize: '0.85rem' }}>🐾</span>}
                               </div>
                             )}
                           </div>

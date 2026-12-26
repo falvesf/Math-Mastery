@@ -658,7 +658,7 @@ export default function AdminDashboard() {
   const [preAuthStudents, setPreAuthStudents] = useState<UserData[]>([]);
   const [preAuthFilter, setPreAuthFilter] = useState<'include' | 'exclude' | 'only'>('include');
   const [allUserItems, setAllUserItems] = useState<Record<string, any[]>>({});
-  const [userEquippedPets, setUserEquippedPets] = useState<Record<string, { name: string; level: number; model?: any }>>({});
+  const [userEquippedPets, setUserEquippedPets] = useState<Record<string, { name: string; level: number; model?: any; appearance?: any }>>({});
   const [loading, setLoading] = useState(false);
   const [evaluations, setEvaluations] = useState<EvaluationType[]>([]);
   const [schoolClasses, setSchoolClasses] = useState<ClassDef[]>([]);
@@ -1218,15 +1218,15 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
     // Pets equipados dos usuários para exibir junto ao avatar na listagem
     try {
       const [{ data: eqPets }, aModels] = await Promise.all([
-        supabase.from('pets').select('student_id, name, species_name, level, animal_model_id').eq('equipped', true),
+        supabase.from('pets').select('student_id, name, species_name, level, animal_model_id, stats').eq('equipped', true),
         fetchAnimalModels(tenantId).catch(() => []),
       ]);
-      const pMap: Record<string, { name: string; level: number; model?: any }> = {};
+      const pMap: Record<string, { name: string; level: number; model?: any; appearance?: any }> = {};
       (eqPets || []).forEach((pr: any) => {
         const mm = aModels.find((m: any) => pr.animal_model_id && String(m.id) === String(pr.animal_model_id))
           || aModels.find((m: any) => pr.species_name && m.name?.toLowerCase() === String(pr.species_name).toLowerCase())
           || null;
-        pMap[pr.student_id] = { name: pr.name || pr.species_name || 'Pet', level: pr.level || 1, model: mm };
+        pMap[pr.student_id] = { name: pr.name || pr.species_name || 'Pet', level: pr.level || 1, model: mm, appearance: pr.stats?.appearance || null };
       });
       setUserEquippedPets(pMap);
     } catch { /* noop */ }
@@ -3412,15 +3412,17 @@ const [bulkCoinsReason, setBulkCoinsReason] = useState('');
                                 {userEquippedPets[student.uid] && (
                                   <div
                                     title={`Pet: ${userEquippedPets[student.uid].name} (Nv.${userEquippedPets[student.uid].level})`}
-                                    style={{ position: 'absolute', right: -10, bottom: -4, width: 26, height: 26, borderRadius: '50%', background: 'rgba(15,23,42,0.92)', border: '1.5px solid #fbbf24', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', pointerEvents: 'none', zIndex: 4 }}
+                                    style={{ position: 'absolute', right: -22, bottom: -12, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', pointerEvents: 'none', zIndex: 4, animation: 'float 3s ease-in-out infinite' }}
                                   >
                                     {userEquippedPets[student.uid].model?.url && /\.(glb|gltf)/i.test(userEquippedPets[student.uid].model.url) ? (() => {
-                                      const m = userEquippedPets[student.uid].model;
+                                      const up = userEquippedPets[student.uid];
+                                      const m = up.model;
                                       const cfg = m.config as any;
                                       const fwd = cfg?.modelForward || 'z';
                                       const rotY = cfg?.customRotY != null ? Number(cfg.customRotY) + 180 : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
-                                      return <MonsterThumb thumbKey={`adm_pet_${m.id}_${m.url}`} modelUrl={getSafeUrl(m.url) || m.url} rotY={rotY} zoom={Number(cfg?.customZoom ?? 1)} size={22} fallbackIcon={<span style={{ fontSize: '0.7rem' }}>🐾</span>} />;
-                                    })() : <span style={{ fontSize: '0.7rem' }}>🐾</span>}
+                                      const appKey = JSON.stringify(up.appearance || null);
+                                      return <MonsterThumb thumbKey={`adm_pet_${m.id}_${m.url}_${appKey}`} modelUrl={getSafeUrl(m.url) || m.url} rotY={rotY} zoom={Number(cfg?.customZoom ?? 1)} size={34} petAppearance={up.appearance} transparentBg fallbackIcon={<span style={{ fontSize: '0.9rem' }}>🐾</span>} />;
+                                    })() : <span style={{ fontSize: '0.9rem' }}>🐾</span>}
                                   </div>
                                 )}
                               </div>

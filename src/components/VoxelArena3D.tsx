@@ -1016,6 +1016,7 @@ export interface VoxelArena3DProps {
   petName?: string;
   /** Incrementa a cada golpe do pet → dispara a animação (bote). */
   petAttackTick?: number;
+  petCollectTick?: number;
   petAppearance?: PetAppearance | null;
 
   // --- Monstro (3D) ---
@@ -1103,6 +1104,8 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
   petName,
   // @ts-ignore
   petAttackTick,
+  // @ts-ignore
+  petCollectTick,
   // @ts-ignore
   petAppearance,
   // @ts-ignore
@@ -1227,6 +1230,8 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
   const petGroupRef = useRef<THREE.Group | null>(null);
   const lastPetTickRef = useRef(0);
   const petLungeUntilRef = useRef(0);
+  const lastPetCollectTickRef = useRef(0);
+  const petCollectUntilRef = useRef(0);
   // Jogador nativo (skinview3d): quando não há GLB customizado, o boneco é o próprio
   // PlayerObject do skinview3d, inserido direto na cena — fidelidade total (expressões,
   // glint, sparkles, animações), já que agora usamos a mesma versão do Three (0.156).
@@ -1886,19 +1891,30 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
       }
       if (unifiedPlayerMixerRef.current) unifiedPlayerMixerRef.current.update(delta);
 
-      // PET aliado: dá um bote sempre que o pet ataca (petAttackTick muda).
+      // PET aliado: dá um bote ao atacar (petAttackTick) ou corre até os drops (petCollectTick).
       if (petGroupRef.current) {
         const tick = Number(petAttackTick || 0);
         if (tick !== lastPetTickRef.current) { lastPetTickRef.current = tick; petLungeUntilRef.current = performance.now() + 420; }
+        const cTick = Number(petCollectTick || 0);
+        if (cTick !== lastPetCollectTickRef.current) { lastPetCollectTickRef.current = cTick; petCollectUntilRef.current = performance.now() + 780; }
         const nowP = performance.now();
-        if (nowP < petLungeUntilRef.current) {
+        if (nowP < petCollectUntilRef.current) {
+          const pr = 1 - (petCollectUntilRef.current - nowP) / 780;
+          const runArc = Math.sin(Math.min(1, pr) * Math.PI);
+          const hopRun = Math.abs(Math.sin(pr * Math.PI * 4)) * 0.22;
+          petGroupRef.current.position.set(-2.35 + runArc * 5.2, 0.51 + hopRun, 1.35 - runArc * 0.45);
+          petGroupRef.current.rotation.y = pr < 0.5 ? 1.35 : -1.35;
+          petGroupRef.current.scale.setScalar(1);
+        } else if (nowP < petLungeUntilRef.current) {
           const pr = 1 - (petLungeUntilRef.current - nowP) / 420;
           const hop = Math.sin(Math.min(1, pr) * Math.PI);
           petGroupRef.current.position.set(-2.35 + hop * 1.3, 0.51 + hop * 0.35, 1.35 - hop * 0.45);
+          petGroupRef.current.rotation.y = 0.85;
           petGroupRef.current.scale.setScalar(1);
         } else {
           const idleBob = Math.sin(elapsedTime * 3.2) * 0.03;
           petGroupRef.current.position.set(-2.35, 0.51 + Math.max(0, idleBob), 1.35);
+          petGroupRef.current.rotation.y = 0.85;
           petGroupRef.current.scale.setScalar(1 + Math.sin(elapsedTime * 2.6) * 0.02);
         }
       }

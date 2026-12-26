@@ -13,6 +13,7 @@ import { fetchEconomySettings } from '../lib/economy';
 import { ArrowLeft, Clock, Heart, ShieldAlert, Star, Swords, Shield, Zap, XCircle, Package, Coins, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useDialog } from '../contexts/DialogContext';
 import AvatarCharacter, { type EquippedItem, safeParseAvatarConfig } from '../components/AvatarCharacter';
+import MonsterThumb from '../components/MonsterThumb';
 import CustomModelViewer from '../components/CustomModelViewer';
 import ChestReveal from '../components/ChestReveal';
 import { applyPetBattleResult, savePet } from '../lib/pets';
@@ -163,6 +164,7 @@ export default function QuestGameplay() {
   const [battlePet, setBattlePet] = useState<any>(null);
   const battlePetRef = useRef<any>(null);
   const [petAttackTick, setPetAttackTick] = useState(0);
+  const [petCollectTick, setPetCollectTick] = useState(0);
   const petHitCountRef = useRef(0);
   const [petModelUrl, setPetModelUrl] = useState<string | null>(null);
   const [petSkinUrl, setPetSkinUrl] = useState<string | null>(null);
@@ -3412,15 +3414,15 @@ const dealTransformDamageToPlayer = (damage: number) => {
     if (!battlePet) return;
     if (droppedCoins.length === 0 && droppedBattleItems.length === 0) return;
     const timers: any[] = [];
+    // Inicia a corrida do pet até o lado dos drops antes da coleta
+    timers.push(setTimeout(() => setPetCollectTick(t => t + 1), 450));
     droppedCoins.forEach((coin, idx) => {
       timers.push(setTimeout(() => {
-        setPetAttackTick(t => t + 1);
         collectCoin(coin);
       }, 950 + idx * 130));
     });
     droppedBattleItems.forEach((itemDrop, idx) => {
       timers.push(setTimeout(() => {
-        setPetAttackTick(t => t + 1);
         collectBattleItem(itemDrop);
       }, 1150 + idx * 180));
     });
@@ -4198,6 +4200,7 @@ const dealTransformDamageToPlayer = (damage: number) => {
                 petSkinUrl={petSkinUrl}
                 petName={battlePet?.name || battlePet?.species_name || undefined}
                 petAttackTick={petAttackTick}
+                petCollectTick={petCollectTick}
                 petAppearance={(battlePet as any)?.stats?.appearance || null}
                 playerStatuses={playerStatuses}
                 playerBruiseLevel={playerBruiseLevel}
@@ -5015,6 +5018,30 @@ const dealTransformDamageToPlayer = (damage: number) => {
                         expression={hpPercentage === 100 ? 'normal' : baseExp}
                         interactive={false} 
                       />
+                      {battlePet && (
+                        <div
+                          title={`${battlePet.name || battlePet.species_name || 'Pet'} (Nv.${battlePet.level || 1})`}
+                          style={{ position: 'absolute', right: -54, bottom: -6, display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 5, animation: 'float 3s ease-in-out infinite' }}
+                        >
+                          {petModelUrl ? (
+                            <MonsterThumb
+                              thumbKey={`vic_pet_${battlePet.id}_${petModelUrl}_${JSON.stringify((battlePet as any)?.stats?.appearance || null)}`}
+                              modelUrl={getSafeUrl(petModelUrl) || petModelUrl}
+                              rotY={180}
+                              zoom={1}
+                              size={72}
+                              petAppearance={(battlePet as any)?.stats?.appearance || null}
+                              transparentBg
+                              fallbackIcon={<span style={{ fontSize: '1.8rem' }}>🐾</span>}
+                            />
+                          ) : (
+                            <span style={{ fontSize: '1.8rem' }}>🐾</span>
+                          )}
+                          <span style={{ fontSize: '0.62rem', fontWeight: 700, color: '#fde68a', background: 'rgba(15,23,42,0.85)', padding: '1px 6px', borderRadius: 999, border: '1px solid rgba(251,191,36,0.45)', whiteSpace: 'nowrap' }}>
+                            {battlePet.name || battlePet.species_name} 🐾
+                          </span>
+                        </div>
+                      )}
                       <div className="bruise-overlay" style={{ '--damage-opacity': Math.max(0, Math.min(1, (maxHearts - currentHearts) / maxHearts)) } as any} />
                       {(() => {
                         // Suor baseado em estresse real na tela de vitória

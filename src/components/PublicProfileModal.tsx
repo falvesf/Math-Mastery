@@ -63,7 +63,7 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
   const { userData: currentUser } = useAuth();
   const [isContact, setIsContact] = useState(false);
   const [publicPetsCount, setPublicPetsCount] = useState(0);
-  const [equippedCompanion, setEquippedCompanion] = useState<{ name: string; level: number; model?: any } | null>(null);
+  const [equippedCompanion, setEquippedCompanion] = useState<{ name: string; level: number; model?: any; appearance?: any } | null>(null);
   const [visitingRanch, setVisitingRanch] = useState(false);
 
   useEffect(() => {
@@ -72,7 +72,7 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
     (async () => {
       try {
         const [{ data: petRows }, models] = await Promise.all([
-          supabase.from('pets').select('id, name, species_name, level, equipped, state, animal_model_id').eq('student_id', user.uid).neq('state', 'ran_away'),
+          supabase.from('pets').select('id, name, species_name, level, equipped, state, animal_model_id, stats').eq('student_id', user.uid).neq('state', 'ran_away'),
           fetchAnimalModels(tenantId).catch(() => []),
         ]);
         if (!active) return;
@@ -83,7 +83,7 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
         const mm = models.find((m: any) => eq.animal_model_id && String(m.id) === String(eq.animal_model_id))
           || models.find((m: any) => eq.species_name && m.name?.toLowerCase() === String(eq.species_name).toLowerCase())
           || null;
-        setEquippedCompanion({ name: eq.name || eq.species_name || 'Pet', level: eq.level || 1, model: mm });
+        setEquippedCompanion({ name: eq.name || eq.species_name || 'Pet', level: eq.level || 1, model: mm, appearance: eq.stats?.appearance || null });
       } catch { /* noop */ }
     })();
     return () => { active = false; };
@@ -475,18 +475,12 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
                   title={`Companheiro: ${equippedCompanion.name} (Nv.${equippedCompanion.level}) — Clique para visitar o rancho`}
                   style={{
                     position: 'absolute',
-                    right: -28,
-                    bottom: 8,
-                    width: 78,
-                    height: 78,
-                    borderRadius: '50%',
-                    background: 'rgba(15,23,42,0.92)',
-                    border: '2px solid #fbbf24',
-                    boxShadow: '0 6px 20px rgba(0,0,0,0.55)',
+                    right: -34,
+                    bottom: 6,
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
-                    justifyContent: 'center',
+                    justifyContent: 'flex-end',
                     cursor: 'pointer',
                     zIndex: 32,
                   }}
@@ -495,20 +489,23 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
                     const cfg = equippedCompanion.model.config as any;
                     const fwd = cfg?.modelForward || 'z';
                     const rotY = cfg?.customRotY != null ? Number(cfg.customRotY) + 180 : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
+                    const appKey = JSON.stringify(equippedCompanion.appearance || null);
                     return (
                       <MonsterThumb
-                        thumbKey={`pub_pet_${equippedCompanion.model.id}_${equippedCompanion.model.url}`}
+                        thumbKey={`pub_pet_${equippedCompanion.model.id}_${equippedCompanion.model.url}_${appKey}`}
                         modelUrl={getSafeUrl(equippedCompanion.model.url) || equippedCompanion.model.url}
                         rotY={rotY}
                         zoom={Number(cfg?.customZoom ?? 1)}
-                        size={54}
-                        fallbackIcon={<span style={{ fontSize: '1.6rem' }}>🐾</span>}
+                        size={82}
+                        petAppearance={equippedCompanion.appearance}
+                        transparentBg
+                        fallbackIcon={<span style={{ fontSize: '2rem' }}>🐾</span>}
                       />
                     );
                   })() : (
-                    <span style={{ fontSize: '1.6rem' }}>🐾</span>
+                    <span style={{ fontSize: '2rem' }}>🐾</span>
                   )}
-                  <span style={{ position: 'absolute', bottom: -8, background: '#fbbf24', color: '#0f172a', fontSize: '0.62rem', fontWeight: 800, padding: '1px 6px', borderRadius: 999, maxWidth: 86, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span style={{ marginTop: -4, background: '#fbbf24', color: '#0f172a', fontSize: '0.64rem', fontWeight: 800, padding: '1px 7px', borderRadius: 999, maxWidth: 96, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', boxShadow: '0 2px 8px rgba(0,0,0,0.45)' }}>
                     {equippedCompanion.name}
                   </span>
                 </div>
