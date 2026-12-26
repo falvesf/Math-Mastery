@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Archive, Award, CheckCircle2, Lock, Package, ScrollText, Sparkles, X } from 'lucide-react';
 import {
   loadStudentMemoryChests,
@@ -83,7 +84,7 @@ export default function MemoryChestsModal({
     }
   };
 
-  return (
+  return createPortal(
     <div
       style={{
         position: 'fixed',
@@ -103,21 +104,21 @@ export default function MemoryChestsModal({
         onClick={e => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: '860px',
-          maxHeight: '88vh',
+          maxWidth: '880px',
+          maxHeight: '90vh',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
           border: '1px solid rgba(251, 191, 36, 0.45)',
         }}
       >
-        {/* Cabeçalho */}
-        <div style={{ padding: '1.15rem 1.4rem', borderBottom: '1px solid var(--border-glass)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
+        {/* Cabeçalho fixo */}
+        <div style={{ flexShrink: 0, padding: '1rem 1.35rem', borderBottom: '1px solid var(--border-glass)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
             <Archive size={24} color="var(--gold-primary)" />
             <div>
-              <h2 style={{ margin: 0, fontSize: '1.25rem', color: 'var(--gold-primary)' }}>Baús de Lembranças</h2>
-              <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+              <h2 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--gold-primary)' }}>Baús de Lembranças</h2>
+              <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                 Seus itens e conquistas dos anos anteriores. Resgate itens conforme sua patente atual ({currentRank.name}).
               </p>
             </div>
@@ -127,7 +128,77 @@ export default function MemoryChestsModal({
           </button>
         </div>
 
-        <div style={{ padding: '1.15rem 1.4rem', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        {/* Barra fixa de seleção de ano e guias (não rola junto com o conteúdo) */}
+        {!loading && chests.length > 0 && (
+          <div style={{ flexShrink: 0, padding: '0.85rem 1.35rem', borderBottom: '1px solid var(--border-glass)', display: 'flex', flexDirection: 'column', gap: '0.65rem', background: 'rgba(0,0,0,0.16)' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {chests.map(c => (
+                <button
+                  key={c.year}
+                  onClick={() => { setSelectedYear(c.year); setFeedback(null); }}
+                  className="login-btn"
+                  style={{
+                    padding: '0.45rem 0.9rem',
+                    borderRadius: '10px',
+                    background: activeChest?.year === c.year ? 'var(--gold-primary)' : 'var(--bg-card)',
+                    color: activeChest?.year === c.year ? '#000' : 'var(--text-primary)',
+                    fontWeight: 'bold',
+                    border: '1px solid var(--border-glass)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                  }}
+                >
+                  <Archive size={16} /> {c.chestName}
+                </button>
+              ))}
+            </div>
+
+            {activeChest && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.65rem', padding: '0.7rem 0.95rem', borderRadius: '12px', background: 'rgba(251, 191, 36, 0.08)', border: '1px solid rgba(251, 191, 36, 0.25)' }}>
+                <div style={{ fontSize: '0.86rem' }}>
+                  <strong style={{ color: 'var(--gold-primary)' }}>{activeChest.chestName}</strong> • {activeChest.className} • Patente final: <strong>{activeChest.finalRank}</strong> ({Math.round(activeChest.finalXp).toLocaleString('pt-BR')} XP)
+                </div>
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <button
+                    onClick={() => setActiveView('items')}
+                    className="login-btn"
+                    style={{
+                      padding: '0.45rem 0.85rem',
+                      fontSize: '0.84rem',
+                      background: activeView === 'items' ? 'var(--gold-primary)' : 'transparent',
+                      color: activeView === 'items' ? '#000' : 'var(--text-primary)',
+                      border: '1px solid var(--border-glass)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                    }}
+                  >
+                    <Package size={15} /> Itens Guardados ({activeChest.items.length})
+                  </button>
+                  <button
+                    onClick={() => setActiveView('scroll')}
+                    className="login-btn"
+                    style={{
+                      padding: '0.45rem 0.85rem',
+                      fontSize: '0.84rem',
+                      background: activeView === 'scroll' ? '#f59e0b' : 'transparent',
+                      color: activeView === 'scroll' ? '#000' : 'var(--text-primary)',
+                      border: '1px solid var(--border-glass)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                    }}
+                  >
+                    <ScrollText size={15} /> Pergaminho de Conquistas ({activeChest.scroll.achievements.length})
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div style={{ padding: '1.1rem 1.35rem', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {loading ? (
             <p style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '2rem' }}>Carregando baús...</p>
           ) : chests.length === 0 ? (
@@ -137,72 +208,8 @@ export default function MemoryChestsModal({
             </div>
           ) : (
             <>
-              {/* Seleção de Baú por Ano */}
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                {chests.map(c => (
-                  <button
-                    key={c.year}
-                    onClick={() => { setSelectedYear(c.year); setFeedback(null); }}
-                    className="login-btn"
-                    style={{
-                      padding: '0.5rem 1rem',
-                      borderRadius: '10px',
-                      background: activeChest?.year === c.year ? 'var(--gold-primary)' : 'var(--bg-card)',
-                      color: activeChest?.year === c.year ? '#000' : 'var(--text-primary)',
-                      fontWeight: 'bold',
-                      border: '1px solid var(--border-glass)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.4rem',
-                    }}
-                  >
-                    <Archive size={16} /> {c.chestName}
-                  </button>
-                ))}
-              </div>
-
               {activeChest && (
                 <>
-                  {/* Resumo do Ano + Alternador Itens / Pergaminho */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', padding: '0.85rem 1rem', borderRadius: '12px', background: 'rgba(251, 191, 36, 0.08)', border: '1px solid rgba(251, 191, 36, 0.25)' }}>
-                    <div style={{ fontSize: '0.88rem' }}>
-                      <strong style={{ color: 'var(--gold-primary)' }}>{activeChest.chestName}</strong> • {activeChest.className} • Patente final: <strong>{activeChest.finalRank}</strong> ({Math.round(activeChest.finalXp).toLocaleString('pt-BR')} XP)
-                    </div>
-                    <div style={{ display: 'flex', gap: '0.45rem' }}>
-                      <button
-                        onClick={() => setActiveView('items')}
-                        className="login-btn"
-                        style={{
-                          padding: '0.45rem 0.85rem',
-                          fontSize: '0.84rem',
-                          background: activeView === 'items' ? 'var(--gold-primary)' : 'transparent',
-                          color: activeView === 'items' ? '#000' : 'var(--text-primary)',
-                          border: '1px solid var(--border-glass)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.35rem',
-                        }}
-                      >
-                        <Package size={15} /> Itens Guardados ({activeChest.items.length})
-                      </button>
-                      <button
-                        onClick={() => setActiveView('scroll')}
-                        className="login-btn"
-                        style={{
-                          padding: '0.45rem 0.85rem',
-                          fontSize: '0.84rem',
-                          background: activeView === 'scroll' ? '#f59e0b' : 'transparent',
-                          color: activeView === 'scroll' ? '#000' : 'var(--text-primary)',
-                          border: '1px solid var(--border-glass)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.35rem',
-                        }}
-                      >
-                        <ScrollText size={15} /> Pergaminho de Conquistas ({activeChest.scroll.achievements.length})
-                      </button>
-                    </div>
-                  </div>
 
                   {feedback && (
                     <div style={{ padding: '0.7rem 0.95rem', borderRadius: '8px', background: feedback.type === 'ok' ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)', border: `1px solid ${feedback.type === 'ok' ? '#22c55e' : '#ef4444'}`, color: feedback.type === 'ok' ? '#4ade80' : '#fca5a5', fontSize: '0.86rem' }}>
@@ -401,6 +408,7 @@ export default function MemoryChestsModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

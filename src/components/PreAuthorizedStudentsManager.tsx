@@ -6,6 +6,7 @@ import { Plus, Trash2, Upload, Download, Loader2, Search, Users, Check, Clock, X
 import * as XLSX from 'xlsx';
 import ImportStudentsModal from './ImportStudentsModal';
 import { normalizeForComparison } from '../lib/nameValidation';
+import { namesLikelyMatch } from '../lib/gradebook';
 
 interface PreAuthorizedStudent {
   id: string;
@@ -169,43 +170,14 @@ export default function PreAuthorizedStudentsManager() {
     fetchData();
   };
 
-  const levenshtein = (a: string, b: string): number => {
-    if (a === b) return 0;
-    if (!a.length) return b.length;
-    if (!b.length) return a.length;
-    const dp = Array.from({ length: a.length + 1 }, (_, i) => i);
-    for (let j = 1; j <= b.length; j++) {
-      let prev = dp[0];
-      dp[0] = j;
-      for (let i = 1; i <= a.length; i++) {
-        const temp = dp[i];
-        dp[i] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[i], dp[i - 1]);
-        prev = temp;
-      }
-    }
-    return dp[a.length];
-  };
-
   const findMatchedUser = (student: PreAuthorizedStudent, usersList = authorizedUsers) => {
     const norm = normalizeForComparison(student.name);
     const exact = usersList.find(u => u.normName === norm || (u.normRealName && u.normRealName === norm));
     if (exact) return { user: exact, fuzzy: false };
-    // Pente fino: busca por erro de digitação (até 2 letras) ou primeiro+último nome compatível
-    const parts = norm.split(/\s+/).filter(Boolean);
-    const first = parts[0] || '';
-    const last = parts.length > 1 ? parts[parts.length - 1] : '';
+    // Pente fino: busca por erro de digitação ou nome abreviado (ex: "Breno Pedron" -> "Breno Pedron Oliveira de Moraes")
     const fuzzy = usersList.find(u => {
       const candidates = [u.normName, u.normRealName].filter(Boolean);
-      return candidates.some(cand => {
-        if (levenshtein(norm, cand) <= 2) return true;
-        if (first.length >= 3 && last.length >= 3) {
-          const cParts = cand.split(/\s+/).filter(Boolean);
-          const cFirst = cParts[0] || '';
-          const cLast = cParts.length > 1 ? cParts[cParts.length - 1] : '';
-          return levenshtein(first, cFirst) <= 1 && levenshtein(last, cLast) <= 1;
-        }
-        return false;
-      });
+      return candidates.some(cand => namesLikelyMatch(norm, cand));
     });
     return fuzzy ? { user: fuzzy, fuzzy: true } : null;
   };

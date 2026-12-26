@@ -768,6 +768,53 @@ const levenshteinDist = (a: string, b: string): number => {
   return dp[a.length];
 };
 
+const NAME_CONNECTORS = new Set(['de', 'da', 'do', 'dos', 'das', 'e']);
+
+function significantNameTokens(norm: string): string[] {
+  return norm
+    .split(/\s+/)
+    .filter(t => t.length >= 2 && !NAME_CONNECTORS.has(t));
+}
+
+function tokenMatches(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.length >= 4 && b.length >= 4 && levenshteinDist(a, b) <= 1) return true;
+  return false;
+}
+
+/**
+ * Verifica se dois nomes normalizados provavelmente pertencem à mesma pessoa,
+ * cobrindo nomes abreviados (ex: "Breno Pedron" vs "Breno Pedron Oliveira de Moraes",
+ * "Emmanoel Ferreira" vs "Emmanoel Ferreira Sacramento") e pequenos erros de digitação.
+ */
+export function namesLikelyMatch(normA: string, normB: string): boolean {
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  if (levenshteinDist(normA, normB) <= 2) return true;
+
+  const tA = significantNameTokens(normA);
+  const tB = significantNameTokens(normB);
+  if (tA.length < 2 || tB.length < 2) return false;
+
+  const firstMatch =
+    tA[0] === tB[0] ||
+    (tA[0].length >= 3 && tB[0].length >= 3 && levenshteinDist(tA[0], tB[0]) <= 1);
+  if (!firstMatch) return false;
+
+  const lastA = tA[tA.length - 1];
+  const lastB = tB[tB.length - 1];
+  if (
+    lastA === lastB ||
+    (lastA.length >= 3 && lastB.length >= 3 && levenshteinDist(lastA, lastB) <= 1)
+  ) {
+    return true;
+  }
+
+  // Todos os sobrenomes do nome mais curto presentes no nome mais longo
+  const [shorter, longer] = tA.length <= tB.length ? [tA, tB] : [tB, tA];
+  return shorter.slice(1).every(tok => longer.slice(1).some(lTok => tokenMatches(tok, lTok)));
+}
+
 export async function loadPreAuthXpMap(tenantId: string): Promise<Record<string, PreAuthXpEntry>> {
   if (!tenantId) return {};
   try {
@@ -879,22 +926,9 @@ export async function loadPreAuthorizedStudentsAsUsers(
     const isAlreadyInUsers = (name: string): boolean => {
       const norm = normalizeForComparison(name);
       if (!norm) return true;
-      const parts = norm.split(/\s+/).filter(Boolean);
-      const first = parts[0] || '';
-      const last = parts.length > 1 ? parts[parts.length - 1] : '';
       return existingCandidates.some(c => {
         const cands = [c.normName, c.normChar].filter(Boolean);
-        return cands.some(cand => {
-          if (cand === norm) return true;
-          if (levenshteinDist(norm, cand) <= 2) return true;
-          if (first.length >= 3 && last.length >= 3) {
-            const cParts = cand.split(/\s+/).filter(Boolean);
-            const cFirst = cParts[0] || '';
-            const cLast = cParts.length > 1 ? cParts[cParts.length - 1] : '';
-            return levenshteinDist(first, cFirst) <= 1 && levenshteinDist(last, cLast) <= 1;
-          }
-          return false;
-        });
+        return cands.some(cand => namesLikelyMatch(norm, cand));
       });
     };
 
