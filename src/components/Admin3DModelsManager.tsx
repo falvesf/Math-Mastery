@@ -954,12 +954,16 @@ export default function Admin3DModelsManager({ mode = 'models' }: { mode?: 'mode
                       </div>
                     </div>
                   )}
-                  {category === 'animal' && url && (
-                    <div style={{ flexBasis: '100%', marginTop: '0.5rem' }}>
-                      <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Pré-visualização do modelo (arraste p/ girar)</label>
-                      <InteractiveModelPreview modelUrl={url} size={220} zoom={previewZoom} offsetX={previewOffsetX} offsetY={previewOffsetY} rotY={previewRotY} onZoomChange={setPreviewZoom} onOffsetXChange={setPreviewOffsetX} onOffsetYChange={setPreviewOffsetY} onRotYChange={setPreviewRotY} />
-                    </div>
-                  )}
+                  {category === 'animal' && url && (() => {
+                    const fwd = animalConfig.modelForward || 'z';
+                    const animalPreviewRotY = (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180) + previewRotY;
+                    return (
+                      <div style={{ flexBasis: '100%', marginTop: '0.5rem' }}>
+                        <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Pré-visualização do modelo (arraste p/ girar)</label>
+                        <InteractiveModelPreview modelUrl={url} size={220} zoom={previewZoom} offsetX={previewOffsetX} offsetY={previewOffsetY} rotY={animalPreviewRotY} onZoomChange={setPreviewZoom} onOffsetXChange={setPreviewOffsetX} onOffsetYChange={setPreviewOffsetY} onRotYChange={(r) => setPreviewRotY(r - (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180))} />
+                      </div>
+                    );
+                  })()}
                   {category === 'scenery' && (
                     <div style={{ width: 150 }}>
                       <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Altura (blocos)</label>
@@ -1267,7 +1271,7 @@ export default function Admin3DModelsManager({ mode = 'models' }: { mode?: 'mode
                         : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
                       return (
                         <MonsterThumb
-                          thumbKey={`animal_v2_${model.id}_${model.url}`}
+                          thumbKey={`animal_v3_${model.id}_${model.url}_${fwd}_${cfg?.customRotY ?? ''}`}
                           modelUrl={getSafeUrl(model.url) || model.url}
                           rotY={rotY}
                           zoom={Number(cfg?.customZoom ?? 1)}

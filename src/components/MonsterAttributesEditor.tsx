@@ -17,6 +17,7 @@ import {
 import AudioBankPicker from './AudioBankPicker';
 import ItemSelectDropdown, { type ItemSelectOption } from './ItemSelectDropdown';
 import { generateMonsterBiographyWithAI, generateMonsterQuotesWithAI } from '../lib/monsterAiBiography';
+import { getSafeUrl } from '../lib/utils';
 
 // @ts-ignore
 void Volume2;
@@ -352,6 +353,36 @@ export const MonsterAttributesEditor: React.FC<MonsterAttributesEditorProps> = (
           id: it.id,
           title,
           imageUrl: it.imageUrl || it.image_url || it.gameImage2dUrl,
+          rarity: it.rarity || 'common',
+          typeLabel,
+          aliases: ids,
+        });
+      }
+    }
+    return Array.from(byKey.values());
+  }, [availableStoreItems]);
+
+  // Apenas itens cadastrados como alimentos (ração pet_feed ou consumível com preset eat_food)
+  const foodItemOptions: ItemSelectOption[] = useMemo(() => {
+    const byKey = new Map<string, ItemSelectOption>();
+    for (const it of availableStoreItems) {
+      const eff = it.gameEffect || it.data?.gameEffect;
+      const preset = it.consumableAnimPreset || it.data?.consumableAnimPreset;
+      const isFood = eff === 'pet_feed' || preset === 'eat_food';
+      if (!isFood) continue;
+
+      const title = it.title || it.name || it.itemTitle || it.itemName || it.data?.title || it.data?.name || it.id;
+      const typeLabel = eff === 'pet_feed' ? 'Ração / Alimento' : 'Alimento';
+      const key = `${String(title).trim().toLowerCase()}|${it.rarity || 'common'}`;
+      const ids = [it.id, it.dataId, it.itemId, it.storeItemId].filter(Boolean) as string[];
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.aliases = Array.from(new Set([...(existing.aliases || [existing.id]), ...ids]));
+      } else {
+        byKey.set(key, {
+          id: it.id,
+          title,
+          imageUrl: it.imageUrl || it.image_url || it.gameImage2dUrl || it.data?.imageUrl || it.data?.image_url,
           rarity: it.rarity || 'common',
           typeLabel,
           aliases: ids,
@@ -913,10 +944,57 @@ export const MonsterAttributesEditor: React.FC<MonsterAttributesEditorProps> = (
             {isAnimal && (
               <>
                 <div style={{ gridColumn: '1 / -1' }}>
-                  <label style={{ display: 'block', marginBottom: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.8rem', fontWeight: 500 }}>Alimento predileto (Ctrl p/ vários) — usado para domesticar</label>
-                  <select multiple size={4} value={currentStats.favoriteFoodIds || []} onChange={e => updateStats({ favoriteFoodIds: Array.from(e.target.selectedOptions).map(o => (o as HTMLOptionElement).value) })} style={{ width: '100%', padding: '0.4rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontSize: '0.82rem' }}>
-                    {storeItemOptions.map(o => <option key={o.id} value={o.id}>{o.title}</option>)}
-                  </select>
+                  <label style={{ display: 'block', marginBottom: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.8rem', fontWeight: 500 }}>
+                    Alimento predileto (clique para marcar/desmarcar) — usado para domesticar
+                  </label>
+                  {foodItemOptions.length === 0 ? (
+                    <div style={{ padding: '0.65rem 0.8rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px dashed var(--border-glass)', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+                      Nenhum alimento (efeito <code>Ração / Alimento de Pet</code>) cadastrado na loja ainda.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: '0.45rem', maxHeight: '170px', overflowY: 'auto', padding: '0.45rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)' }}>
+                      {foodItemOptions.map(o => {
+                        const selectedIds = currentStats.favoriteFoodIds || [];
+                        const matchIds = o.aliases && o.aliases.length > 0 ? o.aliases : [o.id];
+                        const isSelected = matchIds.some(id => selectedIds.includes(id));
+                        const imgSrc = o.imageUrl ? getSafeUrl(o.imageUrl) : '';
+                        return (
+                          <button
+                            key={o.id}
+                            type="button"
+                            onClick={() => {
+                              const next = isSelected
+                                ? selectedIds.filter(id => !matchIds.includes(id))
+                                : Array.from(new Set([...selectedIds, o.id]));
+                              updateStats({ favoriteFoodIds: next });
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.5rem',
+                              padding: '0.42rem 0.6rem',
+                              borderRadius: '8px',
+                              border: isSelected ? '1px solid #22c55e' : '1px solid var(--border-glass)',
+                              background: isSelected ? 'rgba(34, 197, 94, 0.16)' : 'rgba(255,255,255,0.03)',
+                              color: 'var(--text-primary)',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            {imgSrc ? (
+                              <img src={imgSrc} alt="" style={{ width: '24px', height: '24px', objectFit: 'contain', imageRendering: 'pixelated', flexShrink: 0 }} />
+                            ) : (
+                              <span style={{ width: '24px', height: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '1rem', flexShrink: 0 }}>🍖</span>
+                            )}
+                            <span style={{ flex: 1, minWidth: 0, fontSize: '0.8rem', fontWeight: isSelected ? 700 : 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {o.title}
+                            </span>
+                            {isSelected && <span style={{ color: '#22c55e', fontWeight: 'bold', fontSize: '0.82rem', flexShrink: 0 }}>✓</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label style={{ display: 'block', marginBottom: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.8rem', fontWeight: 500 }}>Distância p/ desistir de seguir a ração (quadrados)</label>
