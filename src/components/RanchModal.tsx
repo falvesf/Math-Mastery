@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Heart, Droplet, Smile, Dumbbell, Trophy, BookOpen, Utensils, Check, Edit2, Sparkles } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { resolveRanchPlaylist } from '../lib/ranchMusic';
 import { fetchAnimalModels } from '../lib/model3d';
 import { filterAvailableRows } from '../lib/inventorySlots';
 import {
@@ -58,6 +59,56 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
 
   const uid = userData?.uid;
   const tenantId = userData?.tenantId || null;
+  const bgAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Música de fundo do rancho (2 faixas em loop alternado + fade-out suave ao sair)
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    let tracks: string[] = [];
+    let trackIdx = 0;
+
+    const fadeOutAudio = (audio: HTMLAudioElement) => {
+      const startVol = audio.volume;
+      if (startVol <= 0.01 || audio.paused) {
+        try { audio.pause(); audio.src = ''; } catch {}
+        return;
+      }
+      const steps = 20;
+      let step = 0;
+      const timer = window.setInterval(() => {
+        step += 1;
+        const nextVol = Math.max(0, startVol * (1 - step / steps));
+        try { audio.volume = nextVol; } catch {}
+        if (step >= steps) {
+          window.clearInterval(timer);
+          try { audio.pause(); audio.src = ''; } catch {}
+        }
+      }, 40);
+    };
+
+    resolveRanchPlaylist(tenantId).then(list => {
+      if (cancelled || list.length === 0) return;
+      tracks = list;
+      const audio = new Audio(tracks[0]);
+      audio.volume = 0.35;
+      audio.onended = () => {
+        if (cancelled || tracks.length === 0) return;
+        trackIdx = (trackIdx + 1) % tracks.length;
+        audio.src = tracks[trackIdx];
+        audio.play().catch(() => {});
+      };
+      bgAudioRef.current = audio;
+      audio.play().catch(() => {});
+    });
+
+    return () => {
+      cancelled = true;
+      const active = bgAudioRef.current;
+      bgAudioRef.current = null;
+      if (active) fadeOutAudio(active);
+    };
+  }, [isOpen, tenantId]);
 
   const load = async () => {
     if (!uid) return;

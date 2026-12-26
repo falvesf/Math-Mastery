@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Dog, Edit2, Heart, Package, RefreshCw, ShieldCheck, Utensils, Droplets } from 'lucide-react';
+import { Building2, Dog, Edit2, Globe, Heart, Music, Package, RefreshCw, Save, ShieldCheck, Trash2, Utensils, Droplets } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useTenant } from '../contexts/TenantContext';
 import { useDialog } from '../contexts/DialogContext';
 import { computePet, relationshipName, type Pet } from '../lib/pets';
 import { fetchAnimalModels } from '../lib/model3d';
 import Admin3DModelsManager from './Admin3DModelsManager';
+import AudioBankPicker from './AudioBankPicker';
+import { loadRanchMusicAdminConfig, saveRanchMusicConfig, type RanchMusicConfig } from '../lib/ranchMusic';
 import ItemIcon from './ItemIcon';
 import MonsterThumb from './MonsterThumb';
 import { getSafeUrl } from '../lib/utils';
@@ -25,6 +27,9 @@ export default function AdminPetsManager({ onGoToMonsters: _onGoToMonsters }: { 
   const [animalCount, setAnimalCount] = useState(0);
   const [animalModelsMap, setAnimalModelsMap] = useState<Map<string, any>>(new Map());
   const [ranchCatalogItems, setRanchCatalogItems] = useState<any[]>([]);
+  const [musicCfg, setMusicCfg] = useState<RanchMusicConfig>({ track1Url: '', track1Name: '', track2Url: '', track2Name: '', useGlobal: true });
+  const [savingMusic, setSavingMusic] = useState(false);
+  const [musicPickerSlot, setMusicPickerSlot] = useState<1 | 2 | null>(null);
 
   const loadAll = async () => {
     setLoading(true);
@@ -86,6 +91,7 @@ export default function AdminPetsManager({ onGoToMonsters: _onGoToMonsters }: { 
 
   useEffect(() => {
     loadAll();
+    loadRanchMusicAdminConfig(tenantId).then(setMusicCfg);
     const onPetsChanged = () => loadAll();
     window.addEventListener('pets-changed', onPetsChanged);
     return () => window.removeEventListener('pets-changed', onPetsChanged);
@@ -309,6 +315,104 @@ export default function AdminPetsManager({ onGoToMonsters: _onGoToMonsters }: { 
           </div>
         )}
       </div>
+
+      {/* Música de Fundo do Rancho (2 faixas em loop alternado + fade-out ao sair) */}
+      <div className="glass-panel" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div>
+            <h4 style={{ margin: 0, fontSize: '0.96rem', color: '#a78bfa', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <Music size={17} /> Música de Fundo do Rancho (Banco de Áudio)
+            </h4>
+            <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+              As duas músicas tocam em sequência contínua (Faixa 1 → Faixa 2 → Faixa 1...) e silenciam em fade-out ao sair do rancho.
+            </span>
+          </div>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', color: 'var(--text-primary)', cursor: 'pointer', padding: '0.35rem 0.65rem', borderRadius: '8px', background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-glass)' }}>
+            <input
+              type="checkbox"
+              checked={musicCfg.useGlobal}
+              onChange={e => setMusicCfg(prev => ({ ...prev, useGlobal: e.target.checked }))}
+              style={{ accentColor: '#a78bfa', width: '15px', height: '15px', cursor: 'pointer' }}
+            />
+            {musicCfg.useGlobal ? <Globe size={14} color="#a78bfa" /> : <Building2 size={14} color="#34d399" />}
+            <span>{musicCfg.useGlobal ? 'Global (todas as escolas)' : 'Por Tenant (apenas esta escola)'}</span>
+          </label>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.65rem' }}>
+          {([1, 2] as const).map(slot => {
+            const url = slot === 1 ? musicCfg.track1Url : musicCfg.track2Url;
+            const label = slot === 1 ? musicCfg.track1Name : musicCfg.track2Name;
+            return (
+              <div key={slot} style={{ padding: '0.65rem 0.8rem', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-glass)', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Música {slot} {slot === 1 ? '(Principal)' : '(Alternada)'}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <input
+                    type="text"
+                    readOnly
+                    value={label || url || ''}
+                    placeholder="Nenhuma música selecionada..."
+                    style={{ flex: 1, minWidth: 0, padding: '0.42rem 0.6rem', borderRadius: '7px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: url ? 'var(--text-primary)' : 'var(--text-secondary)', fontSize: '0.78rem', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMusicPickerSlot(slot)}
+                    style={{ padding: '0.42rem 0.7rem', borderRadius: '7px', background: 'rgba(139,92,246,0.2)', color: '#c4b5fd', border: '1px solid rgba(139,92,246,0.4)', cursor: 'pointer', fontSize: '0.76rem', fontWeight: 600, whiteSpace: 'nowrap' }}
+                  >
+                    Banco de Áudio
+                  </button>
+                  {url && (
+                    <button
+                      type="button"
+                      title="Remover música"
+                      onClick={() => setMusicCfg(prev => slot === 1 ? { ...prev, track1Url: '', track1Name: '' } : { ...prev, track2Url: '', track2Name: '' })}
+                      style={{ padding: '0.38rem', borderRadius: '7px', background: 'rgba(239,68,68,0.14)', color: '#fca5a5', border: '1px solid rgba(239,68,68,0.35)', cursor: 'pointer', display: 'inline-flex' }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            disabled={savingMusic}
+            onClick={async () => {
+              setSavingMusic(true);
+              const ok = await saveRanchMusicConfig(tenantId || null, musicCfg);
+              setSavingMusic(false);
+              if (ok) showToast(`Músicas do rancho salvas (${musicCfg.useGlobal ? 'Global' : 'Tenant'})!`, 'success');
+              else showToast('Erro ao salvar músicas do rancho.', 'error');
+            }}
+            className="login-btn"
+            style={{ padding: '0.5rem 1rem', background: 'linear-gradient(135deg, #8b5cf6, #6d28d9)', color: '#fff', fontWeight: 600, fontSize: '0.82rem', border: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+          >
+            <Save size={15} />
+            {savingMusic ? 'Salvando...' : 'Salvar Músicas do Rancho'}
+          </button>
+        </div>
+      </div>
+
+      <AudioBankPicker
+        open={musicPickerSlot !== null}
+        onClose={() => setMusicPickerSlot(null)}
+        categoryFilter="music"
+        title={`Banco de Áudio — Música ${musicPickerSlot || 1} do Rancho`}
+        onSelect={(url, name) => {
+          if (musicPickerSlot === 1) {
+            setMusicCfg(prev => ({ ...prev, track1Url: url, track1Name: name }));
+          } else if (musicPickerSlot === 2) {
+            setMusicCfg(prev => ({ ...prev, track2Url: url, track2Name: name }));
+          }
+          setMusicPickerSlot(null);
+        }}
+      />
     </div>
   );
 }
