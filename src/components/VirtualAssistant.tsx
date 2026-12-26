@@ -769,26 +769,24 @@ export default function VirtualAssistant() {
           alignItems: 'center',
           justifyContent: 'center',
           borderRadius: '50%',
-          background: 'rgba(15, 23, 42, 0.22)',
-          color: 'rgba(241, 245, 249, 0.85)',
-          border: '1px solid rgba(148, 163, 184, 0.3)',
-          boxShadow: '0 2px 10px rgba(0, 0, 0, 0.14)',
+          background: 'var(--bg-panel, rgba(15, 23, 42, 0.22))',
+          color: 'var(--text-primary, rgba(241, 245, 249, 0.85))',
+          border: '1px solid var(--border-glass, rgba(148, 163, 184, 0.3))',
+          boxShadow: 'var(--shadow-glass, 0 2px 10px rgba(0, 0, 0, 0.14))',
           cursor: 'grab',
           backdropFilter: 'blur(6px)',
           userSelect: 'none',
           touchAction: 'none',
-          opacity: 0.62,
+          opacity: 0.72,
           transition: 'opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease',
         }}
         onMouseEnter={(e) => {
-          e.currentTarget.style.opacity = '0.95';
-          e.currentTarget.style.background = 'rgba(15, 23, 42, 0.55)';
-          e.currentTarget.style.borderColor = 'rgba(16, 185, 129, 0.65)';
+          e.currentTarget.style.opacity = '0.98';
+          e.currentTarget.style.borderColor = 'var(--gold-primary, rgba(16, 185, 129, 0.65))';
         }}
         onMouseLeave={(e) => {
-          e.currentTarget.style.opacity = '0.62';
-          e.currentTarget.style.background = 'rgba(15, 23, 42, 0.22)';
-          e.currentTarget.style.borderColor = 'rgba(148, 163, 184, 0.3)';
+          e.currentTarget.style.opacity = '0.72';
+          e.currentTarget.style.borderColor = 'var(--border-glass, rgba(148, 163, 184, 0.3))';
         }}
       >
         <HelpCircle size={20} strokeWidth={2.2} />
@@ -821,11 +819,11 @@ export default function VirtualAssistant() {
           display: 'flex',
           flexDirection: 'column',
           borderRadius: '14px',
-          border: '1px solid rgba(148, 163, 184, 0.28)',
-          boxShadow: '0 10px 28px rgba(0, 0, 0, 0.32)',
+          border: '1px solid var(--border-glass, rgba(148, 163, 184, 0.28))',
+          boxShadow: 'var(--shadow-glass, 0 10px 28px rgba(0, 0, 0, 0.32))',
           overflow: 'visible',
           marginBottom: '8px',
-          background: 'var(--panel-bg, rgba(15, 23, 42, 0.92))',
+          background: 'var(--bg-panel, rgba(15, 23, 42, 0.92))',
           color: 'var(--text-primary, #f8fafc)',
           backdropFilter: 'blur(12px)',
         }}
@@ -840,8 +838,8 @@ export default function VirtualAssistant() {
             justifyContent: 'space-between',
             gap: '0.4rem',
             padding: '0.5rem 0.7rem',
-            borderBottom: '1px solid rgba(148, 163, 184, 0.16)',
-            background: 'rgba(148, 163, 184, 0.08)',
+            borderBottom: '1px solid var(--border-glass, rgba(148, 163, 184, 0.16))',
+            background: 'var(--bg-card, rgba(148, 163, 184, 0.08))',
             borderTopLeftRadius: '14px',
             borderTopRightRadius: '14px',
             cursor: 'grab',
@@ -851,7 +849,7 @@ export default function VirtualAssistant() {
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', minWidth: 0 }}>
             <GripHorizontal size={14} style={{ color: 'var(--text-secondary, #94a3b8)', flexShrink: 0 }} />
-            <Bot size={15} color="#34d399" style={{ flexShrink: 0 }} />
+            <Bot size={15} style={{ color: 'var(--gold-primary, #34d399)', flexShrink: 0 }} />
             <span style={{ fontSize: '0.78rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {personaLabel} • Assistente
             </span>
@@ -869,8 +867,8 @@ export default function VirtualAssistant() {
                 padding: '0.2rem 0.42rem',
                 fontSize: '0.68rem',
                 borderRadius: '7px',
-                border: '1px solid rgba(148, 163, 184, 0.25)',
-                background: 'rgba(148, 163, 184, 0.1)',
+                border: '1px solid var(--border-glass, rgba(148, 163, 184, 0.25))',
+                background: 'var(--bg-card, rgba(148, 163, 184, 0.1))',
                 color: 'var(--text-primary, #f8fafc)',
                 cursor: 'pointer',
                 fontWeight: 600,
@@ -943,8 +941,9 @@ export default function VirtualAssistant() {
                 style={{
                   padding: '0.55rem 0.65rem',
                   borderRadius: '10px',
-                  background: 'rgba(16, 185, 129, 0.09)',
-                  border: '1px solid rgba(16, 185, 129, 0.22)',
+                  background: 'var(--bg-card, rgba(16, 185, 129, 0.09))',
+                  border: '1px solid var(--border-glass, rgba(16, 185, 129, 0.22))',
+                  color: 'var(--text-primary, #f8fafc)',
                 }}
               >
                 Olá{userData.name ? `, ${userData.name.split(' ')[0]}` : ''}! Você está em <strong>{contextual.label}</strong>. Clique em uma sugestão abaixo ou pergunte qualquer coisa sobre o sistema:
@@ -960,8 +959,8 @@ export default function VirtualAssistant() {
                       fontSize: '0.68rem',
                       padding: '0.26rem 0.5rem',
                       borderRadius: '999px',
-                      border: '1px solid rgba(148, 163, 184, 0.28)',
-                      background: 'rgba(148, 163, 184, 0.08)',
+                      border: '1px solid var(--border-glass, rgba(148, 163, 184, 0.28))',
+                      background: 'var(--bg-card, rgba(148, 163, 184, 0.08))',
                       color: 'var(--text-primary, #e2e8f0)',
                       cursor: 'pointer',
                       textAlign: 'left',
@@ -984,10 +983,10 @@ export default function VirtualAssistant() {
                     padding: '0.48rem 0.68rem',
                     borderRadius: isUser ? '12px 12px 3px 12px' : '12px 12px 12px 3px',
                     background: isUser
-                      ? 'linear-gradient(135deg, #0284c7, #2563eb)'
-                      : 'rgba(148, 163, 184, 0.12)',
-                    color: isUser ? '#ffffff' : 'var(--text-primary, #f1f5f9)',
-                    border: isUser ? 'none' : '1px solid rgba(148, 163, 184, 0.18)',
+                      ? 'var(--gold-primary, #2563eb)'
+                      : 'var(--bg-card, rgba(148, 163, 184, 0.12))',
+                    color: isUser ? 'var(--text-on-gold, #ffffff)' : 'var(--text-primary, #f1f5f9)',
+                    border: isUser ? 'none' : '1px solid var(--border-glass, rgba(148, 163, 184, 0.18))',
                     wordBreak: 'break-word',
                   }}
                 >
@@ -1029,7 +1028,7 @@ export default function VirtualAssistant() {
             alignItems: 'center',
             gap: '0.35rem',
             padding: '0.45rem 0.6rem',
-            borderTop: '1px solid rgba(148, 163, 184, 0.16)',
+            borderTop: '1px solid var(--border-glass, rgba(148, 163, 184, 0.16))',
           }}
         >
           <input
@@ -1043,8 +1042,8 @@ export default function VirtualAssistant() {
               flex: 1,
               padding: '0.4rem 0.6rem',
               borderRadius: '8px',
-              border: '1px solid rgba(148, 163, 184, 0.25)',
-              background: 'rgba(15, 23, 42, 0.08)',
+              border: '1px solid var(--border-glass, rgba(148, 163, 184, 0.25))',
+              background: 'var(--bg-card, rgba(15, 23, 42, 0.08))',
               color: 'var(--text-primary, #f8fafc)',
               fontSize: '0.76rem',
               outline: 'none',
@@ -1062,8 +1061,8 @@ export default function VirtualAssistant() {
               height: '30px',
               borderRadius: '8px',
               border: 'none',
-              background: input.trim() && !loading ? '#10b981' : 'rgba(148, 163, 184, 0.2)',
-              color: '#ffffff',
+              background: input.trim() && !loading ? 'var(--gold-primary, #10b981)' : 'var(--bg-card, rgba(148, 163, 184, 0.2))',
+              color: input.trim() && !loading ? 'var(--text-on-gold, #ffffff)' : 'var(--text-secondary, #94a3b8)',
               cursor: input.trim() && !loading ? 'pointer' : 'not-allowed',
               flexShrink: 0,
             }}
@@ -1081,9 +1080,9 @@ export default function VirtualAssistant() {
             width: '14px',
             height: '14px',
             transform: 'rotate(45deg)',
-            background: 'var(--panel-bg, rgba(15, 23, 42, 0.92))',
-            borderRight: '1px solid rgba(148, 163, 184, 0.28)',
-            borderBottom: '1px solid rgba(148, 163, 184, 0.28)',
+            background: 'var(--bg-panel, rgba(15, 23, 42, 0.92))',
+            borderRight: '1px solid var(--border-glass, rgba(148, 163, 184, 0.28))',
+            borderBottom: '1px solid var(--border-glass, rgba(148, 163, 184, 0.28))',
           }}
         />
       </div>
@@ -1115,9 +1114,9 @@ export default function VirtualAssistant() {
             width: '18px',
             height: '18px',
             borderRadius: '999px',
-            border: '1px solid rgba(255,255,255,0.2)',
-            background: 'rgba(15, 23, 42, 0.72)',
-            color: '#e2e8f0',
+            border: '1px solid var(--border-glass, rgba(255,255,255,0.2))',
+            background: 'var(--bg-panel, rgba(15, 23, 42, 0.72))',
+            color: 'var(--text-primary, #e2e8f0)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
