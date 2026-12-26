@@ -84,7 +84,7 @@ function blockFallback() {
   return g;
 }
 
-async function buildThumb(opts: { modelUrl?: string; skinUrl?: string; avatarConfig?: any; slim?: boolean; rotY?: number; zoom?: number }): Promise<string> {
+async function buildThumb(opts: { modelUrl?: string; skinUrl?: string; avatarConfig?: any; slim?: boolean; rotY?: number; zoom?: number; petAppearance?: PetAppearance | null }): Promise<string> {
   ensureRenderer();
   let effectiveSkinUrl = opts.skinUrl;
   if (!opts.modelUrl && !effectiveSkinUrl && opts.avatarConfig) {
@@ -174,19 +174,20 @@ interface MonsterThumbProps {
 }
 
 export default function MonsterThumb({ thumbKey, modelUrl, skinUrl, avatarConfig, slim, rotY, zoom, size = 56, fallbackIcon, petAppearance, transparentBg = false }: MonsterThumbProps) {
-  const [url, setUrl] = useState<string | null>(thumbCache.has(thumbKey) ? thumbCache.get(thumbKey)! : null);
-  const [err, setErr] = useState<string | null>(null);
   const appKey = JSON.stringify(petAppearance || null);
+  const cacheKey = appKey && appKey !== 'null' ? `${thumbKey}::${appKey}` : thumbKey;
+  const [url, setUrl] = useState<string | null>(thumbCache.has(cacheKey) ? thumbCache.get(cacheKey)! : null);
+  const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    const cached = thumbCache.get(thumbKey);
+    const cached = thumbCache.get(cacheKey);
     if (cached !== undefined) { setUrl(cached); return; }
     setUrl(null); setErr(null);
-    getOrBuild(thumbKey, { modelUrl, skinUrl, avatarConfig, slim, rotY, zoom, petAppearance })
+    getOrBuild(cacheKey, { modelUrl, skinUrl, avatarConfig, slim, rotY, zoom, petAppearance })
       .then((u) => { if (!alive) return; if (u) setUrl(u); else setErr('render vazio'); })
       .catch((e) => { if (alive) setErr(String((e && (e as any).message) || e)); });
     return () => { alive = false; };
-  }, [thumbKey, modelUrl, skinUrl, slim, rotY, zoom, appKey]);
+  }, [cacheKey, modelUrl, skinUrl, slim, rotY, zoom]);
   return (
     <div style={{ width: size, height: size, flexShrink: 0, borderRadius: transparentBg ? 0 : 8, background: transparentBg ? 'transparent' : 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
       {url ? (

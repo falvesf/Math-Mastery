@@ -243,13 +243,16 @@ export default function AdminPetsManager({ onGoToMonsters: _onGoToMonsters }: { 
                         const rotY = cfg?.customRotY != null
                           ? Number(cfg.customRotY) + 180
                           : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
+                        const petApp = pet.stats?.appearance || null;
+                        const appKey = JSON.stringify(petApp);
                         return (
                           <MonsterThumb
-                            thumbKey={`tamed_pet_v2_${modelMatch.id || defaultSpecies}_${modelMatch.url}`}
+                            thumbKey={`tamed_pet_v3_${pet.id}_${modelMatch.id || defaultSpecies}_${appKey}`}
                             modelUrl={getSafeUrl(modelMatch.url) || modelMatch.url}
                             rotY={rotY}
                             zoom={Number(cfg?.customZoom ?? 1)}
                             size={54}
+                            petAppearance={petApp}
                             fallbackIcon={<Dog size={26} color="#34d399" />}
                           />
                         );
