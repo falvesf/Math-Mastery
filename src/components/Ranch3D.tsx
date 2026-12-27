@@ -12,6 +12,7 @@ import { computeCropProgress, type CropPlotSlot, type PlantVisualType } from '..
 import { buildSeedPouchMesh } from '../lib/seedDesigner';
 import type { SeasonId, WeatherCondition } from '../lib/ranchWeather';
 import { getFarmerRoutineState, getRealUtcMs, type RanchDayNightState } from '../lib/serverTime';
+import { playSound } from '../lib/audioBank';
 import { getSafeUrl } from '../lib/utils';
 
 export interface RanchPetView {
@@ -22,6 +23,8 @@ export interface RanchPetView {
   skinUrl?: string;
   slim?: boolean;
   faceOffset?: number;
+  renderScale?: number;
+  sounds?: { grunt?: string; attack?: string; hurt?: string };
   state: 'ranch' | 'equipped' | 'ran_away' | 'dead';
   angry?: boolean;
   sad?: boolean;
@@ -1176,6 +1179,8 @@ export default function Ranch3D({
       angry: boolean;
       sad: boolean;
       dead: boolean;
+      sounds?: { grunt?: string; attack?: string; hurt?: string };
+      nextSoundAt?: number;
       hunger: number;
       thirst: number;
       interaction: number;
@@ -1202,6 +1207,25 @@ export default function Ranch3D({
       socialTickAcc?: number;
     }
     const petGroups: PetActor[] = [];
+    let lastAnyPetSoundAt = 0;
+    const playPetSound = (pg: PetActor, kind: 'grunt' | 'attack' | 'hurt', vol = 0.5, cooldownMs = 5500, force = false) => {
+      if (pg.dead) return;
+      const now = performance.now();
+      if (!force) {
+        if (now < (pg.nextSoundAt || 0)) return;
+        if (now - lastAnyPetSoundAt < 1800) return;
+      }
+      const url = kind === 'attack'
+        ? (pg.sounds?.attack || pg.sounds?.grunt)
+        : kind === 'hurt'
+          ? (pg.sounds?.hurt || pg.sounds?.grunt)
+          : (pg.sounds?.grunt || pg.sounds?.attack || pg.sounds?.hurt);
+      if (!url) return;
+      pg.nextSoundAt = now + cooldownMs;
+      lastAnyPetSoundAt = now;
+      const scaleVol = dayNightRef.current?.isSleepingHours ? vol * 0.55 : vol;
+      playSound(url, scaleVol);
+    };
     const loader = new GLTFLoader();
     const placeAt = () => resolveStaticCollision(
       (Math.random() - 0.5) * Math.max(2.2, petPenLimit * 1.55),
@@ -1236,7 +1260,7 @@ export default function Ranch3D({
           const sz = new THREE.Vector3(); box.getSize(sz);
           const ctr = new THREE.Vector3(); box.getCenter(ctr);
           const maxDim = Math.max(0.001, sz.x, sz.y, sz.z);
-          const sc = 1.25 / maxDim;
+          const sc = (1.25 / maxDim) * Math.max(0.25, Math.min(2.8, Number(p.renderScale) || 1));
           m.scale.setScalar(sc);
           m.position.set(-ctr.x * sc, -box.min.y * sc, -ctr.z * sc);
           m.traverse((ch: any) => { if (ch.isMesh) ch.castShadow = true; });
@@ -1350,6 +1374,8 @@ export default function Ranch3D({
           mode: initMode, modeTimer: initTimer,
           tx: initTarget.x, tz: initTarget.z, speed: initMode === 'graze' ? 2.1 : 2.6, curSpeed: 0, yaw: initYaw,
           angry: !!p.angry, sad: !!p.sad, dead: p.state === 'dead',
+          sounds: p.sounds,
+          nextSoundAt: performance.now() + 2000 + Math.random() * 5000,
           hunger: hVal, thirst: tVal, interaction: p.interaction ?? 100, training: p.training ?? 0,
           energy: p.energy ?? 92, hygiene: p.hygiene ?? 95, bladder: p.bladder ?? 88,
           legPhase: 0, stuckTime: 0, stuckSide: pIdx % 2 === 0 ? 1 : -1, bubble,
@@ -1611,6 +1637,7 @@ export default function Ranch3D({
         while (o && !petGroups.some(pg => pg.g === o)) o = o.parent;
         const pg = petGroups.find(x => x.g === o);
         if (pg && onSelectPetRef.current) {
+          playPetSound(pg, 'grunt', 0.55, 1800, true);
           onSelectPetRef.current(pg.id);
           return;
         }
@@ -1677,6 +1704,7 @@ export default function Ranch3D({
         pg.tz = pg.g.position.z;
         pg.speed = 0;
         pg.modeTimer = 6.0;
+        playPetSound(pg, 'attack', 0.65, 5000);
         return;
       }
 
@@ -1684,17 +1712,22 @@ export default function Ranch3D({
         pg.bladder = 100;
         spawnPoop(pg.g.position.x, pg.g.position.z);
         onPetPoopRef.current?.(pg.id);
+        playPetSound(pg, 'grunt', 0.42, 4500);
       }
 
       if (nightRestMode) {
         // Período noturno (19h30 às 05h00, ou até o galo cantar às 04h30): atende necessidades básicas essenciais se baixas, senão descansa/dorme!
         if (pg.thirst < 50 && hasWater && curWL > 4) {
           const slot = WATER_SLOTS[selfIdx % WATER_SLOTS.length];
-          pg.mode = 'drink'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = 2.4; pg.modeTimer = 4.5; return;
+          pg.mode = 'drink'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = 2.4; pg.modeTimer = 4.5;
+          playPetSound(pg, pg.thirst < 20 ? 'hurt' : 'grunt', 0.42, 7000);
+          return;
         }
         if (pg.hunger < 50 && hasFood && curFL > 4) {
           const slot = FOOD_SLOTS[selfIdx % FOOD_SLOTS.length];
-          pg.mode = 'eat'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = 2.4; pg.modeTimer = 4.5; return;
+          pg.mode = 'eat'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = 2.4; pg.modeTimer = 4.5;
+          playPetSound(pg, pg.hunger < 20 ? 'hurt' : 'grunt', 0.42, 7000);
+          return;
         }
         const sp = hasHay ? sleepSpot(selfIdx) : resolveStaticCollision(pg.g.position.x, pg.g.position.z, 0.48, false);
         pg.mode = 'sleep'; pg.tx = sp.x; pg.tz = sp.z; pg.speed = 1.9; pg.modeTimer = 8.0 + Math.random() * 4.0;
@@ -1712,18 +1745,24 @@ export default function Ranch3D({
 
       if (thirstChance > 0 && hasWater && curWL > 4 && (pg.thirst <= pg.hunger || hungerChance === 0) && Math.random() < thirstChance) {
         const slot = WATER_SLOTS[selfIdx % WATER_SLOTS.length];
-        pg.mode = 'drink'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = pg.thirst < 20 ? 3.8 : 2.8; pg.modeTimer = 5 + Math.random() * 2; return;
+        pg.mode = 'drink'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = pg.thirst < 20 ? 3.8 : 2.8; pg.modeTimer = 5 + Math.random() * 2;
+        playPetSound(pg, pg.thirst < 20 ? 'hurt' : 'grunt', 0.48, 6000);
+        return;
       }
       if (hungerChance > 0 && hasFood && curFL > 4 && Math.random() < hungerChance) {
         const slot = FOOD_SLOTS[selfIdx % FOOD_SLOTS.length];
-        pg.mode = 'eat'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = pg.hunger < 20 ? 3.8 : 2.8; pg.modeTimer = 5 + Math.random() * 2; return;
+        pg.mode = 'eat'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = pg.hunger < 20 ? 3.8 : 2.8; pg.modeTimer = 5 + Math.random() * 2;
+        playPetSound(pg, pg.hunger < 20 ? 'hurt' : 'grunt', 0.48, 6000);
+        return;
       }
 
       const trainee = livingOthers.find(x => pg.training >= 30 && x.o.training < 90);
       if (trainee && Math.random() < 0.22) {
         pg.mode = 'mentor'; pg.playTargetIdx = trainee.idx;
         pg.tx = trainee.o.g.position.x; pg.tz = trainee.o.g.position.z;
-        pg.speed = 2.8; pg.modeTimer = 5.5; return;
+        pg.speed = 2.8; pg.modeTimer = 5.5;
+        playPetSound(pg, 'grunt', 0.45, 7000);
+        return;
       }
 
       const r = Math.random();
@@ -1734,15 +1773,20 @@ export default function Ranch3D({
       } else if (r < 0.28 && livingOthers.length > 0 && (pg.angry || livingOthers.some(x => x.o.angry) || Math.random() < 0.3)) {
         const rival = livingOthers[Math.floor(Math.random() * livingOthers.length)];
         pg.mode = 'fight'; pg.playTargetIdx = rival.idx; pg.tx = rival.o.g.position.x; pg.tz = rival.o.g.position.z; pg.speed = 3.6; pg.modeTimer = 4.0;
+        playPetSound(pg, 'attack', 0.58, 4000);
       } else if (r < 0.48 && livingOthers.length > 0) {
         const mate = livingOthers[Math.floor(Math.random() * livingOthers.length)];
         pg.mode = 'play'; pg.playTargetIdx = mate.idx; pg.tx = mate.o.g.position.x; pg.tz = mate.o.g.position.z; pg.speed = 3.5; pg.modeTimer = 4.8 + Math.random() * 2.2;
+        if (Math.random() < 0.55) playPetSound(pg, 'grunt', 0.48, 8000);
       } else if (r < 0.68 && !pg.sad) {
         const p = placeAt(); pg.mode = 'run'; pg.tx = p.x; pg.tz = p.z; pg.speed = 4.1; pg.modeTimer = 3.2 + Math.random() * 1.8;
+        if (Math.random() < 0.45) playPetSound(pg, 'grunt', 0.45, 9000);
       } else if (r < 0.78) {
         pg.mode = 'pause'; pg.tx = pg.g.position.x; pg.tz = pg.g.position.z; pg.speed = 0; pg.modeTimer = 1.8 + Math.random() * 1.5;
+        if (Math.random() < 0.4) playPetSound(pg, pg.sad ? 'hurt' : 'grunt', 0.42, 9500);
       } else {
         const p = placeAt(); pg.mode = 'graze'; pg.tx = p.x; pg.tz = p.z; pg.speed = pg.sad ? 1.4 : 2.2; pg.modeTimer = 4.0 + Math.random() * 2.5;
+        if (Math.random() < 0.45) playPetSound(pg, 'grunt', 0.44, 9000);
       }
     };
 
@@ -2507,6 +2551,7 @@ export default function Ranch3D({
                   if (walkFarmerNearPet(3.8)) {
                     ac.phase = 'refusing';
                     ac.elapsed = 0;
+                    playPetSound(pet, 'hurt', 0.58, 1200, true);
                   }
                 } else {
                   faceEachOther();
@@ -2528,6 +2573,7 @@ export default function Ranch3D({
                   if (walkFarmerNearPet(3.8)) {
                     ac.phase = 'offering';
                     ac.elapsed = 0;
+                    playPetSound(pet, 'grunt', 0.55, 1500, true);
                   }
                 } else if (ac.phase === 'offering') {
                   faceEachOther();
@@ -2631,6 +2677,7 @@ export default function Ranch3D({
                     ac.phase = 'interacting';
                     ac.elapsed = 0;
                     ac.tickAcc = 0;
+                    playPetSound(pet, 'grunt', 0.58, 1500, true);
                   }
                 } else if (ac.phase === 'interacting') {
                   faceEachOther();
@@ -2695,6 +2742,7 @@ export default function Ranch3D({
                     ac.phase = 'bathing';
                     ac.elapsed = 0;
                     ac.tickAcc = 0;
+                    playPetSound(pet, pet.hygiene < 40 ? 'hurt' : 'grunt', 0.52, 2000, true);
                   }
                 } else if (ac.phase === 'bathing') {
                   faceEachOther();

@@ -13,6 +13,7 @@ import AudioBankPicker from './AudioBankPicker';
 import { MonsterAttributesEditor, type MonsterAttributesConfig } from './MonsterAttributesEditor';
 import ItemSelectDropdown from './ItemSelectDropdown';
 import InteractiveModelPreview from './InteractiveModelPreview';
+import AnimalRanchPreview from './AnimalRanchPreview';
 import { playChestAudio } from '../lib/audio';
 import { playSound } from '../lib/audioBank';
 import { sessionCache, CACHE_KEYS } from '../lib/sessionCache';
@@ -954,16 +955,16 @@ export default function Admin3DModelsManager({ mode = 'models' }: { mode?: 'mode
                       </div>
                     </div>
                   )}
-                  {category === 'animal' && url && (() => {
-                    const fwd = animalConfig.modelForward || 'z';
-                    const animalPreviewRotY = (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180) + previewRotY;
-                    return (
-                      <div style={{ flexBasis: '100%', marginTop: '0.5rem' }}>
-                        <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Pré-visualização do modelo (arraste p/ girar)</label>
-                        <InteractiveModelPreview modelUrl={url} size={220} zoom={previewZoom} offsetX={previewOffsetX} offsetY={previewOffsetY} rotY={animalPreviewRotY} onZoomChange={setPreviewZoom} onOffsetXChange={setPreviewOffsetX} onOffsetYChange={setPreviewOffsetY} onRotYChange={(r) => setPreviewRotY(r - (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180))} />
-                      </div>
-                    );
-                  })()}
+                  {category === 'animal' && url && (
+                    <div style={{ flexBasis: '100%', marginTop: '0.5rem' }}>
+                      <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Pré-visualização em escala do Rancho (arraste p/ girar · scroll p/ zoom)</label>
+                      <AnimalRanchPreview
+                        modelUrl={url}
+                        modelForward={animalConfig.modelForward || 'z'}
+                        renderScale={renderScale}
+                      />
+                    </div>
+                  )}
                   {category === 'scenery' && (
                     <div style={{ width: 150 }}>
                       <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>Altura (blocos)</label>

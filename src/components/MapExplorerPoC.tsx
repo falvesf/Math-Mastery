@@ -776,6 +776,9 @@ if (!cancelled) {
         const t = await buildTemplate(am, 'animal'); if (!t) continue;
         animalList.push({ id: (am as any).id, template: t, url: (am as any).url || '', name: (am as any).name || 'Animal', config: (am as any).config || {}, scale: Number((am as any).renderScale) || 1, soundUrl: (am as any).soundUrl || '', lines: String((am as any).lines || '').split(';').map((s: string) => s.trim()).filter(Boolean) });
         if ((am as any).soundUrl) sfx.preload((am as any).soundUrl);
+        if ((am as any).config?.gruntSound) sfx.preload((am as any).config.gruntSound);
+        if ((am as any).config?.attackSound) sfx.preload((am as any).config.attackSound);
+        if ((am as any).config?.damageSound) sfx.preload((am as any).config.damageSound);
       }
       if (!cancelled) animalsRef.current = animalList;
       // Pré-carrega os SONS de moeda/baú configurados na edição.
@@ -1754,7 +1757,7 @@ const randSize = sc0.randomizeSize === true && !layout;
     };
 
     // ---- Itens aleatórios ----
-type Slime = { x: number; z: number; root: THREE.Group; mesh: THREE.Mesh; tx: number; tz: number; t: number; hp: number; maxHp: number; vision: number; defense: number; evasion: number; bar: THREE.Group; fg: THREE.Mesh; attackCd: number; pathT: number; pnx: number; pnz: number; lunge: number; lungeHit: boolean; kb: number; kbx: number; kbz: number; stagger?: number; hurtTimer?: number; drownTimer?: number; drownHurtT?: number; canSwim?: boolean; survivesUnderwater?: boolean; name?: string; monsterId?: string; isKeyHolder?: boolean; isChestKeyHolder?: boolean; chestKeyId?: string; dodgeTimer?: number; dodgeTotal?: number; dodgeDirX?: number; dodgeDirZ?: number; dodgeBackX?: number; dodgeBackZ?: number; dodgeSideSign?: number; isBoss?: boolean; gruntUrl?: string; grunting?: boolean; attackSound?: string; damageSound?: string; hasGruntted?: boolean; visual?: THREE.Object3D; visualRestY?: number; level?: number; drops?: any[]; isAnimal?: boolean; hostile?: boolean; hostileChance?: number; damageEffect?: string; label?: THREE.Sprite; labelY?: number; xp?: number; atkPower?: number; rewardXp?: number; lines?: string[]; quotes?: any; nextVoice?: number; fleeTable?: any[]; fleeMode?: boolean; fleeTimer?: number; status?: { type: 'poison' | 'bleed' | 'burn' | 'electric' | 'freeze'; until: number; total: number }; statusBar?: { g: THREE.Group; fg: THREE.Mesh }; tintedType?: string; bubble?: THREE.Sprite; bubbleUntil?: number; bubbleY?: number; aggression?: string; aggressionByLevel?: any[]; provoked?: boolean; mixer?: any; clips?: { walk?: any; attack?: any; idle?: any; death?: any; dodge?: any }; animAction?: any; anim?: { current?: string; t: number }; hasAnim?: boolean; moveSpeed?: number; attackInterval?: number; damageEffectByLevel?: any[]; faceOffset?: number; barY?: number; critChance?: number; block?: any; blockPunch?: number; legPhase?: number; attacks?: any; rangedCd?: number; specialCd?: number; supportUsed?: boolean; buffUntil?: number; buffMult?: number; favoriteFoodIds?: string[]; giveUpDist?: number; following?: boolean; followFedAt?: number; initX?: number; initZ?: number; tameBalloon?: THREE.Sprite; tameTarget?: { x: number; z: number } | null; tameRing?: THREE.Object3D; strayPetRecord?: Pet; dead?: boolean; defeatAnimation?: string; dying?: { type: string; start: number; duration: number; origScale?: { x: number; y: number; z: number }; origY?: number; origRotZ?: number; origRotX?: number } };
+type Slime = { x: number; z: number; root: THREE.Group; mesh: THREE.Mesh; tx: number; tz: number; t: number; hp: number; maxHp: number; vision: number; defense: number; evasion: number; bar: THREE.Group; fg: THREE.Mesh; attackCd: number; pathT: number; pnx: number; pnz: number; lunge: number; lungeHit: boolean; kb: number; kbx: number; kbz: number; stagger?: number; hurtTimer?: number; drownTimer?: number; drownHurtT?: number; canSwim?: boolean; survivesUnderwater?: boolean; name?: string; monsterId?: string; isKeyHolder?: boolean; isChestKeyHolder?: boolean; chestKeyId?: string; dodgeTimer?: number; dodgeTotal?: number; dodgeDirX?: number; dodgeDirZ?: number; dodgeBackX?: number; dodgeBackZ?: number; dodgeSideSign?: number; isBoss?: boolean; gruntUrl?: string; grunting?: boolean; attackSound?: string; damageSound?: string; hasGruntted?: boolean; visual?: THREE.Object3D; visualRestY?: number; level?: number; drops?: any[]; isAnimal?: boolean; hostile?: boolean; hostileChance?: number; damageEffect?: string; label?: THREE.Sprite; labelY?: number; xp?: number; atkPower?: number; rewardXp?: number; lines?: string[]; quotes?: any; nextVoice?: number; fleeTable?: any[]; fleeMode?: boolean; fleeTimer?: number; fleeSoundAt?: number; status?: { type: 'poison' | 'bleed' | 'burn' | 'electric' | 'freeze'; until: number; total: number }; statusBar?: { g: THREE.Group; fg: THREE.Mesh }; tintedType?: string; bubble?: THREE.Sprite; bubbleUntil?: number; bubbleY?: number; aggression?: string; aggressionByLevel?: any[]; provoked?: boolean; mixer?: any; clips?: { walk?: any; attack?: any; idle?: any; death?: any; dodge?: any }; animAction?: any; anim?: { current?: string; t: number }; hasAnim?: boolean; moveSpeed?: number; attackInterval?: number; damageEffectByLevel?: any[]; faceOffset?: number; barY?: number; critChance?: number; block?: any; blockPunch?: number; legPhase?: number; attacks?: any; rangedCd?: number; specialCd?: number; supportUsed?: boolean; buffUntil?: number; buffMult?: number; favoriteFoodIds?: string[]; giveUpDist?: number; following?: boolean; followFedAt?: number; initX?: number; initZ?: number; tameBalloon?: THREE.Sprite; tameTarget?: { x: number; z: number } | null; tameRing?: THREE.Object3D; strayPetRecord?: Pet; dead?: boolean; defeatAnimation?: string; dying?: { type: string; start: number; duration: number; origScale?: { x: number; y: number; z: number }; origY?: number; origRotZ?: number; origRotX?: number } };
     const slimes: Slime[] = [];
     // Projéteis de golpes À DISTÂNCIA dos monstros (guia Golpes → ranged).
     const projectiles: { mesh: THREE.Object3D; vx: number; vz: number; life: number; dmg: number; effect: string }[] = [];
@@ -2332,7 +2335,7 @@ const barBgGeo = new THREE.PlaneGeometry(1.0, 0.16);
         : (typeof rawMonsterLines === 'string' && rawMonsterLines.trim())
           ? rawMonsterLines.split(';').map((str: string) => str.trim()).filter(Boolean)
           : [];
-const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0, hp, maxHp: hp, vision: visionOverride ?? 8, defense, evasion, bar, fg, attackCd: 0, pathT: 0, pnx: NaN, pnz: NaN, lunge: 0, lungeHit: false, kb: 0, kbx: 0, kbz: 0, name: monster?.name, monsterId: monster?.id, isKeyHolder: false, gruntUrl: monster?.config?.gruntSound || '', attackSound: monster?.config?.attackSound || '', damageSound: monster?.config?.damageSound || '', hasGruntted: false, level: Number((monster as any)?.config?.stats?.level ?? (monster as any)?.config?.level ?? 1) || 1, drops: monster?.config?.drops || [], statusBar: { g: stBar, fg: stFg }, bubble, bubbleUntil: 0, bubbleY, isAnimal: !!isAnimal, hostile: !isAnimal, hostileChance: Number((monster as any)?.config?.stats?.hostileChance) || 0, damageEffect: (monster as any)?.config?.stats?.damageEffect || 'none', damageEffectByLevel: (monster as any)?.config?.stats?.damageEffectByLevel || [], label, labelY, xp: 0, atkPower: Number(st.attack) || (8 + level * 4), rewardXp: Number(st.xp) || Math.round(40 * level), lines: monsterLines, quotes: monsterQuotes, nextVoice: 0, fleeTable: (monster as any)?.config?.stats?.fleeChanceTable || [], fleeMode: false, fleeTimer: 0, aggression: (monster as any)?.config?.stats?.aggression || (isAnimal ? 'peaceful' : 'aggressive'), aggressionByLevel: (monster as any)?.config?.stats?.aggressionByLevel || [], provoked: false, moveSpeed: Number(st.speed) > 0 ? Math.max(0.1, Number(st.speed)) : 1, attackInterval: Number(st.attackSpeed) > 0 ? (1 / Number(st.attackSpeed)) : 1.8, faceOffset: (monster as any)?.config?.modelForward === '-z' ? Math.PI : (monster as any)?.config?.modelForward === 'x' ? -Math.PI / 2 : (monster as any)?.config?.modelForward === '-x' ? Math.PI / 2 : 0, barY: 1.15, critChance: Number(st.critChance) > 0 ? Math.min(50, Number(st.critChance)) : 5, attacks: (monster as any)?.config?.attacks || null, favoriteFoodIds: (monster as any)?.config?.stats?.favoriteFoodIds || [], giveUpDist: Number((monster as any)?.config?.stats?.followGiveUpDistance) || 2, defeatAnimation: (monster as any)?.config?.defeatAnimation || (monster as any)?.config?.stats?.defeatAnimation || 'auto', canSwim: (monster as any)?.config?.stats?.canSwim !== undefined ? !!(monster as any)?.config?.stats?.canSwim : ((monster as any)?.config?.canSwim !== undefined ? !!(monster as any)?.config?.canSwim : undefined), survivesUnderwater: (monster as any)?.config?.stats?.survivesUnderwater !== undefined ? !!(monster as any)?.config?.stats?.survivesUnderwater : ((monster as any)?.config?.survivesUnderwater !== undefined ? !!(monster as any)?.config?.survivesUnderwater : undefined) };
+const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0, hp, maxHp: hp, vision: visionOverride ?? 8, defense, evasion, bar, fg, attackCd: 0, pathT: 0, pnx: NaN, pnz: NaN, lunge: 0, lungeHit: false, kb: 0, kbx: 0, kbz: 0, name: monster?.name, monsterId: monster?.id, isKeyHolder: false, gruntUrl: monster?.config?.gruntSound || (monster as any)?.soundUrl || '', attackSound: monster?.config?.attackSound || monster?.config?.gruntSound || (monster as any)?.soundUrl || '', damageSound: monster?.config?.damageSound || monster?.config?.gruntSound || (monster as any)?.soundUrl || '', hasGruntted: false, level: Number((monster as any)?.config?.stats?.level ?? (monster as any)?.config?.level ?? 1) || 1, drops: monster?.config?.drops || [], statusBar: { g: stBar, fg: stFg }, bubble, bubbleUntil: 0, bubbleY, isAnimal: !!isAnimal, hostile: !isAnimal, hostileChance: Number((monster as any)?.config?.stats?.hostileChance) || 0, damageEffect: (monster as any)?.config?.stats?.damageEffect || 'none', damageEffectByLevel: (monster as any)?.config?.stats?.damageEffectByLevel || [], label, labelY, xp: 0, atkPower: Number(st.attack) || (8 + level * 4), rewardXp: Number(st.xp) || Math.round(40 * level), lines: monsterLines, quotes: monsterQuotes, nextVoice: 0, fleeTable: (monster as any)?.config?.stats?.fleeChanceTable || [], fleeMode: false, fleeTimer: 0, aggression: (monster as any)?.config?.stats?.aggression || (isAnimal ? 'peaceful' : 'aggressive'), aggressionByLevel: (monster as any)?.config?.stats?.aggressionByLevel || [], provoked: false, moveSpeed: Number(st.speed) > 0 ? Math.max(0.1, Number(st.speed)) : 1, attackInterval: Number(st.attackSpeed) > 0 ? (1 / Number(st.attackSpeed)) : 1.8, faceOffset: (monster as any)?.config?.modelForward === '-z' ? Math.PI : (monster as any)?.config?.modelForward === 'x' ? -Math.PI / 2 : (monster as any)?.config?.modelForward === '-x' ? Math.PI / 2 : 0, barY: 1.15, critChance: Number(st.critChance) > 0 ? Math.min(50, Number(st.critChance)) : 5, attacks: (monster as any)?.config?.attacks || null, favoriteFoodIds: (monster as any)?.config?.stats?.favoriteFoodIds || [], giveUpDist: Number((monster as any)?.config?.stats?.followGiveUpDistance) || 2, defeatAnimation: (monster as any)?.config?.defeatAnimation || (monster as any)?.config?.stats?.defeatAnimation || 'auto', canSwim: (monster as any)?.config?.stats?.canSwim !== undefined ? !!(monster as any)?.config?.stats?.canSwim : ((monster as any)?.config?.canSwim !== undefined ? !!(monster as any)?.config?.canSwim : undefined), survivesUnderwater: (monster as any)?.config?.stats?.survivesUnderwater !== undefined ? !!(monster as any)?.config?.stats?.survivesUnderwater : ((monster as any)?.config?.survivesUnderwater !== undefined ? !!(monster as any)?.config?.survivesUnderwater : undefined) };
       slimes.push(slime);
       // ---- Tipos de MONSTRO/BOSS ----
       // .glb COM animação: caminha com a própria animação (mixer acima).
@@ -4769,7 +4772,7 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
       }
       if (url) playFx(url, 0.8); else { swingFallback(); callbacks.current.pingSfx(); }
     };
-    const playMonsterHurtSound = (s?: any, rate = 1.0) => playFx((s && (s.damageSound || '')) || battleSoundsRef.current.punch, 0.8, rate);
+    const playMonsterHurtSound = (s?: any, rate = 1.0) => playFx((s && (s.damageSound || s.gruntUrl || '')) || battleSoundsRef.current.punch, 0.8, rate);
     const playerGender = (cfgRef.current as any)?.gender;
     const playPlayerHurtSound = () => playFx(playerGender === 'female' ? playerDamageSoundsRef.current.female : playerDamageSoundsRef.current.male, 0.8);
     // Abre/interage com uma PORTA conforme o modo configurado (livre / chave / desafio).
@@ -6203,15 +6206,21 @@ const hz = hazards.find(h => h.x === gx && h.z === gz);
         // STAGGER (atordoamento momentâneo após receber dano):
         if (s.stagger && s.stagger > 0) s.stagger = Math.max(0, s.stagger - dt);
         const isStaggered = (s.stagger || 0) > 0;
-        // Animal pacífico fala de vez em quando (balão), quando o jogador não está colado nele.
-        if (s.isAnimal && !s.hostile && !fogged && s.lines && s.lines.length && s.bubble && distPlayer > 4 && nowMs > (s.nextVoice || 0)) {
-          s.nextVoice = nowMs + 6000 + Math.random() * 10000;
-          try {
-            const txt = s.lines[Math.floor(Math.random() * s.lines.length)];
-            const bt = makeBubbleTexture(txt);
-            (s.bubble.material as any).map = bt.tex; (s.bubble.material as any).needsUpdate = true;
-            s.bubble.scale.set(bt.w / 150, bt.h / 150, 1); s.bubble.visible = true; s.bubbleUntil = nowMs + 2200;
-          } catch { /* noop */ }
+        // Animal pacífico emite seu som normal (grunhido) e fala em balão periodicamente quando perto do jogador.
+        if (s.isAnimal && !s.hostile && !fogged && distPlayer <= 11 && nowMs > (s.nextVoice || 0)) {
+          s.nextVoice = nowMs + 7000 + Math.random() * 10000;
+          if (s.gruntUrl) {
+            const proxVol = Math.max(0.2, Math.min(0.72, 0.8 * (1 - distPlayer / 12.5)));
+            playFx(s.gruntUrl, proxVol);
+          }
+          if (s.lines && s.lines.length && s.bubble && distPlayer > 3.5) {
+            try {
+              const txt = s.lines[Math.floor(Math.random() * s.lines.length)];
+              const bt = makeBubbleTexture(txt);
+              (s.bubble.material as any).map = bt.tex; (s.bubble.material as any).needsUpdate = true;
+              s.bubble.scale.set(bt.w / 150, bt.h / 150, 1); s.bubble.visible = true; s.bubbleUntil = nowMs + 2200;
+            } catch { /* noop */ }
+          }
         }
         // BOSS EM COMBATE DIRETO (Duelo de Turnos):
         if (s.isBoss && bossFightRef.current && !bossFightRef.current.done) {
@@ -6397,7 +6406,11 @@ let adversarial = (!s.isAnimal && !!o.isAnimal) || (!!s.isAnimal && !o.isAnimal)
             }
           }
         } else if (isPeacefulAnimal && distPlayer < 3.4) {
-          // Animal pacífico FOGE quando o jogador chega perto.
+          // Animal pacífico FOGE quando o jogador chega perto (emite grunhido/sustinho com cooldown).
+          if (!fogged && (s.damageSound || s.gruntUrl) && nowMs > (s.fleeSoundAt || 0)) {
+            s.fleeSoundAt = nowMs + 4500;
+            playFx(s.damageSound || s.gruntUrl || '', 0.6);
+          }
           const dirX = -dxp / (dist || 1), dirZ = -dzp / (dist || 1);
           const sp = 2.4 * (s.moveSpeed || 1) * (frozenNow ? 0.25 : 1) * waterSpeedMult;
           const mx = s.root.position.x + dirX * sp * dt;

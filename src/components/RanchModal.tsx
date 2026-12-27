@@ -1403,11 +1403,18 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     const faceOffset = cfg?.customRotY != null
       ? (Number(cfg.customRotY) * Math.PI) / 180
       : (fwd === '-z' ? Math.PI : fwd === 'x' ? -Math.PI / 2 : fwd === '-x' ? Math.PI / 2 : 0);
+    const renderScale = Math.max(0.25, Math.min(2.8, Number(m?.renderScale ?? m?.render_scale ?? cfg?.renderScale ?? 1)));
+    const petSounds = {
+      grunt: cfg?.gruntSound || m?.soundUrl || '',
+      attack: cfg?.attackSound || cfg?.gruntSound || m?.soundUrl || '',
+      hurt: cfg?.damageSound || cfg?.gruntSound || m?.soundUrl || '',
+    };
     const c = computed.get(p.id);
     return {
       id: p.id, name: p.name || p.species_name || 'Pet',
       speciesName: p.species_name || '',
-      modelUrl, skinUrl, slim: cfg.gender === 'female', faceOffset,
+      modelUrl, skinUrl, slim: cfg.gender === 'female', faceOffset, renderScale,
+      sounds: petSounds,
       state: p.state, angry: c?.suggested === 'angry', sad: c?.suggested === 'sad', selected: p.id === selectedId,
       hunger: c?.hunger, thirst: c?.thirst, interaction: c?.interaction, training: p.training,
       energy: c?.energy, hygiene: c?.hygiene, bladder: c?.bladder,
