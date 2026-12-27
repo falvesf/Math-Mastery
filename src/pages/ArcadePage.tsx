@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useTenant } from '../contexts/TenantContext';
+import { supabase } from '../lib/supabase';
 import ArcadeBeatEmUp from '../components/ArcadeBeatEmUp';
 import BattleTransition from '../components/BattleTransition';
 import { fadeOutAllSounds } from '../lib/audioBank';
@@ -8,17 +10,47 @@ import { claimFirstTimeMissionRewards, recordGameModeAttempt, type MissionReward
 
 export default function ArcadePage() {
   const { userData, updateUserDataLocally } = useAuth();
+  const { tenantId } = useTenant();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const questId = searchParams.get('questId');
+  const isStudent = userData?.role === 'student';
+  const [questAuthorized, setQuestAuthorized] = useState<boolean>(!isStudent);
   const [rewardBanner, setRewardBanner] = useState<MissionRewardResult | null>(null);
   const [transition, setTransition] = useState<'enter' | 'exit' | 'none'>('enter');
 
-  if (!userData?.uid) {
+  useEffect(() => {
+    if (!userData?.uid) return;
+    if (!isStudent) {
+      setQuestAuthorized(true);
+      return;
+    }
+    if (!questId) {
+      setQuestAuthorized(false);
+      navigate('/dashboard', { replace: true });
+      return;
+    }
+    supabase
+      .from('quests')
+      .select('id, active, tenant_id, target_classes')
+      .eq('id', questId)
+      .maybeSingle()
+      .then(({ data }) => {
+        const targetClasses = (data?.target_classes || []) as string[];
+        const tenantMatches = !tenantId || !data?.tenant_id || data.tenant_id === tenantId;
+        const classMatches = !Array.isArray(targetClasses) || targetClasses.length === 0 || targetClasses.includes(userData?.classId);
+        if (!data || !data.active || !tenantMatches || !classMatches) {
+          setQuestAuthorized(false);
+          navigate('/dashboard', { replace: true });
+        } else {
+          setQuestAuthorized(true);
+        }
+      });
+  }, [userData?.uid, userData?.classId, isStudent, questId, tenantId, navigate]);
+
+  if (!userData?.uid || (isStudent && !questAuthorized)) {
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
-        Carregando modo Arcade...
-      </div>
+      <div style={{ minHeight: '100vh', background: '#050814' }} />
     );
   }
 

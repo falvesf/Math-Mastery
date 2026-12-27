@@ -865,13 +865,14 @@ const handleOpenWidget = () => {
                   <button
                     onClick={e => {
                       e.stopPropagation();
+                      const qParam = act.questId ? `&questId=${encodeURIComponent(act.questId)}` : '';
                       if (act.mode === 'arcade') {
-                        navigate(`/arcade?sala=${act.sessionId}`);
+                        navigate(`/arcade?sala=${act.sessionId}${qParam}`);
                         return;
                       }
                       const catParam = act.rubikCategory ? `&cat=${act.rubikCategory}` : '';
                       const specParam = isFull ? '&spectate=1' : '';
-                      navigate(`/game/${act.mode}?join=${act.sessionId}${specParam}&oppName=${encodeURIComponent(contact.characterName || contact.name)}${catParam}`);
+                      navigate(`/game/${act.mode}?join=${act.sessionId}${specParam}&oppName=${encodeURIComponent(contact.characterName || contact.name)}${catParam}${qParam}`);
                     }}
                     style={{
                       padding: '0.12rem 0.48rem',

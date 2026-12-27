@@ -1070,9 +1070,21 @@ const dealTransformDamageToPlayer = (damage: number) => {
         
         const { data: snap } = await supabase.from('quests').select('*').eq('id', questId).single();
         if (!snap) {
+          if (userData.role === 'student') {
+            navigate('/dashboard', { replace: true });
+            return;
+          }
           setErrorMessage('Missão não encontrada.');
           setGameState('result');
           return;
+        }
+        if (userData.role === 'student') {
+          const targetClasses = (snap.target_classes || snap.targetClasses || []) as string[];
+          const classMatches = !Array.isArray(targetClasses) || targetClasses.length === 0 || targetClasses.includes(userData.classId);
+          if (!snap.active || !classMatches) {
+            navigate('/dashboard', { replace: true });
+            return;
+          }
         }
         
         const qData = {

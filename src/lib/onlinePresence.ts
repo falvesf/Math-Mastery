@@ -13,6 +13,7 @@ export interface PlayingActivity {
   mode: 'rpg' | 'arcade' | 'chess' | 'rubik' | 'board';
   label: string;
   sessionId: string;
+  questId?: string;
   joinable: boolean;
   maxPlayers?: number;
   currentPlayers?: number;

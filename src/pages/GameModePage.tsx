@@ -35,7 +35,9 @@ export default function GameModePage() {
   const [spectators, setSpectators] = useState<Array<{ uid: string; name: string; avatarConfig?: any }>>([]);
   const lobbyChannelRef = useState<any>(null);
 
-  const [questLoaded, setQuestLoaded] = useState<boolean>(!questId);
+  const isStudent = userData?.role === 'student';
+  const [questLoaded, setQuestLoaded] = useState<boolean>(!questId && !isStudent);
+  const [questAuthorized, setQuestAuthorized] = useState<boolean>(!isStudent);
   const [questInfo, setQuestInfo] = useState<{
     title: string;
     xpReward: number;
@@ -56,36 +58,41 @@ export default function GameModePage() {
     const id = window.setTimeout(() => setRewardBanner(null), 6000);
     return () => window.clearTimeout(id);
   }, [rewardBanner]);
-  const roomPersistKey = `active_game_room_${gameMode}_${questId || 'free'}`;
-  const urlRoomId = searchParams.get('room');
   const [roomId] = useState<string>(() => {
     if (joinRoomId) return joinRoomId;
-    if (urlRoomId) return urlRoomId;
-    try {
-      const existing = sessionStorage.getItem(roomPersistKey);
-      if (existing) return existing;
-    } catch {}
+    // Cada entrada em um jogo gera uma sessão independente (nunca reaproveita ?room= salvo ou sessionStorage)
     return `room_${gameMode}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   });
 
   useEffect(() => {
     if (joinRoomId) return;
-    try { sessionStorage.setItem(roomPersistKey, roomId); } catch {}
     if (searchParams.get('room') !== roomId) {
       const next = new URLSearchParams(searchParams);
       next.set('room', roomId);
       setSearchParams(next, { replace: true });
     }
-  }, [joinRoomId, roomId, roomPersistKey, searchParams, setSearchParams]);
+  }, [joinRoomId, roomId, searchParams, setSearchParams]);
   const isSpectator = searchParams.get('spectate') === '1';
   const isChallenger = !!joinRoomId && !isSpectator;
   const isPvpMode = (!!joinRoomId || searchParams.get('pvp') === '1' || forcedPvpSession) && !isSpectator;
 
   useEffect(() => {
+    if (!userData?.uid) return;
+
+    // Alunos só podem acessar jogos vinculados a uma missão ATIVA e válida para sua escola/turma
+    if (isStudent && !questId) {
+      setQuestAuthorized(false);
+      setQuestLoaded(true);
+      navigate('/dashboard', { replace: true });
+      return;
+    }
+
     if (!questId) {
+      setQuestAuthorized(true);
       setQuestLoaded(true);
       return;
     }
+
     setQuestLoaded(false);
     Promise.resolve(
       supabase
@@ -95,31 +102,49 @@ export default function GameModePage() {
         .maybeSingle()
     )
       .then(({ data }) => {
-        if (data) {
-          const cfg = (data.map_config || {}) as { boardPlayerCount?: number; boardVictoryMusicUrl?: string; rubikCategory?: RubikCategory };
-          const cc = (data.chestconfig || {}) as { _boardPlayerCount?: number; _boardVictoryMusicUrl?: string; _rubikCategory?: RubikCategory };
-          const bCount = Math.min(5, Math.max(2, Number(cfg.boardPlayerCount ?? cc._boardPlayerCount) || 4));
-          const bVictoryMusic = cfg.boardVictoryMusicUrl || cc._boardVictoryMusicUrl || undefined;
-          if (bVictoryMusic && typeof window !== 'undefined') {
-            try { window.localStorage.setItem(`board_victory_music_${tenantId || 'default'}`, bVictoryMusic); } catch {}
+        if (!data) {
+          if (isStudent) {
+            setQuestAuthorized(false);
+            navigate('/dashboard', { replace: true });
           }
-          const rCat = (cfg.rubikCategory || cc._rubikCategory || '3x3') as RubikCategory;
-          setActiveRubikCat(rCat);
-          setQuestInfo({
-            title: data.title,
-            xpReward: Number(data.xp_reward || 100),
-            boardPlayerCount: bCount,
-            boardVictoryMusicUrl: bVictoryMusic,
-            rubikCategory: rCat,
-            battleMusicUrl: (data as any).battle_music_url || undefined,
-            battleMusicVolume: (data as any).battle_music_volume ?? 0.5,
-            battleBiome: (data as any).battleBiome || undefined,
-            combatCoinDrop: (data as any).combatcoindrop || (data as any).combatCoinDrop || undefined,
-          });
+          return;
         }
+
+        if (isStudent) {
+          const targetClasses = (data.target_classes || data.targetClasses || []) as string[];
+          const tenantMatches = !tenantId || !data.tenant_id || data.tenant_id === tenantId;
+          const classMatches = !Array.isArray(targetClasses) || targetClasses.length === 0 || targetClasses.includes(userData?.classId);
+          if (!data.active || !tenantMatches || !classMatches) {
+            setQuestAuthorized(false);
+            navigate('/dashboard', { replace: true });
+            return;
+          }
+        }
+
+        setQuestAuthorized(true);
+        const cfg = (data.map_config || {}) as { boardPlayerCount?: number; boardVictoryMusicUrl?: string; rubikCategory?: RubikCategory };
+        const cc = (data.chestconfig || {}) as { _boardPlayerCount?: number; _boardVictoryMusicUrl?: string; _rubikCategory?: RubikCategory };
+        const bCount = Math.min(5, Math.max(2, Number(cfg.boardPlayerCount ?? cc._boardPlayerCount) || 4));
+        const bVictoryMusic = cfg.boardVictoryMusicUrl || cc._boardVictoryMusicUrl || undefined;
+        if (bVictoryMusic && typeof window !== 'undefined') {
+          try { window.localStorage.setItem(`board_victory_music_${tenantId || 'default'}`, bVictoryMusic); } catch {}
+        }
+        const rCat = (cfg.rubikCategory || cc._rubikCategory || '3x3') as RubikCategory;
+        setActiveRubikCat(rCat);
+        setQuestInfo({
+          title: data.title,
+          xpReward: Number(data.xp_reward || 100),
+          boardPlayerCount: bCount,
+          boardVictoryMusicUrl: bVictoryMusic,
+          rubikCategory: rCat,
+          battleMusicUrl: (data as any).battle_music_url || undefined,
+          battleMusicVolume: (data as any).battle_music_volume ?? 0.5,
+          battleBiome: (data as any).battleBiome || undefined,
+          combatCoinDrop: (data as any).combatcoindrop || (data as any).combatCoinDrop || undefined,
+        });
       })
       .finally(() => setQuestLoaded(true));
-  }, [questId]);
+  }, [questId, isStudent, userData?.uid, userData?.classId, tenantId, navigate]);
 
   const activityLabel = useMemo(() => {
     const base = GAME_MODES[gameMode]?.shortLabel || 'Jogo 3D';
@@ -138,6 +163,7 @@ export default function GameModePage() {
       mode: gameMode,
       label: activityLabel,
       sessionId: roomId,
+      questId: questId || undefined,
       joinable: GAME_MODES[gameMode]?.supportsPvp ?? false,
       maxPlayers: maxP,
       currentPlayers: curP,
@@ -274,7 +300,6 @@ export default function GameModePage() {
 
   const handleExit = () => {
     if (transition === 'exit') return;
-    try { sessionStorage.removeItem(roomPersistKey); } catch {}
     window.dispatchEvent(new CustomEvent('battle-music-fadeout', { detail: { durationMs: 850 } }));
     try { fadeOutAllSounds(850); } catch { /* noop */ }
     setTransition('exit');
@@ -312,6 +337,10 @@ export default function GameModePage() {
   };
 
   if (!userData) return null;
+
+  if (isStudent && (!questLoaded || !questAuthorized)) {
+    return <div style={{ width: '100%', height: '100vh', background: '#050814' }} />;
+  }
 
   if (questId && !questLoaded) {
     return (
