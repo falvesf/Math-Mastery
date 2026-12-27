@@ -40,6 +40,8 @@ export interface HarvestStockEntry {
 export interface RanchFarmState {
   foodLevel: number;
   foodUpdatedAt: string;
+  hayFreshness?: number; // 0..100 qualidade/volume da palha no chão
+  hayUpdatedAt?: string;
   farmingXp: number;
   slots: CropPlotSlot[];
   harvestStock: HarvestStockEntry[];
@@ -166,6 +168,8 @@ export async function loadRanchFarmState(studentId: string): Promise<RanchFarmSt
     poopStored: 0,
     spoiledCount: 0,
     fertilizerCount: 0,
+    hayFreshness: 100,
+    hayUpdatedAt: new Date().toISOString(),
   };
   if (!studentId) return fallback;
   try {
@@ -186,6 +190,8 @@ export async function loadRanchFarmState(studentId: string): Promise<RanchFarmSt
     return {
       foodLevel: d.foodLevel !== undefined ? Number(d.foodLevel) : 100,
       foodUpdatedAt: d.foodUpdatedAt || new Date().toISOString(),
+      hayFreshness: d.hayFreshness !== undefined ? Math.max(0, Math.min(100, Number(d.hayFreshness))) : 100,
+      hayUpdatedAt: d.hayUpdatedAt || d.foodUpdatedAt || new Date().toISOString(),
       farmingXp: Number(d.farmingXp || 0),
       slots: loadedSlots,
       harvestStock: Array.isArray(d.harvestStock) ? d.harvestStock : [],
@@ -444,6 +450,20 @@ export async function listStockOnBazar(params: {
 /**
  * Converte fezes coletadas + alimentos estragados armazenados na Composteira em Adubo Orgânico.
  */
+export function computeLiveHayFreshness(
+  savedFreshness = 100,
+  updatedAt?: string,
+  animalCount = 1,
+  nowMs = getRealUtcMs()
+): number {
+  const base = Math.max(0, Math.min(100, Number(savedFreshness ?? 100)));
+  if (!updatedAt) return base;
+  const days = Math.max(0, (nowMs - new Date(updatedAt).getTime()) / 86400000);
+  // Cai ~14% por dia + 2.5% extra por animal usando a palha (ex: em 4-6 dias precisa trocar)
+  const dailyDrop = 14 + Math.max(0, animalCount) * 2.5;
+  return Math.max(0, Math.min(100, base - dailyDrop * days));
+}
+
 export function convertCompostToFertilizer(state: RanchFarmState): { nextState: RanchFarmState; produced: number } {
   const rawUnits = Math.max(0, Math.floor(state.poopStored || 0)) + Math.max(0, Math.floor(state.spoiledCount || 0));
   if (rawUnits <= 0) return { nextState: state, produced: 0 };
