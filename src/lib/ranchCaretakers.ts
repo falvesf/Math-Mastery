@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import type { AvatarConfig } from '../components/AvatarCharacter';
+import type { HumanInjury, HumanInjuryKind } from './petCustomization';
 import { getBrasiliaParts, getRealUtcMs } from './serverTime';
 
 export type CaretakerTraitId =
@@ -8,11 +9,13 @@ export type CaretakerTraitId =
   | 'carinhoso'
   | 'mao_boa'
   | 'caprichoso'
+  | 'habilidoso'
+  | 'preguicoso'
+  | 'atrasado'
+  | 'impaciente'
   | 'enrolado'
   | 'esquecido'
-  | 'atrasado'
-  | 'preguicoso'
-  | 'impaciente';
+  | 'desajeitado';
 
 export interface CaretakerTraitInfo {
   id: CaretakerTraitId;
@@ -21,17 +24,35 @@ export interface CaretakerTraitInfo {
   description: string;
 }
 
+/** Pares estritamente opostos — nunca podem coexistir no mesmo cuidador. */
+export const OPPOSITE_TRAIT_MAP: Record<CaretakerTraitId, CaretakerTraitId> = {
+  dedicado: 'preguicoso',
+  preguicoso: 'dedicado',
+  pontual: 'atrasado',
+  atrasado: 'pontual',
+  carinhoso: 'impaciente',
+  impaciente: 'carinhoso',
+  caprichoso: 'enrolado',
+  enrolado: 'caprichoso',
+  mao_boa: 'esquecido',
+  esquecido: 'mao_boa',
+  habilidoso: 'desajeitado',
+  desajeitado: 'habilidoso',
+};
+
 export const CARETAKER_TRAITS: Record<CaretakerTraitId, CaretakerTraitInfo> = {
   dedicado: { id: 'dedicado', label: '🌟 Dedicado(a)', positive: true, description: 'Age rápido e atende necessidades urgentes sem perder tempo.' },
   pontual: { id: 'pontual', label: '⏰ Pontual', positive: true, description: 'Chega bem cedo (05h30–05h45) e fica até os bichos dormirem.' },
   carinhoso: { id: 'carinhoso', label: '💛 Carinhoso(a)', positive: true, description: 'Acalma animais estressados e cuida muito bem de filhotes órfãos.' },
   mao_boa: { id: 'mao_boa', label: '🌱 Mão Boa', positive: true, description: 'Rega as hortas plantadas e ajuda no adubo com frequência.' },
   caprichoso: { id: 'caprichoso', label: '🧹 Caprichoso(a)', positive: true, description: 'Mantém cochos, palha e curral sempre limpos.' },
+  habilidoso: { id: 'habilidoso', label: '🛠️ Habilidoso(a)', positive: true, description: 'Maneja animais agitados com destreza, evitando mordidas e acidentes.' },
   enrolado: { id: 'enrolado', label: '🐌 Enrolado(a)', positive: false, description: 'Anda devagar, faz rodeios e demora para concluir tarefas.' },
   esquecido: { id: 'esquecido', label: '🤯 Esquecido(a)', positive: false, description: 'Às vezes esquece de dar água/comida ou deixa tarefas pela metade.' },
   atrasado: { id: 'atrasado', label: '⌚ Atrasado(a)', positive: false, description: 'Costuma chegar atrasado (06h30+) e sair antes do fim do expediente.' },
   preguicoso: { id: 'preguicoso', label: '🥱 Preguiçoso(a)', positive: false, description: 'Para bastante para descansar e demora para reagir a urgências.' },
-  impaciente: { id: 'impaciente', label: '😤 Impaciente', positive: false, description: 'Dá menos atenção emocional e carinho aos animais.' },
+  impaciente: { id: 'impaciente', label: '😤 Impaciente', positive: false, description: 'Irrita os bichos facilmente e dá menos atenção emocional.' },
+  desajeitado: { id: 'desajeitado', label: '🤕 Desajeitado(a)', positive: false, description: 'Esbarra nos bichos ao cuidar e corre maior risco de ser mordido(a).' },
 };
 
 export interface CaretakerContract {
@@ -41,27 +62,40 @@ export interface CaretakerContract {
   hoursBooked?: number;
   paidCoins: number;
   hiredAt: string;
-  expiresAt: string | null; // null para contrato diário recorrente
-  lastChargedDayKey: string; // YYYY-MM-DD (Brasília)
+  expiresAt: string | null;
+  lastChargedDayKey: string;
+}
+
+export interface CaretakerMedicalLeave {
+  reason: string;
+  animalName: string;
+  injury: HumanInjury;
+  startedAt: string;
+  endsAt: string;
+  returnChancePct: number;
+  substituteNpc: RanchCaretakerNpc;
 }
 
 export interface RanchCaretakerNpc {
   id: string;
   name: string;
   gender: 'male' | 'female';
-  avatarConfig: AvatarConfig;
+  avatarConfig: AvatarConfig & { caretakerInjuries?: HumanInjury[] };
   bio: string;
-  /** Dia em que o anúncio/preço/traços foram sorteados */
   dailyKey: string;
   traits: CaretakerTraitId[];
   hourlyRate: number;
   dailyRate: number;
   contract: CaretakerContract | null;
+  injuries?: HumanInjury[];
+  medicalLeave?: CaretakerMedicalLeave | null;
+  retired?: boolean;
 }
 
 interface PoolDoc {
   npcs: RanchCaretakerNpc[];
   lastDailyRollKey: string;
+  pendingNotices?: Record<string, string[]>;
 }
 
 const COLLECTION = 'ranch_caretakers_pool';
@@ -69,10 +103,12 @@ const COLLECTION = 'ranch_caretakers_pool';
 const MALE_NAMES = [
   'Seu Sebastião', 'Zé do Curral', 'Tião Campeiro', 'Chico Lida',
   'Tonho Vaqueiro', 'Bento Roceiro', 'Damião Sítio', 'Valdir Capataz',
+  'Gerson Fazenda', 'Mané Tropeiro',
 ];
 const FEMALE_NAMES = [
   'Dona Aparecida', 'Clarice Roça', 'Rosa Leiteira', 'Marlene Sementes',
   'Lúcia Fazenda', 'Tereza Curral', 'Cida Campeira', 'Neide Horta',
+  'Zulmira Campo', 'Vanda Rancho',
 ];
 
 const SKIN_COLORS = ['#ffcc99', '#f1c27d', '#e0ac69', '#8d5524', '#c68642', '#3d2c23'];
@@ -99,19 +135,69 @@ function seededRand(seed: number, salt: number): number {
 
 export function getBrasiliaDayKey(nowMs = getRealUtcMs()): string {
   const d = getBrasiliaParts(nowMs);
-  const y = d.year;
-  const m = String(d.month).padStart(2, '0');
-  const day = String(d.day).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
 }
 
-export function generateCaretakerNpc(id: string, gender: 'male' | 'female', name: string, dayKey: string): RanchCaretakerNpc {
-  const seed = hashSeed(`${id}_${dayKey}`);
+/** Garante que nenhum traço oposto coexista e limita a 4 traços. */
+export function sanitizeTraits(rawTraits: CaretakerTraitId[]): CaretakerTraitId[] {
+  const clean: CaretakerTraitId[] = [];
+  for (const t of rawTraits) {
+    if (!CARETAKER_TRAITS[t]) continue;
+    if (clean.includes(t)) continue;
+    const opp = OPPOSITE_TRAIT_MAP[t];
+    if (opp && clean.includes(opp)) continue;
+    clean.push(t);
+    if (clean.length >= 4) break;
+  }
+  return clean;
+}
+
+function rollDailyTraitsAndRates(npcId: string, dayKey: string, extraSalt = ''): { traits: CaretakerTraitId[]; hourlyRate: number; dailyRate: number } {
+  const seed = hashSeed(`${npcId}_${dayKey}_roll_${extraSalt}`);
+  const r = (s: number) => seededRand(seed, s);
+  const posPool: CaretakerTraitId[] = ['dedicado', 'pontual', 'carinhoso', 'mao_boa', 'caprichoso', 'habilidoso'];
+  const negPool: CaretakerTraitId[] = ['preguicoso', 'atrasado', 'impaciente', 'enrolado', 'esquecido', 'desajeitado'];
+
+  const targetCount = 2 + Math.floor(r(1) * 3); // 2, 3 ou 4 traços mistos
+  const archetype = r(2);
+  const picked: CaretakerTraitId[] = [];
+
+  const tryPush = (candidate: CaretakerTraitId) => {
+    if (picked.includes(candidate)) return false;
+    const opp = OPPOSITE_TRAIT_MAP[candidate];
+    if (opp && picked.includes(opp)) return false;
+    picked.push(candidate);
+    return true;
+  };
+
+  for (let step = 0; step < 24 && picked.length < targetCount; step++) {
+    const pickPos = archetype < 0.34
+      ? r(10 + step) < 0.72
+      : archetype < 0.72
+        ? r(10 + step) < 0.50
+        : r(10 + step) < 0.28;
+    const pool = pickPos ? posPool : negPool;
+    const cand = pool[Math.floor(r(40 + step) * pool.length) % pool.length];
+    tryPush(cand);
+  }
+
+  const traits = sanitizeTraits(picked);
+  const posCount = traits.filter(t => CARETAKER_TRAITS[t].positive).length;
+  const negCount = traits.length - posCount;
+  const baseHr = 16 + posCount * 5 - negCount * 3 + Math.round((r(99) - 0.35) * 12);
+  const hourlyRate = Math.max(8, Math.min(44, baseHr));
+  const dailyRate = Math.max(55, Math.round(hourlyRate * (7.2 + r(101) * 1.4)));
+
+  return { traits, hourlyRate, dailyRate };
+}
+
+export function generateCaretakerNpc(id: string, gender: 'male' | 'female', name: string, dayKey: string, extraSalt = ''): RanchCaretakerNpc {
+  const seed = hashSeed(`${id}_${dayKey}_${extraSalt}`);
   const pick = <T,>(arr: T[], s: number) => arr[Math.floor(seededRand(seed, s) * arr.length) % arr.length];
-  const avatarSeed = hashSeed(id);
+  const avatarSeed = hashSeed(`${id}_${extraSalt}`);
   const pickAv = <T,>(arr: T[], s: number) => arr[Math.floor(seededRand(avatarSeed, s) * arr.length) % arr.length];
 
-  const avatarConfig: AvatarConfig = {
+  const avatarConfig: AvatarConfig & { caretakerInjuries?: HumanInjury[] } = {
     gender,
     skinColor: pickAv(SKIN_COLORS, 1),
     hairColor: pickAv(HAIR_COLORS, 2),
@@ -122,9 +208,10 @@ export function generateCaretakerNpc(id: string, gender: 'male' | 'female', name
     shirtColor: pickAv(SHIRT_COLORS, 6),
     pantsColor: pickAv(PANTS_COLORS, 7),
     clothingStyle: gender === 'female' && seededRand(avatarSeed, 8) < 0.45 ? 'dress' : 't-shirt',
+    caretakerInjuries: [],
   };
 
-  const rolled = rollDailyTraitsAndRates(id, dayKey);
+  const rolled = rollDailyTraitsAndRates(id, dayKey, extraSalt);
   const biosMale = [
     'Acostumado com lida de curral e cuidado de rebanhos.',
     'Trabalha há anos nas fazendas da região cuidando de bichos e canteiros.',
@@ -148,63 +235,22 @@ export function generateCaretakerNpc(id: string, gender: 'male' | 'female', name
     hourlyRate: rolled.hourlyRate,
     dailyRate: rolled.dailyRate,
     contract: null,
+    injuries: [],
+    medicalLeave: null,
+    retired: false,
   };
-}
-
-function rollDailyTraitsAndRates(npcId: string, dayKey: string): { traits: CaretakerTraitId[]; hourlyRate: number; dailyRate: number } {
-  const seed = hashSeed(`${npcId}_${dayKey}_roll`);
-  const r = (s: number) => seededRand(seed, s);
-  const posPool: CaretakerTraitId[] = ['dedicado', 'pontual', 'carinhoso', 'mao_boa', 'caprichoso'];
-  const negPool: CaretakerTraitId[] = ['enrolado', 'esquecido', 'atrasado', 'preguicoso', 'impaciente'];
-
-  const archetype = r(1);
-  const traits: CaretakerTraitId[] = [];
-  if (archetype < 0.30) {
-    // Trabalhador exemplar (2-3 positivos)
-    const p1 = posPool[Math.floor(r(2) * posPool.length)];
-    let p2 = posPool[Math.floor(r(3) * posPool.length)];
-    if (p2 === p1) p2 = posPool[(posPool.indexOf(p1) + 1) % posPool.length];
-    traits.push(p1, p2);
-    if (r(4) < 0.35) {
-      const p3 = posPool.find(x => !traits.includes(x));
-      if (p3) traits.push(p3);
-    }
-  } else if (archetype < 0.72) {
-    // Misto (1 positivo + 1 negativo — aluno precisa ponderar!)
-    traits.push(posPool[Math.floor(r(2) * posPool.length)]);
-    traits.push(negPool[Math.floor(r(3) * negPool.length)]);
-    if (r(4) < 0.3) {
-      const extra = posPool.find(x => !traits.includes(x));
-      if (extra) traits.push(extra);
-    }
-  } else {
-    // Trapalhão / enrolado (1-2 negativos, às vezes barato, às vezes enganoso!)
-    const n1 = negPool[Math.floor(r(2) * negPool.length)];
-    let n2 = negPool[Math.floor(r(3) * negPool.length)];
-    if (n2 === n1) n2 = negPool[(negPool.indexOf(n1) + 1) % negPool.length];
-    traits.push(n1, n2);
-  }
-
-  const posCount = traits.filter(t => CARETAKER_TRAITS[t].positive).length;
-  const negCount = traits.length - posCount;
-  // Preço varia diariamente com ruído para que o jogador compare valor x traços!
-  const baseHr = 16 + posCount * 5 - negCount * 3 + Math.round((r(5) - 0.35) * 14);
-  const hourlyRate = Math.max(8, Math.min(42, baseHr));
-  const dailyRate = Math.max(55, Math.round(hourlyRate * (7.2 + r(6) * 1.4)));
-
-  return { traits, hourlyRate, dailyRate };
 }
 
 function createInitialPool(dayKey: string): PoolDoc {
   const npcs: RanchCaretakerNpc[] = [];
-  const count = 9; // limitado no mundo do tenant!
+  const count = 9;
   for (let i = 0; i < count; i++) {
     const gender: 'male' | 'female' = i % 2 === 0 ? 'male' : 'female';
     const nameList = gender === 'male' ? MALE_NAMES : FEMALE_NAMES;
     const name = nameList[Math.floor(i / 2) % nameList.length];
     npcs.push(generateCaretakerNpc(`caretaker_${i + 1}`, gender, name, dayKey));
   }
-  return { npcs, lastDailyRollKey: dayKey };
+  return { npcs, lastDailyRollKey: dayKey, pendingNotices: {} };
 }
 
 function isContractExpired(c: CaretakerContract | null, nowMs: number): boolean {
@@ -212,7 +258,6 @@ function isContractExpired(c: CaretakerContract | null, nowMs: number): boolean 
   if (c.mode === 'hourly' && c.expiresAt) {
     return nowMs >= new Date(c.expiresAt).getTime();
   }
-  // Diário recorrente: se abandonado por > 4 dias sem renovação (ex. jogador parou de jogar), recicla automaticamente
   const lastMs = new Date(c.hiredAt).getTime();
   if (Number.isFinite(lastMs) && (nowMs - lastMs) > 4 * 86400000 && c.lastChargedDayKey !== getBrasiliaDayKey(nowMs)) {
     return true;
@@ -242,9 +287,16 @@ async function savePool(docId: string, tenantId: string | null, pool: PoolDoc): 
   } catch { /* noop */ }
 }
 
-/**
- * Carrega o pool compartilhado do tenant, recicla contratos vencidos e atualiza preços/traços no novo dia.
- */
+/** Retorna quem realmente está trabalhando hoje no Rancho (o substituto se o titular estiver de licença médica). */
+export function resolveWorkingCaretakerNpc(primary: RanchCaretakerNpc | null | undefined): RanchCaretakerNpc | null {
+  if (!primary) return null;
+  if (primary.medicalLeave?.substituteNpc) {
+    return primary.medicalLeave.substituteNpc;
+  }
+  return primary;
+}
+
+/** Carrega o pool do tenant, resolve licenças médicas concluídas, recicla contratos e atualiza traços/preços diários. */
 export async function loadTenantCaretakersPool(tenantId?: string | null, nowMs = getRealUtcMs()): Promise<PoolDoc> {
   const docId = tenantId || 'global';
   const dayKey = getBrasiliaDayKey(nowMs);
@@ -268,14 +320,54 @@ export async function loadTenantCaretakersPool(tenantId?: string | null, nowMs =
     pool = createInitialPool(dayKey);
   }
 
-  // Recicla contratos por hora vencidos & sorteia traços/preços diários para trabalhadores disponíveis
+  if (!pool.pendingNotices) pool.pendingNotices = {};
+
   pool.npcs = pool.npcs.map(npc => {
-    let nextNpc = { ...npc };
-    if (nextNpc.contract && isContractExpired(nextNpc.contract, nowMs)) {
-      nextNpc.contract = null;
+    let nextNpc: RanchCaretakerNpc = { ...npc, traits: sanitizeTraits(npc.traits || []) };
+    if (nextNpc.traits.length !== (npc.traits || []).length) dirty = true;
+
+    // Resolve fim de licença médica
+    if (nextNpc.medicalLeave && nowMs >= new Date(nextNpc.medicalLeave.endsAt).getTime()) {
+      const leave = nextNpc.medicalLeave;
+      const ownerId = nextNpc.contract?.hiredByUserId || null;
+      const recovered = Math.random() * 100 < leave.returnChancePct;
+      if (recovered) {
+        const returnedNpc: RanchCaretakerNpc = {
+          ...nextNpc,
+          medicalLeave: null,
+        };
+        if (ownerId) {
+          pool.pendingNotices![ownerId] = [
+            ...(pool.pendingNotices![ownerId] || []),
+            `🩺 ${nextNpc.name} se recuperou da lesão (${leave.injury.label}) e reassumiu seu posto com cicatriz! ${leave.substituteNpc.name} encerrou a substituição.`,
+          ];
+        }
+        nextNpc = returnedNpc;
+      } else {
+        // Não conseguiu retornar devido à gravidade da sequela -> substituto assume em definitivo!
+        const sub = {
+          ...leave.substituteNpc,
+          contract: nextNpc.contract,
+          medicalLeave: null,
+          retired: false,
+        };
+        if (ownerId) {
+          pool.pendingNotices![ownerId] = [
+            ...(pool.pendingNotices![ownerId] || []),
+            `📰 Devido à gravidade de "${leave.injury.label}", ${nextNpc.name} se afastou definitivamente do serviço. O(A) substituto(a) ${sub.name} assumiu a vaga de vez no seu Rancho!`,
+          ];
+        }
+        nextNpc = sub;
+      }
       dirty = true;
     }
-    if (nextNpc.dailyKey !== dayKey && !nextNpc.contract) {
+
+    if (nextNpc.contract && isContractExpired(nextNpc.contract, nowMs)) {
+      nextNpc.contract = null;
+      nextNpc.medicalLeave = null;
+      dirty = true;
+    }
+    if (!nextNpc.retired && nextNpc.dailyKey !== dayKey && !nextNpc.contract) {
       const rolled = rollDailyTraitsAndRates(nextNpc.id, dayKey);
       nextNpc = { ...nextNpc, dailyKey: dayKey, ...rolled };
       dirty = true;
@@ -283,12 +375,11 @@ export async function loadTenantCaretakersPool(tenantId?: string | null, nowMs =
     return nextNpc;
   });
 
-  // Se virou o dia e quase todos estão ocupados, há chance de 1 novo cidadão aparecer nos classificados (até 12 max)
   if (pool.lastDailyRollKey !== dayKey) {
     pool.lastDailyRollKey = dayKey;
     dirty = true;
-    const freeCount = pool.npcs.filter(n => !n.contract).length;
-    if (freeCount <= 1 && pool.npcs.length < 12 && seededRand(hashSeed(dayKey), 77) < 0.6) {
+    const freeCount = pool.npcs.filter(n => !n.contract && !n.retired).length;
+    if (freeCount <= 1 && pool.npcs.filter(n => !n.retired).length < 12 && seededRand(hashSeed(dayKey), 77) < 0.6) {
       const idx = pool.npcs.length;
       const g: 'male' | 'female' = idx % 2 === 0 ? 'male' : 'female';
       const used = new Set(pool.npcs.map(n => n.name));
@@ -304,9 +395,6 @@ export async function loadTenantCaretakersPool(tenantId?: string | null, nowMs =
   return pool;
 }
 
-/**
- * Busca o cuidador atualmente contratado pelo jogador e processa a cobrança diária recorrente se virou o dia.
- */
 export async function syncPlayerActiveCaretaker(params: {
   studentId: string;
   tenantId?: string | null;
@@ -319,14 +407,22 @@ export async function syncPlayerActiveCaretaker(params: {
   const docId = tenantId || 'global';
   const dayKey = getBrasiliaDayKey(nowMs);
   const pool = await loadTenantCaretakersPool(tenantId, nowMs);
-  const idx = pool.npcs.findIndex(n => n.contract && String(n.contract.hiredByUserId) === String(studentId));
-  if (idx < 0) return { caretaker: null };
+
+  const msgs: string[] = [...(pool.pendingNotices?.[studentId] || [])];
+  if (msgs.length > 0 && pool.pendingNotices) {
+    delete pool.pendingNotices[studentId];
+    await savePool(docId, tenantId || null, pool);
+  }
+
+  const idx = pool.npcs.findIndex(n => !n.retired && n.contract && String(n.contract.hiredByUserId) === String(studentId));
+  if (idx < 0) return { caretaker: null, autoRenewMsg: msgs.join(' ') || undefined };
 
   const npc = pool.npcs[idx];
   const contract = npc.contract!;
 
   if (contract.mode === 'daily_recurring' && contract.lastChargedDayKey !== dayKey) {
-    const cost = npc.dailyRate;
+    const activePricingNpc = npc.medicalLeave?.substituteNpc || npc;
+    const cost = activePricingNpc.dailyRate;
     const { data: uRow } = await supabase.from('users').select('coins').eq('id', studentId).maybeSingle();
     const curCoins = Number(uRow?.coins || 0);
     if (curCoins >= cost) {
@@ -337,25 +433,19 @@ export async function syncPlayerActiveCaretaker(params: {
       };
       pool.npcs[idx] = renewed;
       await savePool(docId, tenantId || null, pool);
-      return {
-        caretaker: renewed,
-        autoRenewMsg: `📰 Renovação diária de ${renewed.name}: -${cost} moedas para o expediente de hoje.`,
-      };
+      msgs.push(`📰 Renovação diária (${activePricingNpc.name}): -${cost} moedas para o expediente de hoje.`);
+      return { caretaker: renewed, autoRenewMsg: msgs.join(' ') };
     } else {
-      // Sem moedas: libera o trabalhador de volta ao mundo
-      pool.npcs[idx] = { ...npc, contract: null };
+      pool.npcs[idx] = { ...npc, contract: null, medicalLeave: null };
       await savePool(docId, tenantId || null, pool);
-      return {
-        caretaker: null,
-        autoRenewMsg: `⚠️ Sem moedas suficientes (${cost}m) para manter ${npc.name} hoje — contrato encerrado.`,
-      };
+      msgs.push(`⚠️ Sem moedas suficientes (${cost}m) para manter ${activePricingNpc.name} hoje — contrato encerrado.`);
+      return { caretaker: null, autoRenewMsg: msgs.join(' ') };
     }
   }
 
-  return { caretaker: npc };
+  return { caretaker: npc, autoRenewMsg: msgs.join(' ') || undefined };
 }
 
-/** Retorna até 3 opções aleatórias do dia para o jornal de classificados dentre cuidadores disponíveis no tenant. */
 export async function fetchDailyNewspaperClassifieds(params: {
   studentId: string;
   tenantId?: string | null;
@@ -364,10 +454,11 @@ export async function fetchDailyNewspaperClassifieds(params: {
   const nowMs = params.nowMs ?? getRealUtcMs();
   const dayKey = getBrasiliaDayKey(nowMs);
   const pool = await loadTenantCaretakersPool(params.tenantId, nowMs);
-  const available = pool.npcs.filter(n => !n.contract);
+  const activePool = pool.npcs.filter(n => !n.retired);
+  const available = activePool.filter(n => !n.contract);
 
   if (available.length <= 3) {
-    return { offers: available, totalAvailable: available.length, totalPool: pool.npcs.length };
+    return { offers: available, totalAvailable: available.length, totalPool: activePool.length };
   }
 
   const userSeed = hashSeed(`${params.studentId}_${dayKey}_news`);
@@ -380,7 +471,7 @@ export async function fetchDailyNewspaperClassifieds(params: {
   return {
     offers: scored.slice(0, 3).map(s => s.npc),
     totalAvailable: available.length,
-    totalPool: pool.npcs.length,
+    totalPool: activePool.length,
   };
 }
 
@@ -398,12 +489,12 @@ export async function hireCaretaker(params: {
   const dayKey = getBrasiliaDayKey(nowMs);
   const pool = await loadTenantCaretakersPool(params.tenantId, nowMs);
 
-  const alreadyMine = pool.npcs.find(n => n.contract && String(n.contract.hiredByUserId) === String(params.studentId));
+  const alreadyMine = pool.npcs.find(n => !n.retired && n.contract && String(n.contract.hiredByUserId) === String(params.studentId));
   if (alreadyMine) {
     return { ok: false, message: `Você já contratou ${alreadyMine.name}. Demita primeiro se quiser trocar.` };
   }
 
-  const idx = pool.npcs.findIndex(n => n.id === params.caretakerId);
+  const idx = pool.npcs.findIndex(n => !n.retired && n.id === params.caretakerId);
   if (idx < 0) return { ok: false, message: 'Cuidador não encontrado.' };
   const target = pool.npcs[idx];
   if (target.contract && !isContractExpired(target.contract, nowMs)) {
@@ -425,6 +516,7 @@ export async function hireCaretaker(params: {
 
   const updatedNpc: RanchCaretakerNpc = {
     ...target,
+    medicalLeave: null,
     contract: {
       hiredByUserId: params.studentId,
       hiredByUserName: params.studentName || 'Jogador',
@@ -458,12 +550,131 @@ export async function dismissCaretaker(params: {
   const nowMs = params.nowMs ?? getRealUtcMs();
   const docId = params.tenantId || 'global';
   const pool = await loadTenantCaretakersPool(params.tenantId, nowMs);
-  const idx = pool.npcs.findIndex(n => n.id === params.caretakerId && String(n.contract?.hiredByUserId) === String(params.studentId));
+  const idx = pool.npcs.findIndex(n => !n.retired && n.id === params.caretakerId && String(n.contract?.hiredByUserId) === String(params.studentId));
   if (idx < 0) return { ok: false, message: 'Cuidador não encontrado no seu contrato.' };
   const name = pool.npcs[idx].name;
-  pool.npcs[idx] = { ...pool.npcs[idx], contract: null };
+  pool.npcs[idx] = { ...pool.npcs[idx], contract: null, medicalLeave: null };
   await savePool(docId, params.tenantId || null, pool);
   return { ok: true, message: `👋 ${name} foi dispensado(a) e voltou ao mercado de classificados (valor já pago não é reembolsado).` };
+}
+
+function buildHumanInjury(kind: HumanInjuryKind, animalName: string, nowMs: number): HumanInjury {
+  const nowIso = new Date(nowMs).toISOString();
+  const id = `h_inj_${kind}_${Math.random().toString(36).slice(2, 6)}`;
+  switch (kind) {
+    case 'missing_eye':
+      return { id, kind, severity: 'severe', label: 'Perdeu um olho (Tapa-olho)', cause: `Atingido no rosto ao tentar conter ${animalName}`, occurredAt: nowIso };
+    case 'missing_hand':
+      return { id, kind, severity: 'severe', label: 'Perdeu a mão direita', cause: `Mordida severa de ${animalName} durante o manejo`, occurredAt: nowIso };
+    case 'missing_leg':
+      return { id, kind, severity: 'severe', label: 'Lesão grave na perna (Prótese)', cause: `Investida violenta de ${animalName} no curral`, occurredAt: nowIso };
+    case 'bite_arm':
+      return { id, kind, severity: 'moderate', label: 'Mordida profunda no braço', cause: `Mordido por ${animalName} ao se descuidar`, occurredAt: nowIso };
+    case 'torn_ear':
+      return { id, kind, severity: 'moderate', label: 'Orelha mordida (Curativo)', cause: `Mordida lateral de ${animalName}`, occurredAt: nowIso };
+    case 'scratch_face':
+    default:
+      return { id, kind: 'scratch_face', severity: 'light', label: 'Cicatriz no rosto', cause: `Arranhado por ${animalName} durante o trato`, occurredAt: nowIso };
+  }
+}
+
+/**
+ * Registra mordida/acidente de trabalho com cuidador: gera cicatriz/perda de membro e, se moderado/grave,
+ * coloca em licença médica temporária com um cuidador substituto gerado pelo sistema (que pode assumir de vez!).
+ */
+export async function reportCaretakerBiteAccident(params: {
+  tenantId?: string | null;
+  studentId: string;
+  animalName: string;
+  nowMs?: number;
+}): Promise<{ caretaker: RanchCaretakerNpc | null; message: string; wentOnLeave: boolean }> {
+  const nowMs = params.nowMs ?? getRealUtcMs();
+  const docId = params.tenantId || 'global';
+  const dayKey = getBrasiliaDayKey(nowMs);
+  const pool = await loadTenantCaretakersPool(params.tenantId, nowMs);
+
+  const idx = pool.npcs.findIndex(n => !n.retired && n.contract && String(n.contract.hiredByUserId) === String(params.studentId));
+  if (idx < 0) return { caretaker: null, message: '', wentOnLeave: false };
+
+  const primary = pool.npcs[idx];
+  const activeWorker = resolveWorkingCaretakerNpc(primary)!;
+  const existingKinds = new Set((activeWorker.injuries || []).map(i => i.kind));
+
+  const kindsPool: HumanInjuryKind[] = ['scratch_face', 'bite_arm', 'torn_ear', 'missing_eye', 'missing_hand', 'missing_leg'];
+  const availKinds = kindsPool.filter(k => !existingKinds.has(k));
+  const pickedKind = (availKinds.length ? availKinds : ['bite_arm', 'scratch_face'] as HumanInjuryKind[])[
+    Math.floor(Math.random() * (availKinds.length || 2))
+  ];
+  const injury = buildHumanInjury(pickedKind, params.animalName, nowMs);
+
+  const nextInjuries = [...(activeWorker.injuries || []), injury];
+  const nextAvatar = { ...activeWorker.avatarConfig, caretakerInjuries: nextInjuries };
+
+  // Se já estava um substituto trabalhando e ele também se machuca, apenas registra a cicatriz no substituto
+  if (primary.medicalLeave?.substituteNpc) {
+    const updatedSub: RanchCaretakerNpc = {
+      ...activeWorker,
+      injuries: nextInjuries,
+      avatarConfig: nextAvatar,
+    };
+    const nextPrimary: RanchCaretakerNpc = {
+      ...primary,
+      medicalLeave: { ...primary.medicalLeave, substituteNpc: updatedSub },
+    };
+    pool.npcs[idx] = nextPrimary;
+    await savePool(docId, params.tenantId || null, pool);
+    return {
+      caretaker: nextPrimary,
+      wentOnLeave: false,
+      message: `🩹 ${updatedSub.name} (substituto) foi ferido por ${params.animalName} (${injury.label}), mas seguiu no posto!`,
+    };
+  }
+
+  // Titular se machucou!
+  const updatedPrimary: RanchCaretakerNpc = {
+    ...primary,
+    injuries: nextInjuries,
+    avatarConfig: nextAvatar,
+  };
+
+  if (injury.severity === 'light') {
+    pool.npcs[idx] = updatedPrimary;
+    await savePool(docId, params.tenantId || null, pool);
+    return {
+      caretaker: updatedPrimary,
+      wentOnLeave: false,
+      message: `🩹 ${updatedPrimary.name} se descuidou e levou um arranhão de ${params.animalName} (${injury.label}), mas continuou trabalhando!`,
+    };
+  }
+
+  // Moderada ou grave -> entra de licença médica e sistema gera substituto temporário!
+  const leaveDays = injury.severity === 'severe' ? (2 + Math.random() * 1.5) : (1 + Math.random());
+  const returnChancePct = injury.severity === 'severe' ? Math.round(35 + Math.random() * 20) : Math.round(75 + Math.random() * 15);
+  const subGender: 'male' | 'female' = Math.random() < 0.5 ? 'male' : 'female';
+  const usedNames = new Set(pool.npcs.map(n => n.name));
+  const namePool = subGender === 'male' ? MALE_NAMES : FEMALE_NAMES;
+  const subName = namePool.find(nm => !usedNames.has(nm)) || `${subGender === 'male' ? 'Substituto' : 'Substituta'} ${Math.floor(Math.random() * 90 + 10)}`;
+  const salt = `${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+  const substituteNpc = generateCaretakerNpc(`sub_${Date.now()}`, subGender, subName, dayKey, salt);
+  substituteNpc.bio = `Substituto(a) temporário(a) cobrindo a licença médica de ${updatedPrimary.name}.`;
+
+  updatedPrimary.medicalLeave = {
+    reason: injury.cause,
+    animalName: params.animalName,
+    injury,
+    startedAt: new Date(nowMs).toISOString(),
+    endsAt: new Date(nowMs + leaveDays * 86400000).toISOString(),
+    returnChancePct,
+    substituteNpc,
+  };
+
+  pool.npcs[idx] = updatedPrimary;
+  await savePool(docId, params.tenantId || null, pool);
+  return {
+    caretaker: updatedPrimary,
+    wentOnLeave: true,
+    message: `🚑 ${updatedPrimary.name} sofreu "${injury.label}" com ${params.animalName} e entrou de licença médica! ${substituteNpc.name} assumiu temporariamente em seu lugar.`,
+  };
 }
 
 export interface CaretakerWorkStatus {
@@ -475,23 +686,26 @@ export interface CaretakerWorkStatus {
   speedMult: number;
   skipChance: number;
   careBonusMult: number;
+  biteRiskMult: number;
   isLazy: boolean;
   isLateType: boolean;
+  hasMissingLeg: boolean;
   statusNote: string;
 }
 
 export function getCaretakerWorkStatus(npc: RanchCaretakerNpc, nowMs = getRealUtcMs()): CaretakerWorkStatus {
+  const working = resolveWorkingCaretakerNpc(npc) || npc;
   const br = getBrasiliaParts(nowMs);
   const curMin = br.minuteOfDay;
-  const seed = hashSeed(`${npc.id}_${getBrasiliaDayKey(nowMs)}_sched`);
+  const seed = hashSeed(`${working.id}_${getBrasiliaDayKey(nowMs)}_sched`);
 
-  const has = (t: CaretakerTraitId) => npc.traits.includes(t);
+  const has = (t: CaretakerTraitId) => working.traits.includes(t);
   const isLateType = has('atrasado') || has('preguicoso');
   const isPunctual = has('pontual') || has('dedicado');
+  const hasMissingLeg = Boolean((working.injuries || []).some(i => i.kind === 'missing_leg'));
 
-  // Chegada base: 05:30–06:00 (330..360); pontual: 05:30–05:45; atrasado: 06:15–07:05
   let shiftStartMin = 330 + Math.floor(seededRand(seed, 1) * 30);
-  let shiftEndMin = 19 * 60 + 30; // 19:30 quando os bichos vão dormir
+  let shiftEndMin = 19 * 60 + 30;
 
   if (isPunctual && !isLateType) {
     shiftStartMin = 330 + Math.floor(seededRand(seed, 2) * 15);
@@ -512,7 +726,8 @@ export function getCaretakerWorkStatus(npc: RanchCaretakerNpc, nowMs = getRealUt
   if (has('dedicado')) speedMult += 0.22;
   if (has('enrolado')) speedMult -= 0.26;
   if (has('preguicoso')) speedMult -= 0.18;
-  speedMult = Math.max(0.58, Math.min(1.32, speedMult));
+  if (hasMissingLeg) speedMult -= 0.18;
+  speedMult = Math.max(0.52, Math.min(1.32, speedMult));
 
   let skipChance = 0.06;
   if (has('esquecido')) skipChance += 0.30;
@@ -524,14 +739,26 @@ export function getCaretakerWorkStatus(npc: RanchCaretakerNpc, nowMs = getRealUt
   let careBonusMult = 1.0;
   if (has('carinhoso') || has('dedicado')) careBonusMult += 0.22;
   if (has('impaciente')) careBonusMult -= 0.22;
+  if (has('habilidoso')) careBonusMult += 0.1;
 
-  const statusNote = expired
+  let biteRiskMult = 1.0;
+  if (has('desajeitado')) biteRiskMult += 1.4;
+  if (has('impaciente')) biteRiskMult += 0.6;
+  if (has('enrolado')) biteRiskMult += 0.4;
+  if (has('habilidoso')) biteRiskMult *= 0.25;
+  if (has('carinhoso')) biteRiskMult *= 0.6;
+
+  const baseNote = expired
     ? 'Contrato encerrado'
     : inHours
       ? `Em serviço (${fmt(shiftStartMin)}–${fmt(shiftEndMin)})`
       : curMin < shiftStartMin
         ? `Chega às ${fmt(shiftStartMin)}`
         : `Saiu às ${fmt(shiftEndMin)} (bichos dormindo)`;
+
+  const statusNote = npc.medicalLeave
+    ? `${npc.name} em licença · Substituto(a): ${working.name} (${baseNote})`
+    : baseNote;
 
   return {
     onDuty: inHours,
@@ -542,8 +769,10 @@ export function getCaretakerWorkStatus(npc: RanchCaretakerNpc, nowMs = getRealUt
     speedMult,
     skipChance,
     careBonusMult,
+    biteRiskMult,
     isLazy: has('preguicoso') || has('enrolado'),
     isLateType,
+    hasMissingLeg,
     statusNote,
   };
 }

@@ -3,7 +3,7 @@ import { X, Newspaper, Clock, CalendarCheck, Coins, UserCheck, UserMinus, Refres
 import MonsterThumb from './MonsterThumb';
 import {
   CARETAKER_TRAITS, dismissCaretaker, fetchDailyNewspaperClassifieds,
-  getCaretakerWorkStatus, hireCaretaker, syncPlayerActiveCaretaker,
+  getCaretakerWorkStatus, hireCaretaker, resolveWorkingCaretakerNpc, syncPlayerActiveCaretaker,
   type RanchCaretakerNpc,
 } from '../lib/ranchCaretakers';
 import { supabase } from '../lib/supabase';
@@ -169,40 +169,56 @@ export default function CaretakerClassifiedsModal({
         {activeCaretaker && (() => {
           const st = getCaretakerWorkStatus(activeCaretaker);
           const c = activeCaretaker.contract!;
+          const working = resolveWorkingCaretakerNpc(activeCaretaker) || activeCaretaker;
+          const leave = activeCaretaker.medicalLeave;
           return (
-            <div style={{ marginBottom: 16, padding: 12, borderRadius: 10, background: '#ecfdf5', border: '2px solid #059669', fontFamily: 'system-ui, sans-serif' }}>
+            <div style={{ marginBottom: 16, padding: 12, borderRadius: 10, background: leave ? '#fffbeb' : '#ecfdf5', border: leave ? '2px solid #d97706' : '2px solid #059669', fontFamily: 'system-ui, sans-serif' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                <div style={{ width: 68, height: 68, borderRadius: 10, background: '#064e3b18', border: '1px solid #10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
+                <div style={{ width: 68, height: 68, borderRadius: 10, background: '#064e3b18', border: leave ? '1px solid #d97706' : '1px solid #10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
                   <MonsterThumb
-                    thumbKey={`ct_active_${activeCaretaker.id}_${JSON.stringify(activeCaretaker.avatarConfig)}`}
-                    avatarConfig={activeCaretaker.avatarConfig}
-                    slim={activeCaretaker.gender === 'female'}
+                    thumbKey={`ct_active_${working.id}_${JSON.stringify(working.avatarConfig)}`}
+                    avatarConfig={working.avatarConfig}
+                    slim={working.gender === 'female'}
                     size={64}
                     transparentBg
                   />
                 </div>
                 <div style={{ flex: 1, minWidth: 210 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <UserCheck size={16} color="#059669" />
-                    <strong style={{ fontSize: '0.98rem', color: '#065f46' }}>{activeCaretaker.name}</strong>
+                    <UserCheck size={16} color={leave ? '#b45309' : '#059669'} />
+                    <strong style={{ fontSize: '0.98rem', color: leave ? '#78350f' : '#065f46' }}>
+                      {leave ? `${working.name} (Substituto temporário de ${activeCaretaker.name})` : activeCaretaker.name}
+                    </strong>
                     <span style={{ fontSize: '0.7rem', padding: '0.12rem 0.48rem', borderRadius: 999, background: st.onDuty ? '#10b981' : '#f59e0b', color: '#fff', fontWeight: 700 }}>
                       {st.statusNote}
                     </span>
                   </div>
+                  {leave && (
+                    <div style={{ marginTop: 4, padding: '4px 8px', borderRadius: 6, background: '#fef3c7', border: '1px solid #f59e0b', color: '#92400e', fontSize: '0.73rem' }}>
+                      🚑 <b>{activeCaretaker.name}</b> está de licença médica ({leave.injury.label}) até <b>{new Date(leave.endsAt).toLocaleDateString('pt-BR')}</b>.
+                      {' '}Chance de retorno: <b>{leave.returnChancePct}%</b> (senão <b>{working.name}</b> assume em definitivo!).
+                    </div>
+                  )}
                   <div style={{ fontSize: '0.76rem', color: '#047857', marginTop: 3 }}>
                     {c.mode === 'daily_recurring'
                       ? `Contrato Diário Recorrente (${activeCaretaker.dailyRate} moedas/dia · pago hoje)`
                       : `Contrato por Hora (${c.hoursBooked}h contratadas · termina às ${new Date(c.expiresAt!).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })})`}
                   </div>
                   <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 6 }}>
-                    {activeCaretaker.traits.map(tid => {
+                    {working.traits.map(tid => {
                       const tr = CARETAKER_TRAITS[tid];
+                      if (!tr) return null;
                       return (
                         <span key={tid} title={tr.description} style={{ fontSize: '0.69rem', fontWeight: 700, padding: '0.14rem 0.45rem', borderRadius: 6, background: tr.positive ? '#d1fae5' : '#fee2e2', color: tr.positive ? '#065f46' : '#991b1b', border: tr.positive ? '1px solid #34d399' : '1px solid #f87171' }}>
                           {tr.label}
                         </span>
                       );
                     })}
+                    {(working.injuries || []).map(inj => (
+                      <span key={inj.id} title={inj.cause} style={{ fontSize: '0.69rem', fontWeight: 700, padding: '0.14rem 0.45rem', borderRadius: 6, background: '#ffe4e6', color: '#9f1239', border: '1px solid #fda4af' }}>
+                        🩹 {inj.label}
+                      </span>
+                    ))}
                   </div>
                 </div>
                 <button
@@ -276,6 +292,7 @@ export default function CaretakerClassifiedsModal({
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                       {npc.traits.map(tid => {
                         const tr = CARETAKER_TRAITS[tid];
+                        if (!tr) return null;
                         return (
                           <div
                             key={tid}
@@ -291,9 +308,14 @@ export default function CaretakerClassifiedsModal({
                           </div>
                         );
                       })}
+                      {(npc.injuries || []).map(inj => (
+                        <div key={inj.id} title={inj.cause} style={{ fontSize: '0.69rem', fontWeight: 700, padding: '0.16rem 0.45rem', borderRadius: 6, background: '#ffe4e6', color: '#9f1239', border: '1px solid #fda4af' }}>
+                          🩹 {inj.label}
+                        </div>
+                      ))}
                     </div>
                     <div style={{ fontSize: '0.67rem', color: '#57534e', marginTop: 4, lineHeight: 1.35 }}>
-                      {npc.traits.map(t => CARETAKER_TRAITS[t].description).join(' ')}
+                      {npc.traits.map(t => CARETAKER_TRAITS[t]?.description).filter(Boolean).join(' ')}
                     </div>
                   </div>
 

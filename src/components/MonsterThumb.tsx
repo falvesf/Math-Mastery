@@ -5,7 +5,7 @@ import * as THREE from 'skinview3d/node_modules/three';
 import { GLTFLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import { PlayerObject } from 'skinview3d';
 import { applyEnvironment, tuneMaterialsForEnv, applyTextureAnisotropy } from '../lib/studioEnv';
-import { applyPetCoatColor, attachPetAccessories, type PetAppearance } from '../lib/petCustomization';
+import { applyPetCoatColor, attachHumanInjuries, attachPetAccessories, type PetAppearance } from '../lib/petCustomization';
 import { generateMinecraftSkinUrl } from '../lib/SkinGenerator';
 
 /**
@@ -137,6 +137,9 @@ async function buildThumb(opts: { modelUrl?: string; skinUrl?: string; avatarCon
       if (tl.setCrossOrigin) tl.setCrossOrigin('anonymous');
       const tex: any = await new Promise((res, rej) => tl.load(effectiveSkinUrl as string, res, undefined, rej));
       if (tex) { tex.colorSpace = (THREE as any).SRGBColorSpace; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; po.skin.map = tex; }
+      if (opts.avatarConfig?.caretakerInjuries) {
+        attachHumanInjuries(po, opts.avatarConfig.caretakerInjuries);
+      }
       return renderObject(po, opts.rotY, opts.zoom, false);
     } catch { /* cai para o bloco genérico */ }
   }

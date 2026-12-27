@@ -413,3 +413,109 @@ export function attachPetAccessories(modelRoot: THREE.Object3D, appearance?: Pet
 
   host.add(group);
 }
+
+export type HumanInjuryKind =
+  | 'scratch_face'
+  | 'missing_eye'
+  | 'torn_ear'
+  | 'bite_arm'
+  | 'missing_hand'
+  | 'missing_leg';
+
+export interface HumanInjury {
+  id: string;
+  kind: HumanInjuryKind;
+  label: string;
+  severity: 'light' | 'moderate' | 'severe';
+  cause: string;
+  occurredAt: string;
+}
+
+/**
+ * Aplica cicatrizes, tapa-olho, curativos ou partes perdidas (estilo RimWorld) em um PlayerObject em bloco (skinview3d).
+ */
+export function attachHumanInjuries(po: any, injuries?: HumanInjury[] | null) {
+  if (!po?.skin) return;
+  const parts = [po.skin.head, po.skin.leftArm, po.skin.rightArm, po.skin.leftLeg, po.skin.rightLeg, po.skin.body];
+  parts.forEach(part => {
+    if (!part) return;
+    const old = part.getObjectByName?.('__human_injury__');
+    if (old) part.remove(old);
+  });
+  try {
+    if (po.skin.rightArm) po.skin.rightArm.scale.set(1, 1, 1);
+    if (po.skin.leftLeg) po.skin.leftLeg.scale.set(1, 1, 1);
+  } catch { /* noop */ }
+
+  if (!Array.isArray(injuries) || injuries.length === 0) return;
+
+  const scarMat = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.85 });
+  const paleScarMat = new THREE.MeshStandardMaterial({ color: '#fda4af', roughness: 0.8 });
+  const patchMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.7 });
+  const bandageMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.9 });
+  const woodPegMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.85 });
+
+  const makeG = (parent: any) => {
+    let g = parent.getObjectByName?.('__human_injury__');
+    if (!g) {
+      g = new THREE.Group();
+      g.name = '__human_injury__';
+      parent.add(g);
+    }
+    return g;
+  };
+
+  for (const inj of injuries) {
+    if (inj.kind === 'scratch_face' && po.skin.head) {
+      const hg = makeG(po.skin.head);
+      const s1 = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.5, 0.4), scarMat);
+      s1.position.set(1.6, 3.2, 4.15);
+      s1.rotation.z = 0.45;
+      const s2 = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.4, 0.4), paleScarMat);
+      s2.position.set(1.7, 2.3, 4.15);
+      s2.rotation.z = 0.42;
+      hg.add(s1, s2);
+    } else if (inj.kind === 'missing_eye' && po.skin.head) {
+      const hg = makeG(po.skin.head);
+      const eyePatch = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.9, 0.55), patchMat);
+      eyePatch.position.set(-1.9, 4.1, 4.15);
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(8.3, 0.65, 8.3), patchMat);
+      strap.position.set(0, 4.4, 0);
+      strap.rotation.z = 0.16;
+      const scar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.7, 0.5), scarMat);
+      scar.position.set(-1.9, 3.9, 4.22);
+      scar.rotation.z = -0.35;
+      hg.add(eyePatch, strap, scar);
+    } else if (inj.kind === 'torn_ear' && po.skin.head) {
+      const hg = makeG(po.skin.head);
+      const wrap = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.3, 2.2), bandageMat);
+      wrap.position.set(4.15, 3.6, 0);
+      const cut = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.6, 1.8), scarMat);
+      cut.position.set(4.18, 3.8, 0);
+      hg.add(wrap, cut);
+    } else if (inj.kind === 'bite_arm' && po.skin.rightArm) {
+      const ag = makeG(po.skin.rightArm);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(4.35, 3.2, 4.35), bandageMat);
+      band.position.set(0, -3.5, 0);
+      const spot = new THREE.Mesh(new THREE.BoxGeometry(4.42, 0.85, 2.2), scarMat);
+      spot.position.set(0, -3.4, 0);
+      ag.add(band, spot);
+    } else if (inj.kind === 'missing_hand' && po.skin.rightArm) {
+      po.skin.rightArm.scale.set(1, 0.68, 1);
+      const ag = makeG(po.skin.rightArm);
+      const stump = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.4, 4.2), bandageMat);
+      stump.position.set(0, -6.4, 0);
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.8, 3.8), scarMat);
+      tip.position.set(0, -7.8, 0);
+      ag.add(stump, tip);
+    } else if (inj.kind === 'missing_leg' && po.skin.leftLeg) {
+      po.skin.leftLeg.scale.set(1, 0.62, 1);
+      const lg = makeG(po.skin.leftLeg);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(4.25, 2.4, 4.25), bandageMat);
+      band.position.set(0, -6.6, 0);
+      const peg = new THREE.Mesh(new THREE.BoxGeometry(1.5, 6.2, 1.5), woodPegMat);
+      peg.position.set(0, -9.8, 0);
+      lg.add(band, peg);
+    }
+  }
+}

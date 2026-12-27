@@ -44,7 +44,8 @@ import {
 import { generateSeedDesignUrl } from '../lib/seedDesigner';
 import { getSafeUrl } from '../lib/utils';
 import {
-  getCaretakerWorkStatus, syncPlayerActiveCaretaker, type RanchCaretakerNpc,
+  getCaretakerWorkStatus, reportCaretakerBiteAccident, resolveWorkingCaretakerNpc,
+  syncPlayerActiveCaretaker, type RanchCaretakerNpc,
 } from '../lib/ranchCaretakers';
 import CaretakerClassifiedsModal from './CaretakerClassifiedsModal';
 import Ranch3D, { type RanchCareCommand, type RanchPetView } from './Ranch3D';
@@ -567,8 +568,22 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     petId?: string;
     slotIndex?: number;
     bonusMult: number;
+    bittenByAnimal?: string;
   }) => {
     if (visitorMode || !uid) return;
+    if (action.bittenByAnimal) {
+      reportCaretakerBiteAccident({
+        tenantId,
+        studentId: uid,
+        animalName: action.bittenByAnimal,
+        nowMs: getRealUtcMs(),
+      })
+        .then(res => {
+          if (res.caretaker) setActiveCaretaker(res.caretaker);
+          if (res.message) setMsg(res.message);
+        })
+        .catch(() => {});
+    }
     const nowIso = new Date().toISOString();
     const mult = action.bonusMult || 1;
     if (action.kind === 'clean_poop' && hasCompost) {
@@ -2056,7 +2071,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                   title="Diário Rural — Contratar cuidador(a) para o Rancho"
                   style={{ padding: '0.3rem 0.62rem', borderRadius: 8, border: '1px solid rgba(16,185,129,0.48)', background: activeCaretaker ? 'rgba(16,185,129,0.22)' : 'rgba(16,185,129,0.1)', color: '#6ee7b7', cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                 >
-                  <Newspaper size={14} /> {activeCaretaker ? `🧑‍🌾 ${activeCaretaker.name}` : 'Classificados'}
+                  <Newspaper size={14} /> {activeCaretaker ? `🧑‍🌾 ${(resolveWorkingCaretakerNpc(activeCaretaker) || activeCaretaker).name}${activeCaretaker.medicalLeave ? ' (Subst.)' : ''}` : 'Classificados'}
                 </button>
                 <button
                   onClick={() => setShowAgroDrawer(v => !v)}
@@ -2254,8 +2269,8 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                 <span>💧 Bebedouro: <b style={{ color: 'var(--text-primary)' }}>{hasWater ? equipLevel('water_trough') : '🔒'}</b> <span style={{ color: waterLevel < 20 ? '#fca5a5' : '#93c5fd' }}>({Math.round(waterLevel)}%)</span></span>
                 <span>🌾 Palha: <b style={{ color: 'var(--text-primary)' }}>{hasHay ? equipLevel('hay') : '🔒'}</b> {hasHay && <span style={{ color: hayFreshness < 25 ? '#fca5a5' : hayFreshness < 55 ? '#fde047' : '#86efac' }}>({Math.round(hayFreshness)}%{hayFreshness < 25 ? ' · Trocar!' : ''})</span>}</span>
                 {activeCaretaker && (
-                  <span style={{ padding: '0.14rem 0.48rem', borderRadius: 999, background: 'rgba(16,185,129,0.16)', border: '1px solid rgba(16,185,129,0.45)', color: '#6ee7b7', fontWeight: 700 }}>
-                    🧑‍🌾 {activeCaretaker.name}: {getCaretakerWorkStatus(activeCaretaker, nowTick).statusNote}
+                  <span style={{ padding: '0.14rem 0.48rem', borderRadius: 999, background: activeCaretaker.medicalLeave ? 'rgba(245,158,11,0.18)' : 'rgba(16,185,129,0.16)', border: activeCaretaker.medicalLeave ? '1px solid rgba(245,158,11,0.45)' : '1px solid rgba(16,185,129,0.45)', color: activeCaretaker.medicalLeave ? '#fde68a' : '#6ee7b7', fontWeight: 700 }}>
+                    {activeCaretaker.medicalLeave ? '🚑' : '🧑‍🌾'} {getCaretakerWorkStatus(activeCaretaker, nowTick).statusNote}
                   </span>
                 )}
                 <span title="Estruturas instaladas no Rancho">

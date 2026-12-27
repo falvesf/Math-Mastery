@@ -6,13 +6,13 @@ import { GLTFLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/G
 import { PlayerObject } from 'skinview3d';
 import { applyTextureAnisotropy } from '../lib/studioEnv';
 import { generateMinecraftSkinUrl } from '../lib/SkinGenerator';
-import { applyPetCoatColor, attachPetAccessories, type PetAppearance } from '../lib/petCustomization';
+import { applyPetCoatColor, attachHumanInjuries, attachPetAccessories, type PetAppearance } from '../lib/petCustomization';
 import { getRanchSession, saveRanchSession } from '../lib/ranchSession';
 import { computeCropProgress, type CropPlotSlot, type PlantVisualType } from '../lib/ranchCrops';
 import { buildSeedPouchMesh } from '../lib/seedDesigner';
 import type { SeasonId, WeatherCondition } from '../lib/ranchWeather';
 import { getFarmerRoutineState, getRealUtcMs, type RanchDayNightState } from '../lib/serverTime';
-import { getCaretakerWorkStatus, type RanchCaretakerNpc } from '../lib/ranchCaretakers';
+import { getCaretakerWorkStatus, resolveWorkingCaretakerNpc, type RanchCaretakerNpc } from '../lib/ranchCaretakers';
 import { playSound } from '../lib/audioBank';
 import { getSafeUrl } from '../lib/utils';
 
@@ -100,6 +100,7 @@ interface Ranch3DProps {
     petId?: string;
     slotIndex?: number;
     bonusMult: number;
+    bittenByAnimal?: string;
   }) => void;
   onPetPoop?: (petId: string) => void;
   onPetClean?: () => void;
@@ -1523,6 +1524,7 @@ export default function Ranch3D({
 
     let caretakerActor: {
       id: string;
+      injuriesKey: string;
       g: THREE.Group;
       po: any;
       bubble: THREE.Sprite;
@@ -1537,6 +1539,7 @@ export default function Ranch3D({
       targetSlotIndex?: number;
       speechLine?: string;
       wasOnDuty: boolean;
+      lastBiteCheckAt?: number;
     } | null = null;
     let caretakerLoading = false;
 
@@ -3430,9 +3433,11 @@ export default function Ranch3D({
         }
       }
 
-      // ---- CUIDADOR CONTRATADO (NPC em bloco operando pelo expediente & traços!) ----
-      const curCaretaker = activeCaretakerRef.current;
-      if (curCaretaker && !caretakerLoading && (!caretakerActor || caretakerActor.id !== curCaretaker.id)) {
+      // ---- CUIDADOR CONTRATADO (NPC em bloco operando pelo expediente & traços; substituto entra se titular de licença!) ----
+      const primaryCaretaker = activeCaretakerRef.current;
+      const curCaretaker = resolveWorkingCaretakerNpc(primaryCaretaker);
+      const curCareInjKey = JSON.stringify(curCaretaker?.injuries || []);
+      if (curCaretaker && !caretakerLoading && (!caretakerActor || caretakerActor.id !== curCaretaker.id || caretakerActor.injuriesKey !== curCareInjKey)) {
         caretakerLoading = true;
         if (caretakerActor) {
           try { scene.remove(caretakerActor.g); } catch {}
@@ -3454,6 +3459,9 @@ export default function Ranch3D({
               }
             }
             if (disposed) return;
+            if (curCaretaker.injuries?.length) {
+              attachHumanInjuries(cPo, curCaretaker.injuries);
+            }
             const bb = new THREE.Box3().setFromObject(cPo);
             const sz = new THREE.Vector3(); bb.getSize(sz);
             const sc = 1.85 / Math.max(0.001, sz.y);
@@ -3463,7 +3471,8 @@ export default function Ranch3D({
 
             const cg = new THREE.Group();
             cg.add(cPo);
-            const nameBadge = drawBadgeCanvas(`🧑‍🌾 ${curCaretaker.name}`, '#10b981');
+            const subTag = primaryCaretaker?.medicalLeave ? ` (Subst.)` : '';
+            const nameBadge = drawBadgeCanvas(`🧑‍🌾 ${curCaretaker.name}${subTag}`, primaryCaretaker?.medicalLeave ? '#f59e0b' : '#10b981');
             const nameSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameBadge.tex, transparent: true, depthTest: false }));
             nameSpr.scale.set((nameBadge.w / nameBadge.h) * 0.34, 0.34, 1);
             nameSpr.position.set(0, 2.22, 0);
@@ -3474,13 +3483,14 @@ export default function Ranch3D({
             cBubble.position.set(0, 2.68, 0);
             cg.add(cBubble);
 
-            const st0 = getCaretakerWorkStatus(curCaretaker, getRealUtcMs());
+            const st0 = getCaretakerWorkStatus(primaryCaretaker || curCaretaker, getRealUtcMs());
             cg.position.set(2.4, 0, st0.onDuty ? 1.5 : penLimit + 5.8);
             cg.visible = st0.onDuty;
             scene.add(cg);
 
             caretakerActor = {
               id: curCaretaker.id,
+              injuriesKey: curCareInjKey,
               g: cg,
               po: cPo,
               bubble: cBubble,
@@ -3502,7 +3512,7 @@ export default function Ranch3D({
       }
 
       if (caretakerActor && curCaretaker) {
-        const cSt = getCaretakerWorkStatus(curCaretaker, realNowMs);
+        const cSt = getCaretakerWorkStatus(primaryCaretaker || curCaretaker, realNowMs);
         const setCBubble = (text: string | null, kind: 'thought' | 'speech' = 'speech') => {
           if (!caretakerActor) return;
           if (!text) { caretakerActor.bubble.visible = false; caretakerActor.lastBubbleKey = undefined; return; }
@@ -3643,6 +3653,7 @@ export default function Ranch3D({
             caretakerActor.g.position.z += cvz * stepC;
             caretakerActor.yaw = lerpAngle(caretakerActor.yaw, Math.atan2(cvx, cvz), 0.16);
             caretakerActor.g.rotation.y = caretakerActor.yaw;
+            caretakerActor.g.rotation.z = cSt.hasMissingLeg ? Math.sin(t * 7.5) * 0.08 : THREE.MathUtils.lerp(caretakerActor.g.rotation.z, 0, 0.2);
             caretakerActor.phase += dt * 9 * cSt.speedMult;
             const ca = Math.sin(caretakerActor.phase) * 0.6;
             caretakerActor.po.skin.leftLeg.rotation.x = ca;
@@ -3666,11 +3677,29 @@ export default function Ranch3D({
                 hayMessy = false;
                 onCaretakerActionRef.current?.({ kind: 'tidy_hay', bonusMult: cSt.careBonusMult });
               } else {
+                const isPetTask = ['feed_pet', 'water_pet', 'interact_pet', 'bath_pet', 'bottle_orphan'].includes(tk);
+                let bittenByAnimal: string | undefined;
+                if (isPetTask && caretakerActor.targetPetId && realNowMs - (caretakerActor.lastBiteCheckAt || 0) > 45000) {
+                  caretakerActor.lastBiteCheckAt = realNowMs;
+                  const targetPet = petGroups.find(p => p.id === caretakerActor!.targetPetId);
+                  if (targetPet && !targetPet.dead) {
+                    const agitated = targetPet.angry || targetPet.sad || targetPet.hunger < 25;
+                    const biteProb = Math.min(0.18, 0.025 * cSt.biteRiskMult * (agitated ? 2.2 : 1.0));
+                    if (Math.random() < biteProb) {
+                      bittenByAnimal = targetPet.name || 'animal';
+                      playPetSound(targetPet, 'attack', 0.65, 1500, true);
+                      setActorBubble(targetPet, '💢🦷', 'thought');
+                      caretakerActor.speechLine = 'Ai! Fui mordido(a)! 🤕';
+                      setCBubble(caretakerActor.speechLine, 'speech');
+                    }
+                  }
+                }
                 onCaretakerActionRef.current?.({
                   kind: tk as any,
                   petId: caretakerActor.targetPetId,
                   slotIndex: caretakerActor.targetSlotIndex,
                   bonusMult: cSt.careBonusMult,
+                  bittenByAnimal,
                 });
               }
               caretakerActor.taskKind = 'idle';
