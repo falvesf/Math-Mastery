@@ -123,6 +123,10 @@ export interface StoreItem {
   breakMinQty?: number; // Quantidade mínima de fragmentos ao quebrar
   /** RAÇÃO (pet_feed): horas de saciedade que o item concede ao pet. */
   feedHours?: number;
+  /** CULTIVO NO RANCHO (pet_feed): tempo de colheita (horas), nome da semente e tipo visual (árvore/planta/flor). */
+  harvestTimeHours?: number;
+  seedName?: string;
+  plantVisualType?: 'tree' | 'plant' | 'flower';
   /** EQUIPAMENTO DE RANCHO (ranch_item): tipo e nível que instala/melhora. */
   ranchKind?: 'food_trough' | 'water_trough' | 'hay' | 'water_pump';
   ranchLevel?: number;
@@ -1053,6 +1057,9 @@ Responda APENAS com a frase curta em português brasileiro.`;
       useGlobalGacha: item.useGlobalGacha ?? true,
       scrollChanceBonus: item.scrollChanceBonus,
       feedHours: (item as any).feedHours,
+      harvestTimeHours: (item as any).harvestTimeHours,
+      seedName: (item as any).seedName,
+      plantVisualType: (item as any).plantVisualType,
       ranchKind: (item as any).ranchKind,
       ranchLevel: (item as any).ranchLevel,
       breakTargetItemId: item.breakTargetItemId,
@@ -1237,6 +1244,9 @@ Responda APENAS com a frase curta em português brasileiro.`;
         : undefined,
       breakTargetItemId: formData.gameEffect === 'break_item' ? (formData.breakTargetItemId || undefined) : undefined,
       feedHours: formData.gameEffect === 'pet_feed' ? (Number((formData as any).feedHours) || 1) : undefined,
+      harvestTimeHours: formData.gameEffect === 'pet_feed' ? (Number((formData as any).harvestTimeHours) || 24) : undefined,
+      seedName: formData.gameEffect === 'pet_feed' ? ((formData as any).seedName || '') : undefined,
+      plantVisualType: formData.gameEffect === 'pet_feed' ? ((formData as any).plantVisualType || 'plant') : undefined,
       ranchKind: formData.gameEffect === 'ranch_item' ? ((formData as any).ranchKind || 'food_trough') : undefined,
       ranchLevel: formData.gameEffect === 'ranch_item' ? Math.max(1, Number((formData as any).ranchLevel) || 1) : undefined,
       breakMinQty: formData.gameEffect === 'break_item' ? (Number(formData.breakMinQty) || 1) : undefined,
@@ -1344,6 +1354,9 @@ Responda APENAS com a frase curta em português brasileiro.`;
           useSoundUrl: itemData.useSoundUrl || null,
           breakTargetItemId: itemData.breakTargetItemId ?? null,
       feedHours: (itemData as any).feedHours ?? null,
+      harvestTimeHours: (itemData as any).harvestTimeHours ?? null,
+      seedName: (itemData as any).seedName ?? null,
+      plantVisualType: (itemData as any).plantVisualType ?? null,
       ranchKind: (itemData as any).ranchKind ?? null,
       ranchLevel: (itemData as any).ranchLevel ?? null,
           breakMinQty: itemData.breakMinQty ?? null,
@@ -2050,21 +2063,66 @@ Responda APENAS com a frase curta em português brasileiro.`;
                     </div>
                   )}
                   {formData.gameEffect === 'pet_feed' && (
-                    <div style={{ background: 'rgba(34, 197, 94, 0.08)', padding: '1rem', borderRadius: '8px', border: '1px solid rgba(34, 197, 94, 0.3)' }}>
-                      <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                        Saciedade concedida ao PET (em HORAS)
-                      </label>
-                      <input
-                        type="number"
-                        min={0.1}
-                        step={0.1}
-                        value={(formData as any).feedHours ?? 1}
-                        onChange={e => setFormData({ ...formData, feedHours: Math.max(0.1, Number(e.target.value) || 1) } as any)}
-                        style={{ width: '100%', padding: '0.6rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
-                      />
-                      <span style={{ display: 'block', marginTop: '0.35rem', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                        Ex.: 1 hora. Uma barra cheia dura 12~24h conforme o nível de relacionamento do pet (então 12 cenouras de 1h saciam por 12h num pet de relacionamento 1).
-                      </span>
+                    <div style={{ background: 'rgba(34, 197, 94, 0.08)', padding: '1rem', borderRadius: '8px', border: '1px solid rgba(34, 197, 94, 0.3)', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                      <div>
+                        <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                          Saciedade concedida ao PET (em HORAS)
+                        </label>
+                        <input
+                          type="number"
+                          min={0.1}
+                          step={0.1}
+                          value={(formData as any).feedHours ?? 1}
+                          onChange={e => setFormData({ ...formData, feedHours: Math.max(0.1, Number(e.target.value) || 1) } as any)}
+                          style={{ width: '100%', padding: '0.6rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
+                        />
+                        <span style={{ display: 'block', marginTop: '0.35rem', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                          Ex.: 1 hora. Uma barra cheia dura 12~24h conforme o nível de relacionamento do pet (então 12 cenouras de 1h saciam por 12h num pet de relacionamento 1).
+                        </span>
+                      </div>
+
+                      <div style={{ borderTop: '1px solid rgba(34, 197, 94, 0.25)', paddingTop: '0.75rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.65rem' }}>
+                        <div>
+                          <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                            🌱 Tempo de Colheita (Horas reais)
+                          </label>
+                          <input
+                            type="number"
+                            min={0.05}
+                            step={0.5}
+                            value={(formData as any).harvestTimeHours ?? 24}
+                            onChange={e => setFormData({ ...formData, harvestTimeHours: Math.max(0.05, Number(e.target.value) || 24) } as any)}
+                            style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
+                          />
+                          <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>Ex.: 48h = 2 dias (solo fértil acelera)</span>
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                            🌾 Nome da Semente
+                          </label>
+                          <input
+                            type="text"
+                            value={(formData as any).seedName || ''}
+                            placeholder={`Semente de ${formData.title || 'Alimento'}`}
+                            onChange={e => setFormData({ ...formData, seedName: e.target.value } as any)}
+                            style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                            🌳 Tipo da Plantação 3D
+                          </label>
+                          <select
+                            value={(formData as any).plantVisualType || 'plant'}
+                            onChange={e => setFormData({ ...formData, plantVisualType: e.target.value } as any)}
+                            style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
+                          >
+                            <option value="plant">🌿 Planta / Horta (milho, cenoura...)</option>
+                            <option value="tree">🌳 Árvore (maçã, frutas...)</option>
+                            <option value="flower">🌸 Flor / Arbusto (ervilhas, flores...)</option>
+                          </select>
+                        </div>
+                      </div>
                     </div>
                   )}
                   {formData.gameEffect === 'ranch_item' && (

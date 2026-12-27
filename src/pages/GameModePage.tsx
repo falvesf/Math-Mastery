@@ -113,7 +113,7 @@ export default function GameModePage() {
         if (isStudent) {
           const targetClasses = (data.target_classes || data.targetClasses || []) as string[];
           const tenantMatches = !tenantId || !data.tenant_id || data.tenant_id === tenantId;
-          const classMatches = !Array.isArray(targetClasses) || targetClasses.length === 0 || targetClasses.includes(userData?.classId);
+          const classMatches = !Array.isArray(targetClasses) || targetClasses.length === 0 || targetClasses.includes(userData?.classId || '');
           if (!data.active || !tenantMatches || !classMatches) {
             setQuestAuthorized(false);
             navigate('/dashboard', { replace: true });

@@ -38,7 +38,7 @@ export default function ArcadePage() {
       .then(({ data }) => {
         const targetClasses = (data?.target_classes || []) as string[];
         const tenantMatches = !tenantId || !data?.tenant_id || data.tenant_id === tenantId;
-        const classMatches = !Array.isArray(targetClasses) || targetClasses.length === 0 || targetClasses.includes(userData?.classId);
+        const classMatches = !Array.isArray(targetClasses) || targetClasses.length === 0 || targetClasses.includes(userData?.classId || '');
         if (!data || !data.active || !tenantMatches || !classMatches) {
           setQuestAuthorized(false);
           navigate('/dashboard', { replace: true });

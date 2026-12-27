@@ -56,6 +56,36 @@ const PrivateRoute = ({ children, requiredRole }: { children: React.ReactNode, r
   // Se não tem usuário, joga para o login
   if (!currentUser) return <Navigate to="/" />;
 
+  // Sessão local existe, mas o perfil do usuário não pôde ser carregado (ex.: falha de rede/Supabase)
+  if (!userData) {
+    return (
+      <div className="app-container" style={{ justifyContent: 'center', alignItems: 'center', padding: '2rem', minHeight: '100vh' }}>
+        <div className="glass-panel" style={{ padding: '2.5rem', textAlign: 'center', maxWidth: '480px', width: '100%' }}>
+          <h2 style={{ color: 'var(--gold-primary)', marginBottom: '0.75rem', fontSize: '1.4rem' }}>
+            Falha ao conectar ao servidor
+          </h2>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', lineHeight: 1.55, marginBottom: '1.5rem' }}>
+            Não foi possível carregar os dados da sua conta no Supabase. Verifique sua conexão ou tente novamente em instantes.
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <button
+              onClick={() => window.location.reload()}
+              style={{ padding: '0.65rem 1.4rem', background: 'var(--gold-primary)', color: '#111827', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 700 }}
+            >
+              Tentar novamente
+            </button>
+            <button
+              onClick={() => supabase.auth.signOut().catch(() => {})}
+              style={{ padding: '0.65rem 1.4rem', background: 'transparent', color: 'var(--text-secondary)', border: '1px solid var(--text-secondary)', borderRadius: '8px', cursor: 'pointer' }}
+            >
+              Voltar ao login
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Usuários aguardando aprovação NÃO têm acesso a nada — exibe tela de espera
   if (userData?.role === 'pending_teacher' || userData?.role === 'pending_student') {
     return (

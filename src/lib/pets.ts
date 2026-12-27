@@ -9,6 +9,10 @@ export interface PetStats {
   critChance?: number;
   speed?: number;
   attackSpeed?: number;
+  energy?: number;
+  hygiene?: number;
+  bladder?: number;
+  relPoints?: number;
   appearance?: PetAppearance;
 }
 
@@ -141,16 +145,77 @@ export function withHistory(pet: Pet, type: PetHistoryEntry['type'], text: strin
   return { ...pet, history };
 }
 
-/** Alimenta o pet: adiciona `feedHours` horas de saciedade (1 barra cheia = barHours). */
-export function feedPet(pet: Pet, feedHours: number, now = Date.now()): Pet {
+/** Alimenta o pet: adiciona `feedHours` horas de saciedade e fortalece o relacionamento (especialmente com alimento predileto). */
+export function feedPet(pet: Pet, feedHours: number, now = Date.now(), isFavorite = false): Pet {
   const lvl = RELATIONSHIP_LEVELS[Math.max(1, Math.min(5, pet.relationship))];
   const add = (feedHours / lvl.barHours) * 100;
   const c = computePet(pet, now);
-  // Se estava na janela de fome, alimentar reduz o relacionamento em 1 nível.
+  const stats: PetStats = { ...(pet.stats || {}) };
   let relationship = pet.relationship;
-  if (c.hungry && pet.relationship >= 2) relationship = Math.max(1, pet.relationship - 1);
+  const gained = isFavorite ? 2 : 1;
+  let pts = (stats.relPoints || 0) + gained;
+  // A cada 4 pontos (ou 2 comidas prediletas) sobe o nível de relacionamento (1 -> 5)
+  if (pts >= 4 && relationship < 5) {
+    relationship = Math.min(5, relationship + 1);
+    pts = 0;
+  }
+  stats.relPoints = pts;
   const iso = new Date(now).toISOString();
-  return { ...pet, hunger: clamp(c.hunger + add), relationship, hunger_updated_at: iso, state: 'ranch' };
+  return { ...pet, hunger: clamp(c.hunger + add), relationship, stats, hunger_updated_at: iso, state: 'ranch' };
+}
+
+/** Promove pontos de relacionamento por cuidado/socialização/carinho. */
+export function addPetRelationshipPoints(pet: Pet, points = 1): Pet {
+  const stats: PetStats = { ...(pet.stats || {}) };
+  let relationship = pet.relationship;
+  let pts = (stats.relPoints || 0) + points;
+  if (pts >= 4 && relationship < 5) {
+    relationship = Math.min(5, relationship + 1);
+    pts = 0;
+  }
+  stats.relPoints = pts;
+  return { ...pet, relationship, stats };
+}
+
+/** Verifica se algum pet no rancho está passando fome e envia aviso dos vizinhos na Caixa de Correio (máx 1x a cada 12h). */
+export async function checkAndSendRanchNeglectMailbox(
+  studentId: string,
+  tenantId?: string | null,
+  foodLevel?: number
+): Promise<void> {
+  if (!studentId || !tenantId) return;
+  try {
+    const pets = await fetchPets(studentId);
+    const ranchPets = pets.filter(p => !p.equipped && p.state !== 'dead' && p.state !== 'ran_away');
+    if (ranchPets.length === 0) return;
+
+    const now = Date.now();
+    const starving = ranchPets.filter(p => {
+      const c = computePet(p, now);
+      return c.hungry || c.hunger < 25;
+    });
+    if (starving.length === 0) return;
+
+    // Janela de 12 horas para não repetir a mensagem toda hora
+    const bucket12h = Math.floor(now / (12 * 3600000));
+    const names = starving.map(p => p.name || p.species_name || 'Pet').slice(0, 3).join(', ');
+    const { sendMailboxMessage } = await import('./mailbox');
+    await sendMailboxMessage({
+      tenantId,
+      senderType: 'admin',
+      senderName: 'Vizinhos do Rancho',
+      targetType: 'user',
+      targetValue: studentId,
+      title: '🚨 Vizinhos viram seus animais passando fome no Rancho!',
+      body:
+        `Olá! Moradores e vizinhos próximos ao seu rancho notaram que ${names} ${starving.length > 1 ? 'estão passando fome' : 'está passando fome'}` +
+        `${foodLevel !== undefined && foodLevel < 15 ? ' e o cocho de comida está praticamente vazio' : ''}.\n\n` +
+        `Visite o seu Rancho o quanto antes, abasteça o cocho ou alimente seu(s) animal(is) com ração/colheita para evitar que fujam ou adoeçam por maus-tratos!`,
+      dedupeKey: `ranch_neglect_${studentId}_${bucket12h}`,
+    });
+  } catch {
+    /* noop */
+  }
 }
 
 /** Estado do rancho (nível de água do bebedouro, etc.). */
@@ -232,7 +297,7 @@ export function applyPetBattleResult(pet: Pet, opts: { monsterXp: number; sameSp
     if (stats.defense) stats.defense = Math.round(stats.defense * 1.05 + 1);
     if (stats.speed) stats.speed = Math.round(stats.speed * 1.03 * 100) / 100;
   }
-  let p = { ...pet, xp: xpAcc, level, stats };
+  let p: Pet = { ...pet, xp: xpAcc, level, stats };
   if (leveled) p = withHistory(p, 'achievement', `Subiu para o nível ${level}!`);
   p = withHistory(p, 'record', `Ganhou ${xp} XP em batalha.`);
   return { pet: p, message: leveled ? `⬆️ ${pet.name || 'Pet'} subiu para o nível ${level}!` : `✨ ${pet.name || 'Pet'} ganhou ${xp} XP.` };

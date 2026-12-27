@@ -319,12 +319,34 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (isMounted) setLoading(false);
     };
 
-    initRanks().then(() => {
-      if (isMounted) setRanksLoaded(true);
-      supabase.auth.getSession().then(({ data: { session } }) => {
-        handleUserSession(session?.user || null);
+    // Não deixa a tela travada em branco se o Supabase estiver lento ou offline
+    const slowTimer = setTimeout(() => {
+      if (isMounted) setConnectionTimedOut(true);
+    }, 10000);
+
+    const ranksWithTimeout = Promise.race([
+      initRanks(),
+      new Promise<void>((resolve) => setTimeout(resolve, 6000)),
+    ]);
+
+    ranksWithTimeout
+      .catch(() => {})
+      .finally(() => {
+        if (isMounted) setRanksLoaded(true);
+        supabase.auth.getSession()
+          .then(({ data: { session } }) => {
+            clearTimeout(slowTimer);
+            if (isMounted) setConnectionTimedOut(false);
+            handleUserSession(session?.user || null);
+          })
+          .catch(() => {
+            clearTimeout(slowTimer);
+            if (isMounted) {
+              setConnectionTimedOut(true);
+              setLoading(false);
+            }
+          });
       });
-    });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       handleUserSession(session?.user || null);
@@ -332,6 +354,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     return () => {
       isMounted = false;
+      clearTimeout(slowTimer);
       if (realtimeSubscription) supabase.removeChannel(realtimeSubscription);
       subscription.unsubscribe();
     };
@@ -526,6 +549,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => { cancelled = true; clearInterval(int); };
   }, [userData?.uid, isPendingApproval]);
 
+  const [connectionTimedOut, setConnectionTimedOut] = useState(false);
+
   const updateUserDataLocally = (updates: Partial<UserData>) => {
     setUserData(prev => prev ? { ...prev, ...updates } : prev);
   };
@@ -539,7 +564,37 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   return (
     <AuthContext.Provider value={{ currentUser, userData, loading, needsEnrollment, toggleStudentView, updateUserDataLocally, ranksLoaded, impersonatingId, startImpersonation, exitImpersonation }}>
-      {!loading && children}
+      {loading ? (
+        <div className="app-container" style={{ justifyContent: 'center', alignItems: 'center', minHeight: '100vh', padding: '1.5rem' }}>
+          <div className="glass-panel" style={{ padding: '2rem 2.5rem', textAlign: 'center', maxWidth: '460px', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.85rem' }}>
+            <div style={{ width: 42, height: 42, borderRadius: '50%', border: '3px solid rgba(251,191,36,0.25)', borderTopColor: 'var(--gold-primary, #fbbf24)', animation: 'spin 0.9s linear infinite' }} />
+            <div style={{ color: 'var(--text-primary, #fff)', fontWeight: 700, fontSize: '1.05rem' }}>
+              {connectionTimedOut ? 'Conexão lenta ou servidor indisponível' : 'Conectando ao Math Mastery...'}
+            </div>
+            {connectionTimedOut && (
+              <>
+                <p style={{ color: 'var(--text-secondary, #cbd5e1)', fontSize: '0.85rem', margin: 0, lineHeight: 1.5 }}>
+                  Não foi possível alcançar o servidor de autenticação no momento. Verifique sua internet/VPN/firewall ou tente novamente.
+                </p>
+                <div style={{ display: 'flex', gap: '0.6rem', marginTop: '0.25rem' }}>
+                  <button
+                    onClick={() => window.location.reload()}
+                    style={{ padding: '0.55rem 1.2rem', borderRadius: '10px', border: 'none', background: 'var(--gold-primary, #fbbf24)', color: '#111827', fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Tentar novamente
+                  </button>
+                  <button
+                    onClick={() => setLoading(false)}
+                    style={{ padding: '0.55rem 1.1rem', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.25)', background: 'transparent', color: '#e2e8f0', fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    Abrir tela inicial
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : children}
     </AuthContext.Provider>
   );
 };

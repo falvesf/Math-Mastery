@@ -1080,7 +1080,7 @@ const dealTransformDamageToPlayer = (damage: number) => {
         }
         if (userData.role === 'student') {
           const targetClasses = (snap.target_classes || snap.targetClasses || []) as string[];
-          const classMatches = !Array.isArray(targetClasses) || targetClasses.length === 0 || targetClasses.includes(userData.classId);
+          const classMatches = !Array.isArray(targetClasses) || targetClasses.length === 0 || targetClasses.includes(userData.classId || '');
           if (!snap.active || !classMatches) {
             navigate('/dashboard', { replace: true });
             return;
