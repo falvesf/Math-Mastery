@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X, Heart, Droplet, Smile, Dumbbell, Trophy, BookOpen, Utensils,
   Check, Edit2, Sparkles, Maximize2, Minimize2, Sprout, TrendingUp,
-  Package, Tag, Skull, HeartHandshake, CloudRain, Sun, Newspaper,
+  Package, Tag, Skull, HeartHandshake, CloudRain, Sun, Newspaper, Send,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { resolveRanchPlaylist } from '../lib/ranchMusic';
@@ -44,11 +44,12 @@ import {
 import { generateSeedDesignUrl } from '../lib/seedDesigner';
 import { getSafeUrl } from '../lib/utils';
 import {
-  getCaretakerWorkStatus, reportCaretakerBiteAccident, resolveWorkingCaretakerNpc,
-  syncPlayerActiveCaretaker, type RanchCaretakerNpc,
+  fetchOwnerActiveCaretaker, getCaretakerWorkStatus, markCaretakerIntroduced,
+  reportCaretakerBiteAccident, resolveWorkingCaretakerNpc, syncPlayerActiveCaretaker,
+  type RanchCaretakerNpc,
 } from '../lib/ranchCaretakers';
 import CaretakerClassifiedsModal from './CaretakerClassifiedsModal';
-import Ranch3D, { type RanchCareCommand, type RanchPetView } from './Ranch3D';
+import Ranch3D, { type RanchCareCommand, type RanchLiveBridge, type RanchPetView } from './Ranch3D';
 
 interface RanchModalProps {
   isOpen: boolean;
@@ -56,6 +57,7 @@ interface RanchModalProps {
   userData: any;
   visitorMode?: boolean;
   visitorName?: string;
+  visitorUser?: any;
 }
 
 function inferRanchKind(title: string): string {
@@ -95,7 +97,7 @@ interface SeedCatalogOption {
   allowedSeasons?: SeasonId[];
 }
 
-export default function RanchModal({ isOpen, onClose, userData, visitorMode = false, visitorName = 'Visitante' }: RanchModalProps) {
+export default function RanchModal({ isOpen, onClose, userData, visitorMode = false, visitorName = 'Visitante', visitorUser }: RanchModalProps) {
   const [pets, setPets] = useState<Pet[]>([]);
   const [models, setModels] = useState<any[]>([]);
   const [ranch, setRanch] = useState<{ water_level: number; water_updated_at: string } | null>(null);
@@ -143,6 +145,25 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const [timeSyncTick, setTimeSyncTick] = useState(0);
   const [activeCaretaker, setActiveCaretaker] = useState<RanchCaretakerNpc | null>(null);
   const [showCaretakerModal, setShowCaretakerModal] = useState(false);
+  const [officialWaterPrice, setOfficialWaterPrice] = useState(35);
+
+  // Presença e sincronização em tempo real (Dono + Visitantes + Chat balão direto)
+  const [remotePeers, setRemotePeers] = useState<Array<{ uid: string; name: string; role: 'owner' | 'visitor'; avatarConfig?: any }>>([]);
+  const [ownerOnline, setOwnerOnline] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [isLeavingRanch, setIsLeavingRanch] = useState(false);
+  const leaveTimerRef = useRef<number | null>(null);
+  const anonVisitorUidRef = useRef(`guest_${Math.random().toString(36).slice(2, 10)}`);
+  const ranchChannelRef = useRef<any>(null);
+  const lastHostStateSyncRef = useRef(0);
+  const liveBridgeRef = useRef<RanchLiveBridge>({
+    ownerOnline: false,
+    remotePeers: [],
+    hostSnapshot: null,
+    visitorStates: {},
+    leavingUids: new Set<string>(),
+    chatBubbles: [],
+  });
 
   const uid = userData?.uid;
   const tenantId = userData?.tenantId || null;
@@ -263,6 +284,10 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             if (res.autoRenewMsg) setMsg(res.autoRenewMsg);
           })
           .catch(() => {});
+      } else {
+        fetchOwnerActiveCaretaker({ studentId: uid, tenantId, nowMs: realNow })
+          .then(ct => setActiveCaretaker(ct))
+          .catch(() => {});
       }
       setPets(p); setModels(m); setRanch(r); setRanchItems(ri);
       // Limpa plantações que já apodreceram por completo e converte em restos para composteira
@@ -290,8 +315,18 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         saveRanchFarmState(uid, tenantId, updatedFarmState).catch(() => {});
       }
 
-      // Alimentos cultiváveis cadastrados na loja
+      // Alimentos cultiváveis cadastrados na loja + preço de referência da água na Loja Oficial
       const allStoreRows = (catalogRes?.data as any[]) || [];
+      const waterRefRow = allStoreRows.find(r => {
+        const d = r.data || {};
+        const nm = `${r.title || ''} ${d.title || ''}`;
+        if (d.ranchKind === 'water_pump' || /bomba/i.test(nm)) return false;
+        return d.ranchKind === 'water_refill' || (/\b(água|agua|balde d'água|galão)\b/i.test(nm) && (d.gameEffect === 'ranch_item' || d.gameEffect === 'pet_feed' || /ranch|bebedouro/i.test(nm)));
+      });
+      if (waterRefRow) {
+        const wp = Number(waterRefRow.price ?? waterRefRow.cost ?? waterRefRow.data?.price ?? waterRefRow.data?.cost ?? 0);
+        if (wp > 0) setOfficialWaterPrice(wp);
+      }
       const seeds: SeedCatalogOption[] = [];
       const seenSeedTitles = new Set<string>();
       for (const row of allStoreRows) {
@@ -365,6 +400,260 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   };
 
   useEffect(() => { if (isOpen) load(); /* eslint-disable-next-line */ }, [isOpen, uid]);
+
+  const myPresenceUid = visitorMode ? String(visitorUser?.uid || anonVisitorUidRef.current) : String(uid || '');
+  const myPresenceName = visitorMode
+    ? String(visitorUser?.name || visitorUser?.displayName || visitorName || 'Visitante')
+    : String(userData?.name || userData?.displayName || 'Dono do Rancho');
+  const myPresenceAvatar = visitorMode
+    ? (visitorUser?.avatarConfig || visitorUser?.avatar_config || null)
+    : (userData?.avatarConfig || userData?.avatar_config || null);
+
+  // Canal Realtime do Rancho: presença simultânea, movimentação gradual, cuidados ao vivo e chat em balão
+  useEffect(() => {
+    if (!isOpen || !uid) return;
+    setIsLeavingRanch(false);
+    const bridge = liveBridgeRef.current;
+    bridge.leavingUids.clear();
+    bridge.visitorStates = {};
+    bridge.chatBubbles = [];
+    bridge.hostSnapshot = null;
+
+    const ch = supabase.channel(`ranch_live_${uid}`, {
+      config: {
+        presence: { key: myPresenceUid },
+        broadcast: { self: false },
+      },
+    });
+    ranchChannelRef.current = ch;
+
+    bridge.onEmitHostState = (snapshot: any) => {
+      if (visitorMode || !ch) return;
+      ch.send({ type: 'broadcast', event: 'host_state', payload: snapshot }).catch(() => {});
+    };
+    bridge.onEmitVisitorState = (st: any) => {
+      if (!visitorMode || !ch) return;
+      ch.send({
+        type: 'broadcast',
+        event: 'visitor_state',
+        payload: { ...st, uid: myPresenceUid, name: myPresenceName, ts: Date.now() },
+      }).catch(() => {});
+    };
+
+    const syncPresenceState = () => {
+      const state = ch.presenceState() as Record<string, any[]>;
+      const list: Array<{ uid: string; name: string; role: 'owner' | 'visitor'; avatarConfig?: any }> = [];
+      let hostHere = !visitorMode;
+      Object.values(state).forEach(entries => {
+        const p = entries?.[0];
+        if (!p?.uid) return;
+        if (p.role === 'owner' && String(p.uid) === String(uid)) hostHere = true;
+        if (String(p.uid) !== String(myPresenceUid)) {
+          list.push({
+            uid: String(p.uid),
+            name: String(p.name || 'Jogador'),
+            role: p.role === 'owner' ? 'owner' : 'visitor',
+            avatarConfig: p.avatarConfig || null,
+          });
+        }
+      });
+      bridge.ownerOnline = hostHere;
+      bridge.remotePeers = list;
+      setOwnerOnline(hostHere);
+      setRemotePeers(list);
+    };
+
+    ch.on('presence', { event: 'sync' }, syncPresenceState)
+      .on('presence', { event: 'join' }, ({ newPresences }: any) => {
+        syncPresenceState();
+        const p = newPresences?.[0];
+        if (p && String(p.uid) !== String(myPresenceUid)) {
+          bridge.leavingUids.delete(String(p.uid));
+          setMsg(p.role === 'owner'
+            ? `🟢 ${p.name || 'O dono'} entrou no rancho! Agora vocês podem conversar.`
+            : `👋 ${p.name || 'Um jogador'} está entrando no seu rancho!`);
+        }
+      })
+      .on('presence', { event: 'leave' }, ({ leftPresences }: any) => {
+        (leftPresences || []).forEach((p: any) => {
+          if (p?.uid && String(p.uid) !== String(myPresenceUid)) {
+            bridge.leavingUids.add(String(p.uid));
+            setMsg(`👋 ${p.name || 'Visitante'} está indo embora pelo caminho...`);
+          }
+        });
+        syncPresenceState();
+      })
+      .on('broadcast', { event: 'visitor_leaving' }, ({ payload }: { payload: any }) => {
+        if (payload?.uid && String(payload.uid) !== String(myPresenceUid)) {
+          bridge.leavingUids.add(String(payload.uid));
+          setMsg(`👋 ${payload.name || 'Visitante'} se despediu e está saindo pelo caminho!`);
+        }
+      })
+      .on('broadcast', { event: 'visitor_state' }, ({ payload }: { payload: any }) => {
+        if (!payload?.uid || String(payload.uid) === String(myPresenceUid)) return;
+        bridge.visitorStates[String(payload.uid)] = payload;
+      })
+      .on('broadcast', { event: 'host_state' }, ({ payload }: { payload: any }) => {
+        if (!visitorMode || !payload) return;
+        bridge.hostSnapshot = payload;
+        const now = Date.now();
+        if (now - lastHostStateSyncRef.current > 1100) {
+          lastHostStateSyncRef.current = now;
+          if (typeof payload.waterLevel === 'number') {
+            setRanch({ water_level: payload.waterLevel, water_updated_at: new Date().toISOString() });
+          }
+          if (payload.caretakerObj !== undefined) {
+            setActiveCaretaker(payload.caretakerObj);
+          }
+          if (typeof payload.foodLevel === 'number' || typeof payload.hayFreshness === 'number' || Array.isArray(payload.slots)) {
+            setFarmState(prev => ({
+              ...prev,
+              ...(typeof payload.foodLevel === 'number' ? { foodLevel: payload.foodLevel, foodUpdatedAt: new Date().toISOString() } : {}),
+              ...(typeof payload.hayFreshness === 'number' ? { hayFreshness: payload.hayFreshness, hayUpdatedAt: new Date().toISOString() } : {}),
+              ...(Array.isArray(payload.slots) ? { slots: payload.slots } : {}),
+            }));
+          }
+          if (Array.isArray(payload.petStats)) {
+            const byId = new Map<string, any>(payload.petStats.map((s: any) => [String(s.id), s]));
+            const nowIso = new Date().toISOString();
+            setPets(prev => prev.map(p => {
+              const s = byId.get(String(p.id));
+              if (!s) return p;
+              return {
+                ...p,
+                hunger: s.hunger ?? p.hunger,
+                thirst: s.thirst ?? p.thirst,
+                interaction: s.interaction ?? p.interaction,
+                hunger_updated_at: nowIso,
+                thirst_updated_at: nowIso,
+                interaction_updated_at: nowIso,
+              };
+            }));
+          }
+        }
+      })
+      .on('broadcast', { event: 'visitor_action' }, ({ payload }: { payload: any }) => {
+        if (!payload || String(payload.visitorUid) === String(myPresenceUid)) return;
+        const vName = payload.visitorName || 'Visitante';
+        if (payload.actionKind === 'water_crop' && typeof payload.slotIndex === 'number') {
+          setMsg(`💧 ${vName} regou o Lote #${payload.slotIndex + 1} da sua horta!`);
+        } else if (payload.petName) {
+          const verb = payload.actionKind === 'water'
+            ? 'deu água para'
+            : payload.actionKind === 'feed'
+              ? 'alimentou'
+              : payload.actionKind === 'bath'
+                ? 'deu banho em'
+                : 'fez carinho em';
+          setMsg(`💚 ${vName} ${verb} ${payload.petName}!`);
+        }
+        load();
+      })
+      .on('broadcast', { event: 'ranch_chat' }, ({ payload }: { payload: any }) => {
+        if (!payload?.text || String(payload.senderUid) === String(myPresenceUid)) return;
+        bridge.chatBubbles.push({
+          senderUid: String(payload.senderUid),
+          role: payload.role === 'owner' ? 'owner' : 'visitor',
+          text: String(payload.text),
+          expiresAt: performance.now() + 6200,
+        });
+      });
+
+    ch.subscribe(async (status: string) => {
+      if (status === 'SUBSCRIBED') {
+        await ch.track({
+          uid: myPresenceUid,
+          name: myPresenceName,
+          role: visitorMode ? 'visitor' : 'owner',
+          avatarConfig: myPresenceAvatar,
+          joinedAt: Date.now(),
+        });
+      }
+    });
+
+    const emitLeaveNow = () => {
+      if (visitorMode) {
+        try {
+          ch.send({ type: 'broadcast', event: 'visitor_leaving', payload: { uid: myPresenceUid, name: myPresenceName } });
+        } catch {}
+      }
+      try { ch.untrack(); } catch {}
+    };
+
+    window.addEventListener('beforeunload', emitLeaveNow);
+    window.addEventListener('pagehide', emitLeaveNow);
+
+    return () => {
+      window.removeEventListener('beforeunload', emitLeaveNow);
+      window.removeEventListener('pagehide', emitLeaveNow);
+      if (leaveTimerRef.current) {
+        window.clearTimeout(leaveTimerRef.current);
+        leaveTimerRef.current = null;
+      }
+      emitLeaveNow();
+      try { supabase.removeChannel(ch); } catch {}
+      if (ranchChannelRef.current === ch) ranchChannelRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, uid, visitorMode, myPresenceUid]);
+
+  const handleRequestLeave = () => {
+    if (!visitorMode || isLeavingRanch) {
+      if (leaveTimerRef.current) {
+        window.clearTimeout(leaveTimerRef.current);
+        leaveTimerRef.current = null;
+      }
+      onClose();
+      return;
+    }
+    setIsLeavingRanch(true);
+    setMsg('👋 Voltando pelo caminho até o horizonte...');
+    try {
+      ranchChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'visitor_leaving',
+        payload: { uid: myPresenceUid, name: myPresenceName },
+      });
+      ranchChannelRef.current?.untrack();
+    } catch {}
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      onClose();
+    }, 1850);
+  };
+
+  const sendRanchChat = (presetText?: string) => {
+    const raw = (presetText ?? chatInput).trim();
+    if (!raw || !ranchChannelRef.current) return;
+    const text = raw.slice(0, 90);
+    if (!presetText) setChatInput('');
+    liveBridgeRef.current.chatBubbles.push({
+      senderUid: myPresenceUid,
+      role: visitorMode ? 'visitor' : 'owner',
+      text,
+      expiresAt: performance.now() + 6200,
+    });
+    ranchChannelRef.current.send({
+      type: 'broadcast',
+      event: 'ranch_chat',
+      payload: {
+        senderUid: myPresenceUid,
+        senderName: myPresenceName,
+        role: visitorMode ? 'visitor' : 'owner',
+        text,
+        ts: Date.now(),
+      },
+    }).catch(() => {});
+  };
+
+  const broadcastVisitorAction = (payload: { actionKind: string; petId?: string; petName?: string; slotIndex?: number }) => {
+    if (!visitorMode || !ranchChannelRef.current) return;
+    ranchChannelRef.current.send({
+      type: 'broadcast',
+      event: 'visitor_action',
+      payload: { ...payload, visitorUid: myPresenceUid, visitorName: myPresenceName },
+    }).catch(() => {});
+  };
 
   const [nowTick, setNowTick] = useState(() => getRealUtcMs());
   const [liveExtra, setLiveExtra] = useState<Record<string, { energy: number; hygiene: number; bladder: number; hungerDrop: number; thirstDrop: number; interDrop: number; stress?: number }>>(() => getAdvancedLiveExtra(uid));
@@ -595,16 +884,57 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       return;
     }
     if (action.kind === 'refill_food') {
-      const nextFood = Math.min(100, foodLevel + 28 * mult);
-      const ns = { ...farmState, foodLevel: nextFood, foodUpdatedAt: nowIso };
-      setFarmState(ns);
-      saveRanchFarmState(uid, tenantId, ns).catch(() => {});
+      const workerName = resolveWorkingCaretakerNpc(activeCaretaker)?.name || 'Cuidador(a)';
+      const stock = farmState.harvestStock || [];
+      if (stock.length > 0) {
+        const usedItem = stock[0];
+        const nextStock = stock
+          .map((e, i) => (i === 0 ? { ...e, quantity: e.quantity - 1 } : e))
+          .filter(e => e.quantity > 0);
+        const nextFood = Math.min(100, foodLevel + Math.max(30, 32 * mult));
+        const ns = { ...farmState, foodLevel: nextFood, foodUpdatedAt: nowIso, harvestStock: nextStock };
+        setFarmState(ns);
+        saveRanchFarmState(uid, tenantId, ns).catch(() => {});
+        setMsg(`🍽️ ${workerName} pegou 1x ${usedItem.itemTitle} do Estoque e encheu o cocho de comida!`);
+      } else if (feedItems.length > 0) {
+        const usedFeed = feedItems[0];
+        const nextFood = Math.min(100, foodLevel + Math.max(30, 32 * mult));
+        const ns = { ...farmState, foodLevel: nextFood, foodUpdatedAt: nowIso };
+        setFarmState(ns);
+        saveRanchFarmState(uid, tenantId, ns).catch(() => {});
+        consumeOne(usedFeed.userItemId).then(() => load()).catch(() => {});
+        setMsg(`🍽️ ${workerName} usou 1x ${usedFeed.title} para abastecer o cocho de comida!`);
+      } else {
+        setMsg(`⚠️ ${workerName} foi abastecer o cocho, mas seu Estoque de colheita e mochila estão sem alimentos!`);
+      }
       return;
     }
     if (action.kind === 'refill_water' && ranch) {
-      const nextW = Math.min(100, waterLevel + 28 * mult);
-      setRanch({ water_level: nextW, water_updated_at: nowIso });
-      upsertRanch(uid, tenantId, { water_level: nextW, water_updated_at: nowIso }).catch(() => {});
+      const workerName = resolveWorkingCaretakerNpc(activeCaretaker)?.name || 'Cuidador(a)';
+      if (hasWaterPump) {
+        const nextW = 100;
+        setRanch({ water_level: nextW, water_updated_at: nowIso });
+        upsertRanch(uid, tenantId, { water_level: nextW, water_updated_at: nowIso }).catch(() => {});
+        setMsg(`🚰 ${workerName} encheu baldes na Bomba d'Água do rancho e completou o bebedouro (sem custo)!`);
+      } else {
+        const deliveryFee = 15;
+        const totalCost = Math.max(10, officialWaterPrice) + deliveryFee;
+        (async () => {
+          try {
+            const { data: uRow } = await supabase.from('users').select('coins').eq('id', uid).maybeSingle();
+            const curCoins = Number(uRow?.coins || 0);
+            if (curCoins < totalCost) {
+              setMsg(`⚠️ Bebedouro vazio! ${workerName} precisa de ${totalCost} moedas (${officialWaterPrice}m água da Loja + ${deliveryFee}m entrega) para trazer água!`);
+              return;
+            }
+            const nextCoins = curCoins - totalCost;
+            await supabase.from('users').update({ coins: nextCoins }).eq('id', uid);
+            setRanch({ water_level: 100, water_updated_at: nowIso });
+            await upsertRanch(uid, tenantId, { water_level: 100, water_updated_at: nowIso });
+            setMsg(`💧 ${workerName} trouxe água da Loja Oficial (-${totalCost}m: ${officialWaterPrice}m água + ${deliveryFee}m entrega) e encheu o bebedouro!`);
+          } catch { /* noop */ }
+        })();
+      }
       return;
     }
     if (action.kind === 'water_crop' && action.slotIndex !== undefined) {
@@ -870,12 +1200,68 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const handleCareComplete = async (cmd: RanchCareCommand) => {
     setCareCommand(null);
     if (cmd.kind === 'farm') {
+      if (visitorMode && cmd.farmAction === 'water') {
+        const curSlot = farmState.slots[cmd.slotIndex];
+        if (curSlot && curSlot.state === 'planted' && !curSlot.watered) {
+          const nextSlots = farmState.slots.map(s =>
+            s.index === cmd.slotIndex ? { ...s, watered: true, wateredAt: new Date().toISOString() } : s
+          );
+          const nextFarm: RanchFarmState = { ...farmState, slots: nextSlots };
+          setFarmState(nextFarm);
+          await saveRanchFarmState(uid, tenantId, nextFarm).catch(() => {});
+          broadcastVisitorAction({ actionKind: 'water_crop', slotIndex: cmd.slotIndex });
+          setMsg(`💧 Você ajudou regando o Lote #${cmd.slotIndex + 1} de ${userData?.name || 'Rancho'}!`);
+        }
+        return;
+      }
       await finishFarmSlotAction(cmd.slotIndex, cmd.farmAction);
       return;
     }
     const target = pets.find(p => p.id === cmd.petId);
     if (!target) return;
     const nowIso = new Date().toISOString();
+
+    if (visitorMode) {
+      if (cmd.kind === 'feed') {
+        const fed = feedPet(target, cmd.feedHours || 2, Date.now(), false);
+        const withH = withHistory(fed, 'record', `${myPresenceName} visitou o rancho e deu comida!`);
+        setPets(prev => prev.map(p => (p.id === target.id ? withH : p)));
+        await savePet(withH).catch(() => {});
+        const nextFood = Math.max(0, foodLevel - 2);
+        const nextFarm = { ...farmState, foodLevel: nextFood, foodUpdatedAt: nowIso };
+        setFarmState(nextFarm);
+        await saveRanchFarmState(uid, tenantId, nextFarm).catch(() => {});
+        broadcastVisitorAction({ actionKind: 'feed', petId: target.id, petName: target.name || target.species_name || 'Pet' });
+        setMsg(`🍖 Você alimentou ${target.name || target.species_name}!`);
+      } else if (cmd.kind === 'water') {
+        const p = addPetRelationshipPoints({ ...target, thirst: 100, thirst_updated_at: nowIso }, 1);
+        const withH = withHistory(p, 'record', `${myPresenceName} visitou o rancho e deu água!`);
+        setPets(prev => prev.map(x => (x.id === target.id ? withH : x)));
+        await savePet(withH).catch(() => {});
+        await upsertRanch(uid, tenantId, { water_level: Math.max(0, waterLevel - 8), water_updated_at: nowIso }).catch(() => {});
+        broadcastVisitorAction({ actionKind: 'water', petId: target.id, petName: target.name || target.species_name || 'Pet' });
+        setMsg(`💧 Você deu água para ${target.name || target.species_name}!`);
+      } else if (cmd.kind === 'interact') {
+        const p = addPetRelationshipPoints({ ...target, interaction: 100, interaction_updated_at: nowIso }, 1);
+        const withH = withHistory(p, 'record', `${myPresenceName} visitou o rancho e fez carinho!`);
+        setPets(prev => prev.map(x => (x.id === target.id ? withH : x)));
+        await savePet(withH).catch(() => {});
+        broadcastVisitorAction({ actionKind: 'interact', petId: target.id, petName: target.name || target.species_name || 'Pet' });
+        setMsg(`💚 Você conversou e fez carinho em ${target.name || target.species_name}!`);
+      } else if (cmd.kind === 'bath') {
+        setLiveExtra(prev => {
+          const cur = prev[target.id] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
+          return { ...prev, [target.id]: { ...cur, hygiene: 100 } };
+        });
+        const p = persistExtraToStats(addPetRelationshipPoints(target, 1), { hygiene: 100 });
+        const withH = withHistory(p, 'record', `${myPresenceName} visitou o rancho e deu banho!`);
+        setPets(prev => prev.map(x => (x.id === target.id ? withH : x)));
+        await savePet(withH).catch(() => {});
+        broadcastVisitorAction({ actionKind: 'bath', petId: target.id, petName: target.name || target.species_name || 'Pet' });
+        setMsg(`🛁 Você deu banho em ${target.name || target.species_name}!`);
+      }
+      return;
+    }
 
     if (cmd.kind === 'refuse') {
       if (cmd.dropsRel) {
@@ -1084,6 +1470,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const penLevel = equipLevel('pen_fence');
   const hasFood = equipLevel('food_trough') > 0;
   const hasWater = equipLevel('water_trough') > 0;
+  const hasWaterPump = equipLevel('water_pump') > 0;
   const hasHay = equipLevel('hay') > 0;
   const hasBath = equipLevel('bath_station') > 0;
   const hortaLevel = equipLevel('horta_plot');
@@ -1356,8 +1743,38 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     load();
   };
 
+  const triggerVisitorCropWater = (slotIndex: number) => {
+    if (!visitorMode || careCommand || !hasHorta || slotIndex >= hortaSlotsCount) return;
+    const slot = farmState.slots[slotIndex];
+    if (!slot || slot.state !== 'planted' || slot.watered) return;
+    setCameraFocus('crops');
+    setShowFarmDrawer(true);
+    setMsg(`💧 Regando o Lote #${slotIndex + 1} da horta de ${userData?.name || 'Rancho'}...`);
+    setCareCommand({
+      id: `vfarm_${Date.now()}`,
+      kind: 'farm',
+      slotIndex,
+      farmAction: 'water',
+      seedTitle: slot.itemTitle,
+      seedImageUrl: slot.imageUrl,
+      plantVisualType: slot.plantVisualType,
+    });
+  };
+
   const handleCropSlotClick = (slotIndex: number) => {
-    if (visitorMode) return;
+    if (visitorMode) {
+      setCameraFocus('crops');
+      setShowFarmDrawer(true);
+      const slot = farmState.slots[slotIndex];
+      if (!slot) return;
+      if (slot.state === 'planted' && !slot.watered) {
+        triggerVisitorCropWater(slotIndex);
+      } else if (slot.state === 'planted') {
+        const prog = computeCropProgress(slot, farmingSkill.level);
+        setMsg(`🌱 ${slot.itemTitle}: ${Math.round(prog.maturityPct)}% maturado • Já está regado!`);
+      }
+      return;
+    }
     setCameraFocus('crops');
     setShowFarmDrawer(true);
     const slot = farmState.slots[slotIndex];
@@ -1389,19 +1806,48 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     setMsg(`🎓 ${pupil.name || pupil.species_name} aprendeu com ${mentor.name || mentor.species_name} (+4% treino)!`);
   };
 
-  const doVisitorPet = async () => {
-    if (!selected) return;
-    const nowIso = new Date().toISOString();
-    const curInter = computed.get(selected.id)?.interaction ?? selected.interaction;
-    const nextInter = Math.min(100, curInter + 8);
-    const updated = withHistory(
-      { ...selected, interaction: nextInter, interaction_updated_at: nowIso },
-      'record',
-      `${visitorName} visitou o rancho e fez carinho!`
-    );
-    setPets(prev => prev.map(p => p.id === selected.id ? updated : p));
-    await savePet(updated);
-    setMsg(`💚 Você fez carinho em ${selected.name || selected.species_name}!`);
+  const doVisitorPet = () => {
+    if (!selected || careCommand) return;
+    setMsg(`💬 Indo fazer carinho em ${selected.name || selected.species_name}...`);
+    setCareCommand({ id: `vcmd_${Date.now()}`, kind: 'interact', petId: selected.id });
+  };
+
+  const doVisitorFeed = () => {
+    if (!selected || careCommand) return;
+    if (!hasFood || foodLevel <= 5) {
+      setMsg('⚠️ O cocho de comida está vazio no momento.');
+      return;
+    }
+    setMsg(`🍖 Pegando ração do rancho para alimentar ${selected.name || selected.species_name}...`);
+    setCareCommand({
+      id: `vfeed_${Date.now()}`,
+      kind: 'feed',
+      petId: selected.id,
+      foodTitle: 'Ração do Rancho',
+      feedHours: 2,
+      userItemId: '__visitor_trough__',
+      fromStock: true,
+    });
+  };
+
+  const doVisitorWater = () => {
+    if (!selected || careCommand) return;
+    if (!hasWater || waterLevel <= 2) {
+      setMsg('⚠️ O bebedouro está vazio no momento.');
+      return;
+    }
+    setMsg(`💧 Levando ${selected.name || selected.species_name} ao bebedouro...`);
+    setCareCommand({ id: `vwater_${Date.now()}`, kind: 'water', petId: selected.id });
+  };
+
+  const doVisitorBath = () => {
+    if (!selected || careCommand) return;
+    if (!hasBath) {
+      setMsg('⚠️ Este rancho não tem Estação de Banho instalada.');
+      return;
+    }
+    setMsg(`🛁 Levando ${selected.name || selected.species_name} para tomar banho...`);
+    setCareCommand({ id: `vbath_${Date.now()}`, kind: 'bath', petId: selected.id });
   };
 
   const { modelById, modelByName } = useMemo(() => {
@@ -1550,24 +1996,25 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   };
   const installEquip = async (it: any) => {
     try {
-      if (it.kind === 'water_pump') {
-        await upsertRanch(uid, tenantId, { water_level: 100, water_updated_at: new Date().toISOString() });
-        setRanch({ water_level: 100, water_updated_at: new Date().toISOString() });
-        setMsg('🚰 Bomba d\'água reabasteceu o bebedouro (100%).');
+      const cur = ranchItems.find(r => r.kind === it.kind);
+      const newLevel = Math.max(cur?.level || 0, it.level || 1);
+      if (cur) {
+        const { error } = await supabase.from('ranch_items').update({ level: newLevel }).eq('id', cur.id);
+        if (error) throw error;
+        setRanchItems(prev => prev.map(r => r.id === cur.id ? { ...r, level: newLevel } : r));
       } else {
-        const cur = ranchItems.find(r => r.kind === it.kind);
-        const newLevel = Math.max(cur?.level || 0, it.level);
-        if (cur) {
-          const { error } = await supabase.from('ranch_items').update({ level: newLevel }).eq('id', cur.id);
-          if (error) throw error;
-          setRanchItems(prev => prev.map(r => r.id === cur.id ? { ...r, level: newLevel } : r));
-        } else {
-          const { data: ins, error } = await supabase.from('ranch_items')
-            .insert({ student_id: uid, tenant_id: tenantId, kind: it.kind, level: newLevel })
-            .select().single();
-          if (error) throw error;
-          setRanchItems(prev => [...prev, { id: ins.id, kind: ins.kind, level: ins.level }]);
-        }
+        const { data: ins, error } = await supabase.from('ranch_items')
+          .insert({ student_id: uid, tenant_id: tenantId, kind: it.kind, level: newLevel })
+          .select().single();
+        if (error) throw error;
+        setRanchItems(prev => [...prev, { id: ins.id, kind: ins.kind, level: ins.level }]);
+      }
+      if (it.kind === 'water_pump') {
+        const nowIso = new Date().toISOString();
+        await upsertRanch(uid, tenantId, { water_level: 100, water_updated_at: nowIso });
+        setRanch({ water_level: 100, water_updated_at: nowIso });
+        setMsg('🚰 Bomba d\'água instalada no rancho! Agora ela fica disponível para pegar água com baldes sem custo.');
+      } else {
         setMsg(`🏠 Equipamento instalado/melhorado: ${it.title} (nível ${newLevel}).`);
       }
       await consumeOne(it.userItemId);
@@ -1760,11 +2207,28 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
 
   const renderActionButtons = (compact = false) => {
     if (visitorMode) {
+      const selLife = selected ? computePetLifeState(selected, nowTick) : null;
+      const isDepBaby = Boolean(selLife?.isDependentBaby);
       return (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: compact ? 4 : 10 }}>
-          <button onClick={doVisitorPet} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '0.4rem 0.75rem', borderRadius: 8, background: 'rgba(16,185,129,0.18)', border: '1px solid rgba(16,185,129,0.45)', color: '#6ee7b7', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>
-            💚 Fazer carinho (Visitante)
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: compact ? 4 : 10 }}>
+          {!isDepBaby && hasFood && foodLevel > 5 && (
+            <button disabled={!!careCommand} onClick={doVisitorFeed} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.34rem 0.62rem', borderRadius: 8, background: 'rgba(34,197,94,0.16)', border: '1px solid rgba(34,197,94,0.45)', color: '#86efac', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.75rem', fontWeight: 600, opacity: careCommand ? 0.55 : 1 }}>
+              <Utensils size={12} /> Alimentar
+            </button>
+          )}
+          {!isDepBaby && hasWater && waterLevel > 2 && (
+            <button disabled={!!careCommand} onClick={doVisitorWater} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.34rem 0.62rem', borderRadius: 8, background: 'rgba(59,130,246,0.16)', border: '1px solid rgba(59,130,246,0.45)', color: '#93c5fd', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.75rem', fontWeight: 600, opacity: careCommand ? 0.55 : 1 }}>
+              <Droplet size={12} /> Dar água
+            </button>
+          )}
+          <button disabled={!!careCommand} onClick={doVisitorPet} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.34rem 0.62rem', borderRadius: 8, background: 'rgba(16,185,129,0.18)', border: '1px solid rgba(16,185,129,0.45)', color: '#6ee7b7', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.75rem', fontWeight: 600, opacity: careCommand ? 0.55 : 1 }}>
+            <Smile size={12} /> Carinho / Brincar
           </button>
+          {hasBath && (
+            <button disabled={!!careCommand} onClick={doVisitorBath} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.34rem 0.62rem', borderRadius: 8, background: 'rgba(6,182,212,0.16)', border: '1px solid rgba(6,182,212,0.45)', color: '#67e8f9', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.75rem', fontWeight: 600, opacity: careCommand ? 0.55 : 1 }}>
+              🛁 Dar banho
+            </button>
+          )}
         </div>
       );
     }
@@ -1827,8 +2291,9 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       <div style={{ padding: 10, borderRadius: 10, background: 'rgba(22, 163, 74, 0.08)', border: '1px solid rgba(34, 197, 94, 0.3)', display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.84rem', fontWeight: 700, color: '#86efac' }}>
-            <Sprout size={16} /> Horta Externa & Colheita (Estilo RimWorld)
+            <Sprout size={16} /> {visitorMode ? `Horta de ${userData?.name || 'Rancho'} (clique para regar!)` : 'Horta Externa & Colheita (Estilo RimWorld)'}
           </div>
+          {!visitorMode && (
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '0.72rem', padding: '0.16rem 0.5rem', borderRadius: 999, background: 'rgba(132,204,22,0.16)', border: '1px solid rgba(132,204,22,0.4)', color: '#bef264', fontWeight: 700 }}>
               ♻️ Adubo: {farmState.fertilizerCount || 0} (Fezes: {farmState.poopStored || 0} · Estragados: {farmState.spoiledCount || 0})
@@ -1842,9 +2307,11 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
               🧑‍🌾 Habilidade Agrícola: Nv.{farmingSkill.level} ({farmingSkill.progressPct}%)
             </span>
           </div>
+          )}
         </div>
 
-        {/* Seletor de semente (apenas sementes possuídas!) */}
+        {/* Seletor de semente (apenas dono!) */}
+        {!visitorMode && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>Suas Sementes:</span>
           {seedCatalog.length === 0 ? (
@@ -1878,6 +2345,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             );
           })}
         </div>
+        )}
 
           {!hasHorta ? (
             <div style={{ padding: '0.65rem', borderRadius: 8, background: 'rgba(0,0,0,0.32)', border: '1px dashed rgba(34,197,94,0.4)', color: '#cbd5e1', fontSize: '0.78rem' }}>
@@ -1908,6 +2376,14 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                   </>
                 )}
                 <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
+                  {visitorMode ? (
+                    slot.state === 'planted' && prog && !slot.watered && !prog.isSpoiling ? (
+                      <button disabled={!!careCommand} onClick={() => triggerVisitorCropWater(slot.index)} style={{ flex: 1, padding: '0.22rem 0.4rem', borderRadius: 6, background: 'rgba(59,130,246,0.2)', border: '1px solid rgba(59,130,246,0.48)', color: '#93c5fd', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer' }}>💧 Regar (Ajudar)</button>
+                    ) : slot.state === 'planted' && slot.watered ? (
+                      <span style={{ fontSize: '0.65rem', color: '#86efac' }}>💧 Regado</span>
+                    ) : null
+                  ) : (
+                    <>
                   {slot.state === 'raw' && (
                     <button disabled={!!careCommand} onClick={() => triggerFarmSlotAction(slot.index, 'till')} style={{ flex: 1, padding: '0.22rem 0.4rem', borderRadius: 6, background: 'rgba(234,179,8,0.18)', border: '1px solid rgba(234,179,8,0.45)', color: '#fde68a', fontSize: '0.68rem', cursor: 'pointer' }}>⛏️ Arar</button>
                   )}
@@ -1932,6 +2408,8 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                       )}
                     </>
                   )}
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -1940,6 +2418,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           )}
 
         {/* ESTOQUE DE COLHEITA (alimentar pets, abastecer cocho, enviar p/ mochila, vender na Loja ou Bazar) */}
+        {!visitorMode && (
         <div style={{ borderTop: '1px solid rgba(34,197,94,0.25)', paddingTop: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
             <strong style={{ fontSize: '0.8rem', color: '#fde68a' }}>
@@ -2001,6 +2480,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             </div>
           )}
         </div>
+        )}
       </div>
     );
   };
@@ -2014,7 +2494,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         padding: isFullscreen ? 0 : 14,
       }}
       onMouseDown={e => setBackdropDown(e.target === e.currentTarget)}
-      onClick={e => { if (backdropDown && e.target === e.currentTarget) onClose(); setBackdropDown(false); }}
+      onClick={e => { if (backdropDown && e.target === e.currentTarget) handleRequestLeave(); setBackdropDown(false); }}
     >
       <div
         onClick={e => e.stopPropagation()}
@@ -2037,6 +2517,11 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           <h3 style={{ margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 8, fontSize: isFullscreen ? '1rem' : '1.15rem' }}>
             🐴 {visitorMode ? `Rancho de ${userData?.name || 'Jogador'}` : 'Rancho / Fazenda'}{' '}
             <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>({petViews.length} animais)</span>
+            {remotePeers.length > 0 && (
+              <span style={{ fontSize: '0.7rem', padding: '0.14rem 0.5rem', borderRadius: 999, background: 'rgba(16,185,129,0.2)', border: '1px solid rgba(16,185,129,0.5)', color: '#6ee7b7', fontWeight: 700 }}>
+                🟢 {visitorMode ? (ownerOnline ? `${userData?.name || 'Dono'} aqui agora` : `${remotePeers.length} online`) : `${remotePeers.length} visitante(s) aqui`}
+              </span>
+            )}
             {careCommand && (
               <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.5rem', borderRadius: 999, background: 'rgba(250,204,21,0.18)', border: '1px solid rgba(250,204,21,0.45)', color: '#fde047' }}>
                 🎬 Ação em andamento...
@@ -2100,6 +2585,20 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                 </button>
               </>
             )}
+            {visitorMode && hasHorta && (
+              <button
+                onClick={() => {
+                  setShowFarmDrawer(v => {
+                    const next = !v;
+                    setCameraFocus(next ? 'crops' : 'ranch');
+                    return next;
+                  });
+                }}
+                style={{ padding: '0.3rem 0.62rem', borderRadius: 8, border: '1px solid rgba(34,197,94,0.45)', background: showFarmDrawer ? 'rgba(34,197,94,0.25)' : 'rgba(34,197,94,0.12)', color: '#86efac', cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                <Sprout size={14} /> Horta (Regar)
+              </button>
+            )}
             <button
               onClick={() => setIsFullscreen(v => !v)}
               title={isFullscreen ? 'Sair da tela cheia' : 'Expandir para tela cheia'}
@@ -2108,7 +2607,16 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
               {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
               <span>{isFullscreen ? 'Normal' : 'Tela Cheia'}</span>
             </button>
-            <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><X size={20} /></button>
+            {visitorMode && (
+              <button
+                onClick={handleRequestLeave}
+                title="Voltar pelo caminho e sair do rancho"
+                style={{ padding: '0.3rem 0.62rem', borderRadius: 8, border: '1px solid rgba(248,113,113,0.45)', background: isLeavingRanch ? 'rgba(239,68,68,0.28)' : 'rgba(239,68,68,0.14)', color: '#fca5a5', cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700 }}
+              >
+                {isLeavingRanch ? '👋 Saindo...' : '🚪 Ir embora'}
+              </button>
+            )}
+            <button onClick={handleRequestLeave} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}><X size={20} /></button>
           </div>
         </div>
 
@@ -2122,6 +2630,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             activeCaretaker={activeCaretaker}
             hasFood={hasFood}
             hasWater={hasWater}
+            hasWaterPump={hasWaterPump}
             hasHay={hasHay}
             penLevel={penLevel}
             hasBath={hasBath}
@@ -2135,6 +2644,10 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             dayNight={dayNight}
             playerAvatarConfig={userData?.avatarConfig}
             workOutfit={workOutfit}
+            visitorMode={visitorMode}
+            visitorSelf={visitorMode ? { uid: myPresenceUid, name: myPresenceName, avatarConfig: myPresenceAvatar } : null}
+            leavingSelf={isLeavingRanch}
+            liveBridgeRef={liveBridgeRef}
             visitorName={visitorMode ? visitorName : null}
             sessionOwnerId={uid}
             cropSlots={farmState.slots}
@@ -2153,6 +2666,15 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             onPetNurseTick={handlePetNurseTick}
             onHayTidied={handleHayTidied}
             onCaretakerAction={handleCaretakerAction}
+            onCaretakerIntroduced={() => {
+              if (visitorMode || !uid) return;
+              const nm = resolveWorkingCaretakerNpc(activeCaretaker)?.name || 'Cuidador(a)';
+              markCaretakerIntroduced({ tenantId, studentId: uid, nowMs: getRealUtcMs() })
+                .then(updated => { if (updated) setActiveCaretaker(updated); })
+                .catch(() => {});
+              setMsg(`🤝 ${nm} conheceu você e os animais e começou os cuidados no rancho!`);
+            }}
+            onAutoOutfitChange={(isWork: boolean) => setWorkOutfit(isWork)}
             onPetPoop={handleAutonomousPoop}
             onPetClean={handleAutonomousClean}
             onCompostDeposit={handleCompostDeposit}
@@ -2162,6 +2684,76 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             onCropSlotClick={handleCropSlotClick}
             height={isFullscreen ? '100%' : 275}
           />
+
+          {/* Chat direto e discreto em balão de diálogo (somente quando há outro jogador junto no rancho!) */}
+          {remotePeers.length > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                left: 12,
+                bottom: isFullscreen ? 128 : 10,
+                zIndex: 25,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+                maxWidth: 340,
+                background: 'rgba(15, 23, 42, 0.78)',
+                backdropFilter: 'blur(8px)',
+                border: '1px solid rgba(56, 189, 248, 0.35)',
+                borderRadius: 12,
+                padding: '6px 8px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.66rem', color: '#7dd3fc', fontWeight: 700, marginRight: 2 }}>💬 Balão ao vivo:</span>
+                {['👋', '❤️', '😂', '🐾', '🌱', '👍', '👏'].map(em => (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => sendRanchChat(em)}
+                    style={{ background: 'rgba(255,255,255,0.08)', border: 'none', borderRadius: 6, padding: '1px 5px', cursor: 'pointer', fontSize: '0.78rem', lineHeight: 1.3 }}
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={e => { e.preventDefault(); sendRanchChat(); }}
+                style={{ display: 'flex', gap: 4, alignItems: 'center' }}
+              >
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={e => setChatInput(e.target.value)}
+                  maxLength={90}
+                  placeholder="Falar no balão (aceita emojis)..."
+                  style={{
+                    flex: 1,
+                    minWidth: 160,
+                    padding: '0.28rem 0.5rem',
+                    borderRadius: 8,
+                    background: 'rgba(2, 6, 23, 0.65)',
+                    border: '1px solid rgba(148, 163, 184, 0.3)',
+                    color: '#f8fafc',
+                    fontSize: '0.74rem',
+                    outline: 'none',
+                  }}
+                />
+                <button
+                  type="submit"
+                  title="Enviar fala no balão"
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 4,
+                    padding: '0.28rem 0.55rem', borderRadius: 8, border: 'none',
+                    background: '#38bdf8', color: '#0f172a', fontWeight: 700,
+                    fontSize: '0.72rem', cursor: 'pointer',
+                  }}
+                >
+                  <Send size={12} /> Enviar
+                </button>
+              </form>
+            </div>
+          )}
 
           {/* Controles flutuantes no modo TELA CHEIA (sempre visíveis!) */}
           {isFullscreen && (
@@ -2274,7 +2866,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                   </span>
                 )}
                 <span title="Estruturas instaladas no Rancho">
-                  🏗️ Cercado: {penLevel ? `Nv.${penLevel}` : '🔒'} · Banho: {hasBath ? '✅' : '🔒'} · Horta: {hasHorta ? `Nv.${hortaLevel}` : '🔒'} · Silo: {hasStock ? '✅' : '🔒'} · Composteira: {hasCompost ? '✅' : '🔒'} · Ninho: {hasBreeding ? '✅' : '🔒'}
+                  🏗️ Cercado: {penLevel ? `Nv.${penLevel}` : '🔒'} · Banho: {hasBath ? '✅' : '🔒'} · Bomba: {hasWaterPump ? '✅' : '🔒'} · Horta: {hasHorta ? `Nv.${hortaLevel}` : '🔒'} · Silo: {hasStock ? '✅' : '🔒'} · Composteira: {hasCompost ? '✅' : '🔒'} · Ninho: {hasBreeding ? '✅' : '🔒'}
                 </span>
               </div>
               {!visitorMode && (

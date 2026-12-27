@@ -1247,7 +1247,8 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
           onClose={() => setVisitingRanch(false)}
           userData={user}
           visitorMode={currentUser?.uid !== user.uid}
-          visitorName={currentUser?.name || 'Visitante'}
+          visitorName={currentUser?.name || currentUser?.displayName || 'Visitante'}
+          visitorUser={currentUser}
         />
       )}
     </div>

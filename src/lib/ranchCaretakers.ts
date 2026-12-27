@@ -64,6 +64,7 @@ export interface CaretakerContract {
   hiredAt: string;
   expiresAt: string | null;
   lastChargedDayKey: string;
+  introduced?: boolean;
 }
 
 export interface CaretakerMedicalLeave {
@@ -74,6 +75,7 @@ export interface CaretakerMedicalLeave {
   endsAt: string;
   returnChancePct: number;
   substituteNpc: RanchCaretakerNpc;
+  subIntroduced?: boolean;
 }
 
 export interface RanchCaretakerNpc {
@@ -446,6 +448,33 @@ export async function syncPlayerActiveCaretaker(params: {
   return { caretaker: npc, autoRenewMsg: msgs.join(' ') || undefined };
 }
 
+/** Leitura somente-visualização do cuidador ativo de outro dono (para visitantes em tempo real, sem debitar moedas). */
+export async function fetchOwnerActiveCaretaker(params: {
+  studentId: string;
+  tenantId?: string | null;
+  nowMs?: number;
+}): Promise<RanchCaretakerNpc | null> {
+  const { studentId, tenantId } = params;
+  const nowMs = params.nowMs ?? getRealUtcMs();
+  if (!studentId) return null;
+  const docId = tenantId || 'global';
+  try {
+    const { data } = await supabase
+      .from('system_collections')
+      .select('data')
+      .eq('collection_name', COLLECTION)
+      .eq('doc_id', docId)
+      .maybeSingle();
+    const list: RanchCaretakerNpc[] = Array.isArray((data as any)?.data?.npcs) ? (data as any).data.npcs : [];
+    const npc = list.find(
+      n => !n.retired && n.contract && !isContractExpired(n.contract, nowMs) && String(n.contract.hiredByUserId) === String(studentId)
+    );
+    return npc || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchDailyNewspaperClassifieds(params: {
   studentId: string;
   tenantId?: string | null;
@@ -526,6 +555,7 @@ export async function hireCaretaker(params: {
       hiredAt: new Date(nowMs).toISOString(),
       expiresAt: params.mode === 'hourly' ? new Date(nowMs + hrs * 3600000).toISOString() : null,
       lastChargedDayKey: dayKey,
+      introduced: false,
     },
   };
   pool.npcs[idx] = updatedNpc;
@@ -666,6 +696,7 @@ export async function reportCaretakerBiteAccident(params: {
     endsAt: new Date(nowMs + leaveDays * 86400000).toISOString(),
     returnChancePct,
     substituteNpc,
+    subIntroduced: false,
   };
 
   pool.npcs[idx] = updatedPrimary;
@@ -675,6 +706,37 @@ export async function reportCaretakerBiteAccident(params: {
     wentOnLeave: true,
     message: `🚑 ${updatedPrimary.name} sofreu "${injury.label}" com ${params.animalName} e entrou de licença médica! ${substituteNpc.name} assumiu temporariamente em seu lugar.`,
   };
+}
+
+export function isCaretakerIntroduced(npc: RanchCaretakerNpc | null | undefined): boolean {
+  if (!npc || !npc.contract) return true;
+  if (npc.medicalLeave?.substituteNpc) {
+    return npc.medicalLeave.subIntroduced === true;
+  }
+  return npc.contract.introduced === true;
+}
+
+export async function markCaretakerIntroduced(params: {
+  tenantId?: string | null;
+  studentId: string;
+  nowMs?: number;
+}): Promise<RanchCaretakerNpc | null> {
+  const nowMs = params.nowMs ?? getRealUtcMs();
+  const docId = params.tenantId || 'global';
+  const pool = await loadTenantCaretakersPool(params.tenantId, nowMs);
+  const idx = pool.npcs.findIndex(
+    n => !n.retired && n.contract && String(n.contract.hiredByUserId) === String(params.studentId)
+  );
+  if (idx < 0) return null;
+  const npc = pool.npcs[idx];
+  const updated: RanchCaretakerNpc = {
+    ...npc,
+    contract: npc.contract ? { ...npc.contract, introduced: true } : npc.contract,
+    medicalLeave: npc.medicalLeave ? { ...npc.medicalLeave, subIntroduced: true } : npc.medicalLeave,
+  };
+  pool.npcs[idx] = updated;
+  await savePool(docId, params.tenantId || null, pool);
+  return updated;
 }
 
 export interface CaretakerWorkStatus {
@@ -687,6 +749,8 @@ export interface CaretakerWorkStatus {
   skipChance: number;
   careBonusMult: number;
   biteRiskMult: number;
+  needThresholdBonus: number;
+  hasPositiveMajority: boolean;
   isLazy: boolean;
   isLateType: boolean;
   hasMissingLeg: boolean;
@@ -748,6 +812,22 @@ export function getCaretakerWorkStatus(npc: RanchCaretakerNpc, nowMs = getRealUt
   if (has('habilidoso')) biteRiskMult *= 0.25;
   if (has('carinhoso')) biteRiskMult *= 0.6;
 
+  let needThresholdBonus = 0;
+  if (has('dedicado')) needThresholdBonus += 14;
+  if (has('caprichoso')) needThresholdBonus += 10;
+  if (has('carinhoso')) needThresholdBonus += 8;
+  if (has('mao_boa')) needThresholdBonus += 8;
+  if (has('pontual')) needThresholdBonus += 4;
+  if (has('habilidoso')) needThresholdBonus += 5;
+  if (has('preguicoso')) needThresholdBonus -= 12;
+  if (has('enrolado')) needThresholdBonus -= 8;
+  if (has('esquecido')) needThresholdBonus -= 10;
+  needThresholdBonus = Math.max(-18, Math.min(26, needThresholdBonus));
+
+  const positiveCount = working.traits.filter(t => CARETAKER_TRAITS[t]?.positive).length;
+  const negativeCount = working.traits.length - positiveCount;
+  const hasPositiveMajority = positiveCount > negativeCount;
+
   const baseNote = expired
     ? 'Contrato encerrado'
     : inHours
@@ -770,6 +850,8 @@ export function getCaretakerWorkStatus(npc: RanchCaretakerNpc, nowMs = getRealUt
     skipChance,
     careBonusMult,
     biteRiskMult,
+    needThresholdBonus,
+    hasPositiveMajority,
     isLazy: has('preguicoso') || has('enrolado'),
     isLateType,
     hasMissingLeg,
