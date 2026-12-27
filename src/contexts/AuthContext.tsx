@@ -585,7 +585,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   </button>
                   <button
                     onClick={() => setLoading(false)}
-                    style={{ padding: '0.55rem 1.1rem', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.25)', background: 'transparent', color: '#e2e8f0', fontWeight: 600, cursor: 'pointer' }}
+                    style={{ padding: '0.55rem 1.1rem', borderRadius: '10px', border: '1px solid var(--border-color, rgba(148,163,184,0.45))', background: 'rgba(148,163,184,0.12)', color: 'var(--text-primary, #1f2937)', fontWeight: 600, cursor: 'pointer' }}
                   >
                     Abrir tela inicial
                   </button>

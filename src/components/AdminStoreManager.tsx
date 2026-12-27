@@ -28,6 +28,7 @@ import { getGrokConfig } from '../lib/aiConfig';
 import { generateProceduralItemLore } from '../lib/rpgLoreGenerator';
 // @ts-ignore
 import { useDialog } from '../contexts/DialogContext';
+import { generateSeedDesignUrl } from '../lib/seedDesigner';
 // @ts-ignore
 import { useTenant } from '../contexts/TenantContext';
 // @ts-ignore
@@ -59,7 +60,7 @@ void getRarityColor;
 export type GameEffectType = 'none' | 'remove_wrong' | 'add_time' | 'extra_life' | 'restore_hp' | 'heal_1_hp' | 'reduce_hp_cooldown' | 
   'add_attribute' | 'remove_attribute' | 'reroll_attributes' | 'gift_wrap' | 'unlock_skin' | 'unlock_gender' | 'rename_character' | 
   'bazar_sale_permit' | 'cure_bleed' | 'cure_poison' | 'cure_freeze' | 'cure_burn' | 'cure_electric' | 'blacksmith_scroll' |
-  'break_item' | 'fuse_item' | 'pet_feed' | 'ranch_item' | 'ranch_license' | 'inventory_space';
+  'break_item' | 'fuse_item' | 'pet_feed' | 'ranch_seed' | 'ranch_item' | 'ranch_license' | 'inventory_space';
 export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'mestre' | 'legendary';
 
 export interface StoreItem {
@@ -127,8 +128,12 @@ export interface StoreItem {
   harvestTimeHours?: number;
   seedName?: string;
   plantVisualType?: 'tree' | 'plant' | 'flower';
+  seedSource?: 'store' | 'drop_maze';
+  seedCost?: number;
+  seedTargetFoodId?: string;
+  allowedSeasons?: Array<'autumn' | 'winter' | 'spring' | 'summer'>;
   /** EQUIPAMENTO DE RANCHO (ranch_item): tipo e nível que instala/melhora. */
-  ranchKind?: 'food_trough' | 'water_trough' | 'hay' | 'water_pump';
+  ranchKind?: 'food_trough' | 'water_trough' | 'hay' | 'water_pump' | 'pen_fence' | 'bath_station' | 'horta_plot' | 'harvest_stock' | 'composter' | 'breeding_nest';
   ranchLevel?: number;
   breakMaxQty?: number; // Quantidade máxima de fragmentos ao quebrar
   breakCost?: number; // Custo em moedas para quebrar cada unidade no ferreiro
@@ -1060,6 +1065,10 @@ Responda APENAS com a frase curta em português brasileiro.`;
       harvestTimeHours: (item as any).harvestTimeHours,
       seedName: (item as any).seedName,
       plantVisualType: (item as any).plantVisualType,
+      seedSource: (item as any).seedSource,
+      seedCost: (item as any).seedCost,
+      seedTargetFoodId: (item as any).seedTargetFoodId,
+      allowedSeasons: (item as any).allowedSeasons,
       ranchKind: (item as any).ranchKind,
       ranchLevel: (item as any).ranchLevel,
       breakTargetItemId: item.breakTargetItemId,
@@ -1247,6 +1256,10 @@ Responda APENAS com a frase curta em português brasileiro.`;
       harvestTimeHours: formData.gameEffect === 'pet_feed' ? (Number((formData as any).harvestTimeHours) || 24) : undefined,
       seedName: formData.gameEffect === 'pet_feed' ? ((formData as any).seedName || '') : undefined,
       plantVisualType: formData.gameEffect === 'pet_feed' ? ((formData as any).plantVisualType || 'plant') : undefined,
+      seedSource: formData.gameEffect === 'pet_feed' || (formData.gameEffect as string) === 'ranch_seed' ? ((formData as any).seedSource || 'store') : undefined,
+      seedCost: formData.gameEffect === 'pet_feed' ? (Number((formData as any).seedCost) > 0 ? Number((formData as any).seedCost) : Math.max(15, Math.round((Number(formData.cost) || 40) * 0.4))) : undefined,
+      seedTargetFoodId: (formData.gameEffect as string) === 'ranch_seed' ? ((formData as any).seedTargetFoodId || undefined) : undefined,
+      allowedSeasons: formData.gameEffect === 'pet_feed' ? ((formData as any).allowedSeasons || undefined) : undefined,
       ranchKind: formData.gameEffect === 'ranch_item' ? ((formData as any).ranchKind || 'food_trough') : undefined,
       ranchLevel: formData.gameEffect === 'ranch_item' ? Math.max(1, Number((formData as any).ranchLevel) || 1) : undefined,
       breakMinQty: formData.gameEffect === 'break_item' ? (Number(formData.breakMinQty) || 1) : undefined,
@@ -1357,6 +1370,10 @@ Responda APENAS com a frase curta em português brasileiro.`;
       harvestTimeHours: (itemData as any).harvestTimeHours ?? null,
       seedName: (itemData as any).seedName ?? null,
       plantVisualType: (itemData as any).plantVisualType ?? null,
+      seedSource: (itemData as any).seedSource ?? null,
+      seedCost: (itemData as any).seedCost ?? null,
+      seedTargetFoodId: (itemData as any).seedTargetFoodId ?? null,
+      allowedSeasons: (itemData as any).allowedSeasons ?? null,
       ranchKind: (itemData as any).ranchKind ?? null,
       ranchLevel: (itemData as any).ranchLevel ?? null,
           breakMinQty: itemData.breakMinQty ?? null,
@@ -1948,6 +1965,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
                       <option value="break_item">⛏️ Quebrar / Triturar no Ferreiro (Material Bruto ➔ Fragmentos)</option>
                       <option value="fuse_item">🔥 Fundir / Agrupar no Ferreiro (Fragmentos ➔ Lingote/Item)</option>
                       <option value="pet_feed">🍖 Ração / Comida de Pet (alimenta e enche a fome do pet)</option>
+                      <option value="ranch_seed">🌱 Semente de Plantio no Rancho (plantar na horta)</option>
                       <option value="ranch_item">🏠 Equipamento de Rancho (cocho de comida / bebedouro / palha / bomba d'água)</option>
                       <option value="ranch_license">🔑 Licença do Rancho (desbloqueia o rancho na conta — libera criação de animais e itens de rancho)</option>
                       <option value="inventory_space">🎒 Aumento de Mochila (+espaços por X dias ou permanente)</option>
@@ -2122,20 +2140,97 @@ Responda APENAS com a frase curta em português brasileiro.`;
                             <option value="flower">🌸 Flor / Arbusto (ervilhas, flores...)</option>
                           </select>
                         </div>
+                        <div>
+                          <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                            🛒 Origem da Semente
+                          </label>
+                          <select
+                            value={(formData as any).seedSource || 'store'}
+                            onChange={e => setFormData({ ...formData, seedSource: e.target.value } as any)}
+                            style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
+                          >
+                            <option value="store">🛒 Vendida na Loja Oficial (guia Rancho)</option>
+                            <option value="drop_maze">🗝️ Exclusiva de Drops / Cantos do Labirinto</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                            🪙 Preço da Semente na Loja
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            disabled={((formData as any).seedSource || 'store') === 'drop_maze'}
+                            value={(formData as any).seedCost ?? Math.max(15, Math.round((Number(formData.cost) || 40) * 0.4))}
+                            onChange={e => setFormData({ ...formData, seedCost: Math.max(1, Number(e.target.value) || 15) } as any)}
+                            style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', opacity: ((formData as any).seedSource || 'store') === 'drop_maze' ? 0.5 : 1 }}
+                          />
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', background: 'rgba(0,0,0,0.2)', padding: '0.45rem 0.65rem', borderRadius: '8px', border: '1px solid rgba(34,197,94,0.25)' }}>
+                          <img
+                            src={generateSeedDesignUrl(formData.title || 'Alimento', ((formData as any).plantVisualType || 'plant'), formData.imageUrl)}
+                            alt="Design da Semente"
+                            style={{ width: 42, height: 42, borderRadius: 6, background: 'rgba(255,255,255,0.06)', padding: 3 }}
+                          />
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', lineHeight: 1.3 }}>
+                            <strong style={{ color: '#86efac', display: 'block' }}>Ícone & Modelo da Semente</strong>
+                            Gerado automaticamente para <b>{formData.title || 'este alimento'}</b>.
+                          </div>
+                        </div>
+                        <div style={{ gridColumn: '1 / -1' }}>
+                          <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                            🌦️ Estações Permitidas p/ Plantio (vazio = padrão: Primavera/Verão/Outono; Inverno só resistentes)
+                          </label>
+                          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                            {([
+                              { id: 'spring', label: '🌸 Primavera' },
+                              { id: 'summer', label: '☀️ Verão' },
+                              { id: 'autumn', label: '🍂 Outono' },
+                              { id: 'winter', label: '❄️ Inverno' },
+                            ] as const).map(st => {
+                              const arr: string[] = (formData as any).allowedSeasons || [];
+                              const checked = arr.includes(st.id);
+                              return (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const next = checked ? arr.filter(x => x !== st.id) : [...arr, st.id];
+                                    setFormData({ ...formData, allowedSeasons: next } as any);
+                                  }}
+                                  style={{
+                                    padding: '0.3rem 0.65rem', borderRadius: 8, cursor: 'pointer', fontSize: '0.74rem', fontWeight: checked ? 700 : 500,
+                                    background: checked ? 'rgba(34,197,94,0.22)' : 'rgba(255,255,255,0.05)',
+                                    border: checked ? '1px solid #22c55e' : '1px solid var(--border-glass)',
+                                    color: checked ? '#86efac' : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {st.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       </div>
                     </div>
                   )}
                   {formData.gameEffect === 'ranch_item' && (
                     <div style={{ background: 'rgba(234,179,8,0.08)', padding: '1rem', borderRadius: '8px', border: '1px solid rgba(234,179,8,0.3)' }}>
-                      <label style={{ display: 'block', marginBottom: '0.5rem', color: '#fbbf24', fontWeight: 'bold' }}>🏠 Equipamento de Rancho</label>
+                      <label style={{ display: 'block', marginBottom: '0.5rem', color: '#fbbf24', fontWeight: 'bold' }}>🏠 Estrutura / Equipamento de Rancho</label>
                       <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
                         <div style={{ flex: '1 1 240px' }}>
                           <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Tipo</label>
                           <select value={(formData as any).ranchKind || 'food_trough'} onChange={e => setFormData({ ...formData, ranchKind: e.target.value } as any)} style={{ width: '100%', padding: '0.6rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}>
+                            <option value="pen_fence">🪵 Cercado do Rancho (Nv.1 Pequeno, Nv.2 Médio, Nv.3 Grande)</option>
                             <option value="food_trough">🍽️ Cocho de Comida</option>
                             <option value="water_trough">💧 Bebedouro</option>
-                            <option value="hay">🌾 Palha</option>
+                            <option value="hay">🌾 Palha (Cama)</option>
                             <option value="water_pump">🚰 Bomba d'água (enche o bebedouro)</option>
+                            <option value="bath_station">🛁 Área de Banho (Mangueira & Sabão)</option>
+                            <option value="horta_plot">🌱 Terreno de Horta (Nv.1: 4 lotes, Nv.2: 8 lotes, Nv.3: 12 lotes)</option>
+                            <option value="harvest_stock">📦 Estoque / Silo de Colheita</option>
+                            <option value="composter">♻️ Estação de Compostagem (Adubo)</option>
+                            <option value="breeding_nest">💕 Maternidade / Ninho de Reprodução</option>
                           </select>
                         </div>
                         <div style={{ width: 130 }}>

@@ -52,7 +52,7 @@ export function areItemsStackableMatch(a: any, b: any): boolean {
 
   const sigA = getStackableItemSignature(a);
   const sigB = getStackableItemSignature(b);
-  if (sigA && sigB && sigA === sigB) return true;
+  if (sigA && sigB) return sigA === sigB;
 
   const itemIdA = a.itemId || a.item_id || a.data?.itemId;
   const itemIdB = b.itemId || b.item_id || b.data?.itemId;

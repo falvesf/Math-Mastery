@@ -15,8 +15,11 @@ import { type ItemCategory, type AttributeType, type ItemAdd, rollItemAdds, calc
 // @ts-ignore
 import { applyEffectAdd, isEffectAddType, EFFECT_ADD_LABELS, DAMAGE_EFFECTS } from '../lib/damageEffects';
 import { forgeItemName, forgeAttributeValueWithConfig } from '../lib/forge';
-import { fetchActiveCoin } from '../lib/model3d';
-import { DROPPED_STUDENT_ID } from '../lib/utils';
+import { fetchActiveCoin, fetchAnimalModels } from '../lib/model3d';
+import { DROPPED_STUDENT_ID, getSafeUrl } from '../lib/utils';
+import { fetchBazarPets, buyBazarPet, unlistPetFromBazar, type Pet } from '../lib/pets';
+import { resolvePetGender } from '../lib/petCustomization';
+import MonsterThumb from './MonsterThumb';
 import { getGlobalModelTransforms, loadGlobalItemTransforms } from '../lib/itemTransforms';
 import type { StoreItem } from './AdminStoreManager';
 import AvatarCharacter, { type EquippedItem } from './AvatarCharacter';
@@ -24,12 +27,14 @@ import SkinBuffIcon from './SkinBuffIcon';
 import ItemIcon from './ItemIcon';
 import ItemTooltip from './ItemTooltip';
 import { processExpiredSales, formatSaleRemaining, getUnseenBazarCount, markBazarAsSeen } from '../lib/bazar';
+import { generateSeedDesignUrl } from '../lib/seedDesigner';
 import { creditBankCashback, getBankAccountTotalValue, getBankTierByTotal, isBankUnlockedForStudent, loadBankAccount, payWithBankCard, calculateCreditPlan, recordCryptoEconomySignal, type BankAccountTier } from '../lib/bank';
 
 interface MarketItem {
   id: string;
   itemId: string;
   itemTitle: string;
+  title?: string;
   itemType: 'consumable' | 'equippable' | 'other' | 'ranch';
   itemImageUrl: string;
   quantity: number;
@@ -123,6 +128,8 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
   const [officialCategoryTab, setOfficialCategoryTab] = useState<'all' | 'consumable' | 'attack' | 'defense' | 'ranch' | 'other'>('all');
   const [items, setItems] = useState<StoreItem[]>([]);
   const [marketItems, setMarketItems] = useState<MarketItem[]>([]);
+  const [bazarPets, setBazarPets] = useState<Pet[]>([]);
+  const [animalModels, setAnimalModels] = useState<any[]>([]);
   const [myInventoryCount, setMyInventoryCount] = useState(0);
   const [myConsumableQuantities, setMyConsumableQuantities] = useState<Record<string, number>>({});
   const [totalEquippedStats, setTotalEquippedStats] = useState(calculateTotalStats([], userData?.distributedStats));
@@ -351,6 +358,7 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
       i.type === 'other' ||
       i.gameEffect === 'break_item' ||
       i.gameEffect === 'fuse_item' ||
+      ((i.gameEffect === 'ranch_seed') && (i.seedSource === 'drop_maze' || i.seedSource === 'drop_only')) ||
       isHiddenByRanchLock(i, ranchUnlocked) ||
       // Rancho já desbloqueado → a Licença do Rancho não fica mais disponível para compra.
       (ranchUnlocked && isRanchLicense(i));
@@ -373,7 +381,7 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
             equippedItemsForStats.push(d);
           }
           if (isStackableItemType(d.itemType)) {
-            const key = doc.item_id;
+            const key = d.gameEffect === 'ranch_seed' ? `seed_${d.seedTargetFoodId || doc.item_id}` : doc.item_id;
             if (!doc.equipped) {
               consumableQuantities[key] = (consumableQuantities[key] || 0) + (d.quantity || 1);
             }
@@ -397,12 +405,46 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
       setTotalEquippedStats(calculateTotalStats(equippedItemsForStats, userData?.distributedStats));
     }
 
-    const loaded: StoreItem[] = rawItems.filter((i: any) => {
-      if (showHiddenItems) return true;
-      if (isHiddenFromStore(i)) return false;
-      if (ownsRanchLicense && isRanchLicense(i)) return false;
-      return true;
-    });
+    // Gera automaticamente os pacotes de sementes compráveis na Loja (guia Rancho) para cada alimento (pet_feed) com seedSource !== 'drop_maze'
+    const autoSeedItems: StoreItem[] = [];
+    const existingExplicitSeedFoodIds = new Set(
+      rawItems
+        .filter((x: any) => x.gameEffect === 'ranch_seed' && x.seedTargetFoodId)
+        .map((x: any) => String(x.seedTargetFoodId))
+    );
+    if (ranchUnlocked || isStaffUser) {
+      for (const food of rawItems) {
+        if (food.gameEffect !== 'pet_feed') continue;
+        if (food.seedSource === 'drop_maze') continue;
+        if (existingExplicitSeedFoodIds.has(String(food.id))) continue;
+        const sTitle = food.seedName || `Semente de ${food.title}`;
+        const vType = food.plantVisualType || 'plant';
+        autoSeedItems.push({
+          ...food,
+          id: `__vseed__${food.id}`,
+          _virtualSeedForFoodId: food.id,
+          title: sTitle,
+          description: `Pacote de sementes para cultivar ${food.title} na horta do seu Rancho (maturação base: ${food.harvestTimeHours || 24}h).`,
+          cost: Number(food.seedCost) > 0 ? Number(food.seedCost) : Math.max(15, Math.round((Number(food.cost) || 40) * 0.4)),
+          type: 'ranch',
+          gameEffect: 'ranch_seed',
+          seedTargetFoodId: food.id,
+          plantVisualType: vType,
+          imageUrl: generateSeedDesignUrl(food.title, vType, food.imageUrl),
+          minSalePrice: 0,
+        } as any);
+      }
+    }
+
+    const loaded: StoreItem[] = [
+      ...rawItems.filter((i: any) => {
+        if (showHiddenItems) return true;
+        if (isHiddenFromStore(i)) return false;
+        if (ownsRanchLicense && isRanchLicense(i)) return false;
+        return true;
+      }),
+      ...autoSeedItems,
+    ];
     setItems(loaded);
 
     let userQuery = supabase.from('users').select('*').eq('role', 'student');
@@ -485,7 +527,53 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
     });
     setMarketItems(loadedMarket);
 
+    try {
+      const [bp, am] = await Promise.all([
+        fetchBazarPets(tenantId),
+        fetchAnimalModels(tenantId).catch(() => []),
+      ]);
+      setBazarPets(bp);
+      setAnimalModels(am);
+    } catch { /* noop */ }
+
     setLoading(false);
+  };
+
+  const handleBuyBazarPet = async (pet: Pet) => {
+    const listing = pet.stats?.bazarListing;
+    if (!listing || !userData?.uid) return;
+    if (pet.student_id === userData.uid) {
+      await unlistPetFromBazar(pet);
+      setBazarPets(prev => prev.filter(p => p.id !== pet.id));
+      showToast(`${pet.name || pet.species_name} foi retirado do Bazar e voltou ao seu rancho.`, 'success');
+      return;
+    }
+    const price = Math.max(1, Number(listing.price) || 1);
+    const { data: buyerRow } = await supabase.from('users').select('coins').eq('id', userData.uid).maybeSingle();
+    const buyerCoins = Number(buyerRow?.coins ?? userData.coins ?? 0);
+    if (buyerCoins < price) {
+      showAlert('Você não tem moedas suficientes para comprar este animal.', 'Saldo Insuficiente');
+      return;
+    }
+    const ok = await showConfirm(`Comprar ${pet.name || pet.species_name} (Nv.${pet.level}, Treino ${pet.training || 0}%) por ${price} moedas?`);
+    if (!ok) return;
+    setPurchasing(pet.id);
+    try {
+      await supabase.from('users').update({ coins: buyerCoins - price }).eq('id', userData.uid);
+      if (userData) userData.coins = buyerCoins - price;
+      const { data: sellerRow } = await supabase.from('users').select('coins').eq('id', pet.student_id).maybeSingle();
+      if (sellerRow) {
+        await supabase.from('users').update({ coins: Number(sellerRow.coins || 0) + price }).eq('id', pet.student_id);
+      }
+      await buyBazarPet(pet, userData.uid, userData.name || 'Jogador');
+      setBazarPets(prev => prev.filter(p => p.id !== pet.id));
+      showToast(`🎉 ${pet.name || pet.species_name} agora faz parte do seu Rancho!`, 'success');
+      try { window.dispatchEvent(new CustomEvent('pets-changed')); } catch { /* noop */ }
+    } catch (e: any) {
+      showAlert(e?.message || 'Erro ao comprar pet no Bazar.', 'Erro');
+    } finally {
+      setPurchasing(null);
+    }
   };
 
   const handlePurchase = async (item: StoreItem, isGift: boolean = false, paymentMethod?: 'xp' | 'coins', paidViaCard: boolean = false) => {
@@ -698,7 +786,10 @@ gameEffect: item.gameEffect || 'none',
           if (item.type === 'equippable') {
             maxQuantityAllowed = availableSlots > 0 ? 1 : 0;
           } else {
-            const currentQuantity = myConsumableQuantities[item.id] || 0;
+            const qKey = (item as any).gameEffect === 'ranch_seed'
+              ? `seed_${(item as any).seedTargetFoodId || (item as any)._virtualSeedForFoodId || item.id}`
+              : item.id;
+            const currentQuantity = myConsumableQuantities[qKey] || 0;
             const capacityInLastSlot = currentQuantity === 0 ? 0 : (currentQuantity % 99 === 0 ? 0 : 99 - (currentQuantity % 99));
             const capacityFromNewSlots = availableSlots * 99;
             maxQuantityAllowed = capacityInLastSlot + capacityFromNewSlots;
@@ -777,11 +868,12 @@ gameEffect: item.gameEffect || 'none',
       }
       
       let remainingToBuy = quantityToBuy;
+      const realItemId = (item as any)._virtualSeedForFoodId || item.id;
       while (remainingToBuy > 0) {
         const qty = Math.min(remainingToBuy, 99);
         await supabase.from('user_items').insert({
           student_id: recipientId,
-          item_id: item.id,
+          item_id: realItemId,
           equipped: false,
           data: {
             itemTitle: item.title,
@@ -789,6 +881,8 @@ gameEffect: item.gameEffect || 'none',
             itemType: item.type,
             itemImageUrl: item.imageUrl || '',
             gameEffect: item.gameEffect || 'none',
+            seedTargetFoodId: (item as any).seedTargetFoodId || (item as any)._virtualSeedForFoodId || null,
+            plantVisualType: (item as any).plantVisualType || null,
             usableInQuest: item.usableInQuest || false,
             battleSoundUrl: (item as any).battleSoundUrl || '',
             quantity: qty,
@@ -1013,7 +1107,7 @@ gameEffect: item.gameEffect || 'none',
       }
       if (!isStaff && paidWithCoins && tenantId && totalCost > 0 && (bankTier?.cashbackRate || 0) > 0) {
         try {
-          const cb = await creditBankCashback(userData.uid, tenantId, totalCost, marketBuyModalItem.title);
+          const cb = await creditBankCashback(userData.uid, tenantId, totalCost, marketBuyModalItem.title || marketBuyModalItem.itemTitle || 'Item');
           if (cb && cb.cashback > 0) {
             cbText = ` • 💳 Cashback ${cb.tier.accountName}: +${cb.cashback} moedas no banco!`;
           }
@@ -1117,7 +1211,7 @@ gameEffect: item.gameEffect || 'none',
         (!ranchUnlocked && !isStaffUser && i.gameEffect === 'ranch_license')
       );
     } else if (officialCategoryTab === 'ranch') {
-      result = result.filter(i => i.type === 'ranch' || i.gameEffect === 'ranch_license' || i.gameEffect === 'pet_feed');
+      result = result.filter(i => i.type === 'ranch' || i.gameEffect === 'ranch_license' || i.gameEffect === 'pet_feed' || i.gameEffect === 'ranch_seed');
     }
 
     if (filterType !== 'all') result = result.filter(i => i.type === filterType);
@@ -1792,8 +1886,71 @@ gameEffect: item.gameEffect || 'none',
         )}
 
         {activeTab === 'market' && (
+          <>
+          {bazarPets.length > 0 && (
+            <div style={{ marginBottom: '1rem', padding: '0.75rem', borderRadius: '12px', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.32)' }}>
+              <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#6ee7b7', marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                🐾 Animais à Venda no Bazar ({bazarPets.length})
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '0.65rem' }}>
+                {bazarPets.map(pet => {
+                  const listing = pet.stats?.bazarListing;
+                  const price = Number(listing?.price) || 0;
+                  const isMine = pet.student_id === userData.uid;
+                  const modelMatch = animalModels.find((m: any) => String(m.id) === String(pet.animal_model_id))
+                    || animalModels.find((m: any) => (m.name || '').toLowerCase() === (pet.species_name || '').toLowerCase());
+                  const cfg = modelMatch?.config || {};
+                  const fwd = cfg?.modelForward || 'z';
+                  const rotY = cfg?.customRotY != null
+                    ? Number(cfg.customRotY) + 180
+                    : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
+                  const gender = resolvePetGender(pet.id, pet.stats?.appearance);
+                  return (
+                    <div key={pet.id} className="glass-panel" style={{ padding: '0.65rem', borderRadius: '10px', border: '1px solid rgba(16,185,129,0.35)', display: 'flex', gap: '0.65rem', alignItems: 'center' }}>
+                      <div style={{ width: 62, height: 62, borderRadius: 10, background: 'rgba(0,0,0,0.45)', border: '1px solid var(--border-glass)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        {modelMatch?.url ? (
+                          <MonsterThumb
+                            thumbKey={`bazar_pet_${pet.id}_${JSON.stringify(pet.stats?.appearance || {})}`}
+                            modelUrl={getSafeUrl(modelMatch.url) || modelMatch.url}
+                            rotY={rotY}
+                            zoom={Number(cfg?.customZoom ?? 1)}
+                            size={58}
+                            petAppearance={pet.stats?.appearance || null}
+                            fallbackIcon={<span>🐾</span>}
+                          />
+                        ) : <span>🐾</span>}
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                        <div style={{ fontWeight: 700, fontSize: '0.86rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {pet.name || pet.species_name} <span style={{ fontSize: '0.72rem', opacity: 0.75 }}>{gender === 'female' ? '♀️' : '♂️'}</span>
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                          {pet.species_name} · Nv.{pet.level} · Treino {pet.training || 0}%
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                          Dono: <b style={{ color: 'var(--gold-primary)' }}>{listing?.sellerName || 'Jogador'}</b>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={purchasing === pet.id}
+                          onClick={() => handleBuyBazarPet(pet)}
+                          style={{
+                            marginTop: '0.2rem', padding: '0.28rem 0.55rem', borderRadius: '7px', border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: '0.74rem',
+                            background: isMine ? 'rgba(239,68,68,0.22)' : 'var(--gold-primary)',
+                            color: isMine ? '#fca5a5' : 'var(--text-on-gold, #000)',
+                          }}
+                        >
+                          {purchasing === pet.id ? '...' : isMine ? 'Cancelar Anúncio' : `Comprar · ${price} Moedas`}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         <div className={viewMode === 'list' ? 'store-grid-list' : ''} style={getGridStyle()}>
-          {processedMarketItems.length === 0 && (
+          {processedMarketItems.length === 0 && bazarPets.length === 0 && (
             <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '3rem', color: 'var(--text-secondary)' }}>
               Nenhum item encontrado no Bazar.
             </div>
@@ -2045,6 +2202,7 @@ gameEffect: item.gameEffect || 'none',
             );
           })}
         </div>
+        </>
         )}
       </div>
 

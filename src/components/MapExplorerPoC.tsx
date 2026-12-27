@@ -9,6 +9,8 @@ import * as THREE from 'skinview3d/node_modules/three';
 import { GLTFLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import { generateMinecraftSkinUrl } from '../lib/SkinGenerator';
 import { applyPetCoatColor, attachPetAccessories, pickWildAppearance } from '../lib/petCustomization';
+import { fetchStrayRunawayPets, rescueRunawayPet, type Pet } from '../lib/pets';
+import { generateSeedDesignUrl } from '../lib/seedDesigner';
 import { generateVoxelItemFromImage } from '../lib/VoxelItemGenerator';
 import { fetchUserInventorySpace } from '../lib/inventorySlots';
 import { applyForgeGlowToModel, applyForgeGlint, resolveModelTransform, type AvatarConfig, type EquippedItem } from './AvatarCharacter';
@@ -828,6 +830,7 @@ if (!cancelled) {
     const loadFeed = loadCatalog.then(() => Promise.resolve(supabase.from('user_items').select('*').eq('student_id', uid)).then(({ data }) => {
       const map = new Map<string, any>();
       (data || []).forEach((r: any) => {
+        if (r.data?.gameEffect === 'ranch_seed') return;
         const it: any = itemCatalogRef.current.get(String(r.item_id));
         if (!it || it.gameEffect !== 'pet_feed') return;
         map.set(String(r.id), { userItemId: r.id, itemId: r.item_id, qty: Number(r.data?.quantity) || 1, title: it.title, imageUrl: it.imageUrl, feedHours: Number(it.feedHours) || 1 });
@@ -1751,7 +1754,7 @@ const randSize = sc0.randomizeSize === true && !layout;
     };
 
     // ---- Itens aleatórios ----
-type Slime = { x: number; z: number; root: THREE.Group; mesh: THREE.Mesh; tx: number; tz: number; t: number; hp: number; maxHp: number; vision: number; defense: number; evasion: number; bar: THREE.Group; fg: THREE.Mesh; attackCd: number; pathT: number; pnx: number; pnz: number; lunge: number; lungeHit: boolean; kb: number; kbx: number; kbz: number; stagger?: number; hurtTimer?: number; drownTimer?: number; drownHurtT?: number; canSwim?: boolean; survivesUnderwater?: boolean; name?: string; monsterId?: string; isKeyHolder?: boolean; isChestKeyHolder?: boolean; chestKeyId?: string; dodgeTimer?: number; dodgeTotal?: number; dodgeDirX?: number; dodgeDirZ?: number; dodgeBackX?: number; dodgeBackZ?: number; dodgeSideSign?: number; isBoss?: boolean; gruntUrl?: string; grunting?: boolean; attackSound?: string; damageSound?: string; hasGruntted?: boolean; visual?: THREE.Object3D; visualRestY?: number; level?: number; drops?: any[]; isAnimal?: boolean; hostile?: boolean; hostileChance?: number; damageEffect?: string; label?: THREE.Sprite; labelY?: number; xp?: number; atkPower?: number; rewardXp?: number; lines?: string[]; quotes?: any; nextVoice?: number; fleeTable?: any[]; fleeMode?: boolean; fleeTimer?: number; status?: { type: 'poison' | 'bleed' | 'burn' | 'electric' | 'freeze'; until: number; total: number }; statusBar?: { g: THREE.Group; fg: THREE.Mesh }; tintedType?: string; bubble?: THREE.Sprite; bubbleUntil?: number; bubbleY?: number; aggression?: string; aggressionByLevel?: any[]; provoked?: boolean; mixer?: any; clips?: { walk?: any; attack?: any; idle?: any; death?: any; dodge?: any }; animAction?: any; anim?: { current?: string; t: number }; hasAnim?: boolean; moveSpeed?: number; attackInterval?: number; damageEffectByLevel?: any[]; faceOffset?: number; barY?: number; critChance?: number; block?: any; blockPunch?: number; legPhase?: number; attacks?: any; rangedCd?: number; specialCd?: number; supportUsed?: boolean; buffUntil?: number; buffMult?: number; favoriteFoodIds?: string[]; giveUpDist?: number; following?: boolean; followFedAt?: number; initX?: number; initZ?: number; tameBalloon?: THREE.Sprite; tameTarget?: { x: number; z: number } | null; tameRing?: THREE.Object3D; dead?: boolean; defeatAnimation?: string; dying?: { type: string; start: number; duration: number; origScale?: { x: number; y: number; z: number }; origY?: number; origRotZ?: number; origRotX?: number } };
+type Slime = { x: number; z: number; root: THREE.Group; mesh: THREE.Mesh; tx: number; tz: number; t: number; hp: number; maxHp: number; vision: number; defense: number; evasion: number; bar: THREE.Group; fg: THREE.Mesh; attackCd: number; pathT: number; pnx: number; pnz: number; lunge: number; lungeHit: boolean; kb: number; kbx: number; kbz: number; stagger?: number; hurtTimer?: number; drownTimer?: number; drownHurtT?: number; canSwim?: boolean; survivesUnderwater?: boolean; name?: string; monsterId?: string; isKeyHolder?: boolean; isChestKeyHolder?: boolean; chestKeyId?: string; dodgeTimer?: number; dodgeTotal?: number; dodgeDirX?: number; dodgeDirZ?: number; dodgeBackX?: number; dodgeBackZ?: number; dodgeSideSign?: number; isBoss?: boolean; gruntUrl?: string; grunting?: boolean; attackSound?: string; damageSound?: string; hasGruntted?: boolean; visual?: THREE.Object3D; visualRestY?: number; level?: number; drops?: any[]; isAnimal?: boolean; hostile?: boolean; hostileChance?: number; damageEffect?: string; label?: THREE.Sprite; labelY?: number; xp?: number; atkPower?: number; rewardXp?: number; lines?: string[]; quotes?: any; nextVoice?: number; fleeTable?: any[]; fleeMode?: boolean; fleeTimer?: number; status?: { type: 'poison' | 'bleed' | 'burn' | 'electric' | 'freeze'; until: number; total: number }; statusBar?: { g: THREE.Group; fg: THREE.Mesh }; tintedType?: string; bubble?: THREE.Sprite; bubbleUntil?: number; bubbleY?: number; aggression?: string; aggressionByLevel?: any[]; provoked?: boolean; mixer?: any; clips?: { walk?: any; attack?: any; idle?: any; death?: any; dodge?: any }; animAction?: any; anim?: { current?: string; t: number }; hasAnim?: boolean; moveSpeed?: number; attackInterval?: number; damageEffectByLevel?: any[]; faceOffset?: number; barY?: number; critChance?: number; block?: any; blockPunch?: number; legPhase?: number; attacks?: any; rangedCd?: number; specialCd?: number; supportUsed?: boolean; buffUntil?: number; buffMult?: number; favoriteFoodIds?: string[]; giveUpDist?: number; following?: boolean; followFedAt?: number; initX?: number; initZ?: number; tameBalloon?: THREE.Sprite; tameTarget?: { x: number; z: number } | null; tameRing?: THREE.Object3D; strayPetRecord?: Pet; dead?: boolean; defeatAnimation?: string; dying?: { type: string; start: number; duration: number; origScale?: { x: number; y: number; z: number }; origY?: number; origRotZ?: number; origRotX?: number } };
     const slimes: Slime[] = [];
     // Projéteis de golpes À DISTÂNCIA dos monstros (guia Golpes → ranged).
     const projectiles: { mesh: THREE.Object3D; vx: number; vz: number; life: number; dmg: number; effect: string }[] = [];
@@ -2256,6 +2259,11 @@ const barBgGeo = new THREE.PlaneGeometry(1.0, 0.16);
           root.add(model);
           // O modelo passa a ser o VISUAL que recebe o bote (lunge) na IA.
           slime.visual = model;
+          if ((monster as any)?.config?.strayAppearance) {
+            const app = (monster as any).config.strayAppearance;
+            if (app?.coatColor) applyPetCoatColor(model, app.coatColor);
+            attachPetAccessories(model, app);
+          }
           // Assenta os PÉS no chão (cada GLB tem origem própria: pés/centro/etc.). O loop de
           // animação controla a posição Y do visual via visualRestY, então compensamos aqui.
           try {
@@ -2374,6 +2382,50 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
         source: 'map',
       })).catch((e: any) => console.warn('[MapPoC] não registrou encontro (tabela monster_encounters existe?):', e));
     };
+    const pickRandomSeedLoot = (preferDropMaze = false): any | null => {
+      const seeds: any[] = [];
+      itemCatalogRef.current.forEach((it: any) => {
+        if (it.gameEffect === 'pet_feed') {
+          const d = it.storeData || {};
+          const vType = d.plantVisualType || 'plant';
+          const seedName = d.seedName || `Semente de ${it.title}`;
+          seeds.push({
+            id: it.id,
+            title: seedName,
+            imageUrl: generateSeedDesignUrl(it.title, vType, it.imageUrl),
+            type: 'ranch',
+            gameEffect: 'ranch_seed',
+            rarity: d.seedSource === 'drop_maze' ? 'rare' : 'uncommon',
+            isDropOnly: d.seedSource === 'drop_maze',
+            storeData: {
+              ...d,
+              itemType: 'ranch',
+              gameEffect: 'ranch_seed',
+              seedTargetFoodId: it.id,
+              plantVisualType: vType,
+              itemTitle: seedName,
+            },
+          });
+        } else if (it.gameEffect === 'ranch_seed') {
+          const d = it.storeData || {};
+          seeds.push({
+            id: it.id,
+            title: it.title,
+            imageUrl: it.imageUrl || generateSeedDesignUrl(it.title, d.plantVisualType || 'plant'),
+            type: 'ranch',
+            gameEffect: 'ranch_seed',
+            rarity: it.rarity || 'rare',
+            isDropOnly: d.seedSource === 'drop_maze' || d.seedSource === 'drop_only',
+            storeData: { ...d, itemType: 'ranch', gameEffect: 'ranch_seed' },
+          });
+        }
+      });
+      if (seeds.length === 0) return null;
+      const exclusive = seeds.filter(x => x.isDropOnly);
+      const pool = (preferDropMaze && exclusive.length > 0) ? exclusive : seeds;
+      return pool[Math.floor(Math.random() * pool.length)];
+    };
+
     // ROLLA os DROPS configurados do monstro quando ele morre no mapa.
     const rollMonsterDrops = (s: Slime) => {
       const drops = s.drops || [];
@@ -2393,6 +2445,15 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
         const max = Math.max(min, Number((d as any).max) || min);
         const qty = min + Math.floor(Math.random() * (max - min + 1));
         for (let i = 0; i < qty; i++) spawnLootPickup(gx, gz, 'item', item);
+      }
+      // Chance bônus de dropar uma Semente para a horta do Rancho (monstros não-animais)
+      if (!s.isAnimal && Math.random() < Math.min(0.42, 0.16 + (lvl - 1) * 0.03)) {
+        const seedDrop = pickRandomSeedLoot(Math.random() < 0.65);
+        if (seedDrop) {
+          const gx = Math.round(s.root.position.x + (COLS - 1) / 2);
+          const gz = Math.round(s.root.position.z + (ROWS - 1) / 2);
+          spawnLootPickup(gx, gz, 'item', seedDrop, 0x22c55e, true);
+        }
       }
     };
     // @ts-ignore
@@ -3634,6 +3695,56 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
       if (occupiedCell(x, z)) continue; spawnOneAnimal(x, z); critPlaced++;
     }
 
+    // ---- PETS FUGIDOS (EVENTO RARO DE RESGATE NO CENÁRIO, MANTENDO COR, ACESSÓRIOS, NOME E TREINO) ----
+    if (userData?.uid) {
+      fetchStrayRunawayPets(tenantIdProp || (userData as any)?.tenantId || null, userData.uid)
+        .then(strays => {
+          if (disposed || !strays.length) return;
+          strays.slice(0, 2).forEach(rp => {
+            const tmpl = (animalsRef.current || []).find((a: any) =>
+              (rp.animal_model_id && String(a.id) === String(rp.animal_model_id)) ||
+              (rp.species_name && String(a.name || '').toLowerCase() === String(rp.species_name).toLowerCase())
+            );
+            let sx = -1, sz = -1;
+            for (let tries = 0; tries < 250; tries++) {
+              const cx = Math.floor(rnd(1, COLS - 1)), cz = Math.floor(rnd(1, ROWS - 1));
+              if (!occupiedCell(cx, cz) && Math.hypot(cx - grid.start.x, cz - grid.start.z) >= 6) {
+                sx = cx; sz = cz; break;
+              }
+            }
+            if (sx < 0) return;
+            const pseudo = {
+              id: rp.animal_model_id || tmpl?.id,
+              name: `🐾 ${rp.name || rp.species_name || 'Pet'} (Perdido)`,
+              isAnimal: true,
+              config: {
+                ...(tmpl?.config || {}),
+                customModelUrl: tmpl?.url || '',
+                customZoom: tmpl?.scale || 1,
+                aggression: 'peaceful',
+                strayAppearance: rp.stats?.appearance || null,
+              },
+            };
+            const sp = addMonster(sx, sz, 1, undefined, pseudo);
+            sp.strayPetRecord = rp;
+            sp.hostile = false;
+            const app = rp.stats?.appearance;
+            if (sp.visual && app) {
+              if (app.coatColor) applyPetCoatColor(sp.visual, app.coatColor);
+              attachPetAccessories(sp.visual, app);
+            }
+            const ring = new THREE.Mesh(
+              new THREE.RingGeometry(0.6, 0.85, 24),
+              new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+            );
+            ring.rotation.x = -Math.PI / 2;
+            ring.position.y = 0.06;
+            sp.root.add(ring);
+          });
+        })
+        .catch(() => {});
+    }
+
     // ---- Personagem 3D REAL (skinview3d) ----
     const playerRoot = new THREE.Group();
     const playerPos = { x: grid.start.x, z: grid.start.z };
@@ -4397,6 +4508,36 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
       lootPickups.push({ x: gx, z: gz, spr, kind, data, taken: false, born: performance.now(), highlight });
       if (highlight) spawnHighlightRing(spr.position);
     };
+
+    // ---- SEMENTES RARAS ESCONDIDAS NOS CANTOS DIFÍCEIS DO LABIRINTO ----
+    {
+      const deadEnds: { x: number; z: number }[] = [];
+      for (let z = 1; z < ROWS - 1; z++) {
+        for (let x = 1; x < COLS - 1; x++) {
+          if (occupiedCell(x, z)) continue;
+          const distStart = Math.hypot(x - grid.start.x, z - grid.start.z);
+          if (distStart < 9) continue;
+          let walls = 0;
+          if (grid.wall[z]?.[x - 1]) walls++;
+          if (grid.wall[z]?.[x + 1]) walls++;
+          if (grid.wall[z - 1]?.[x]) walls++;
+          if (grid.wall[z + 1]?.[x]) walls++;
+          if (walls >= 3) deadEnds.push({ x, z });
+        }
+      }
+      if (deadEnds.length > 0) {
+        for (let i = deadEnds.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = deadEnds[i]; deadEnds[i] = deadEnds[j]; deadEnds[j] = tmp;
+        }
+        const count = Math.min(2, deadEnds.length);
+        for (let k = 0; k < count; k++) {
+          const seedItem = pickRandomSeedLoot(true);
+          if (seedItem) spawnLootPickup(deadEnds[k].x, deadEnds[k].z, 'item', seedItem, 0x22c55e, true);
+        }
+      }
+    }
+
     const collectPickup = (p: LootPickup) => {
       const world = new THREE.Vector3(wx(p.x), 0.8, wz(p.z));
       if (p.kind === 'key') {
@@ -4426,6 +4567,8 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
             itemType: d.itemType || d.type || 'other',
             itemImageUrl: p.data.imageUrl || d.itemImageUrl || d.imageUrl || '',
             gameEffect: p.data.gameEffect || d.gameEffect || 'none',
+            seedTargetFoodId: d.seedTargetFoodId || (p.data.gameEffect === 'ranch_seed' ? p.data.id : undefined),
+            plantVisualType: d.plantVisualType || undefined,
             rarity: d.rarity || p.data.rarity || 'common',
             usableInQuest: d.usableInQuest || false,
             battleSoundUrl: d.battleSoundUrl || '',
@@ -4448,7 +4591,8 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
                   .limit(10);
                 const matchingRow = (ex || []).find((r: any) => {
                   const qty = Number((r.data as any)?.quantity || 1);
-                  return qty < 99;
+                  const sameKind = ((r.data as any)?.gameEffect === 'ranch_seed') === (payload.gameEffect === 'ranch_seed');
+                  return sameKind && qty < 99;
                 });
                 if (matchingRow) {
                   const currentQty = Number((matchingRow.data as any)?.quantity || 1);
@@ -4935,6 +5079,21 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
         Math.hypot(playerPos.x - c.x, playerPos.z - c.z) <= Math.max(1.5, (0.42 * (c.scale || 1)) + 1.1)
       ));
       if (chest) { openChest(chest); return; }
+      // RESGATE DE PET PERDIDO / FUGIDO: aproxima e resgata preservando cor, acessórios, nome e treino!
+      const nearStray = slimes.find(o => o.strayPetRecord && o.hp > 0 && Math.hypot(o.root.position.x - wx(gx), o.root.position.z - wz(gz)) <= 3.2);
+      if (nearStray && nearStray.strayPetRecord && userData?.uid) {
+        const stray = nearStray.strayPetRecord;
+        nearStray.strayPetRecord = undefined;
+        rescueRunawayPet(stray, userData.uid, userData.name || 'Explorador')
+          .then(restored => {
+            removeAnimal(nearStray);
+            callbacks.current.setMsg(`🎉 Você resgatou ${restored.name || restored.species_name || 'o pet perdido'} (Treino ${restored.training || 0}% e acessórios preservados)! Ele foi enviado para o seu Rancho.`);
+          })
+          .catch(() => {
+            callbacks.current.setMsg('❌ Não foi possível resgatar o pet neste momento.');
+          });
+        return;
+      }
       // DOMESTICAÇÃO: animal domesticável por perto → tenta; animal SEGUINDO → alimenta.
       const nearTame = slimes.find(o => o.isAnimal && o.hp > 0 && !o.following && baitable(o) && Math.hypot(o.root.position.x - wx(gx), o.root.position.z - wz(gz)) <= 3);
       if (nearTame) { if (tameAttempt(nearTame)) return; }

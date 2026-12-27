@@ -1,22 +1,39 @@
 import { supabase } from './supabase';
+import type { SeasonId } from './ranchWeather';
 
 export type PlantVisualType = 'tree' | 'plant' | 'flower';
+export type SeedSourceType = 'store' | 'drop_maze';
 
 export interface CropPlotSlot {
   index: number;
   state: 'raw' | 'tilled' | 'planted';
-  /** Qualidade/fertilidade do solo preparada (0.85 .. 1.45) */
+  /** Qualidade/fertilidade do solo preparada (0.85 .. 1.75) */
   soilQuality: number;
   watered: boolean;
   wateredAt?: string;
+  /** Solo adubado com composto orgânico (fezes/restos) — aumenta crescimento e rendimento */
+  fertilized?: boolean;
   itemId?: string;
   itemTitle?: string;
   imageUrl?: string;
   plantVisualType?: PlantVisualType;
   seedName?: string;
+  allowedSeasons?: SeasonId[];
   /** Tempo base de maturação até 100% em horas reais (padrão 24h) */
   harvestTimeHours?: number;
   plantedAt?: string;
+}
+
+export interface HarvestStockEntry {
+  key: string;
+  itemId: string;
+  itemTitle: string;
+  imageUrl?: string;
+  feedHours: number;
+  storeCost?: number;
+  quantity: number;
+  avgHealth: number;
+  harvestedAt: string;
 }
 
 export interface RanchFarmState {
@@ -24,6 +41,10 @@ export interface RanchFarmState {
   foodUpdatedAt: string;
   farmingXp: number;
   slots: CropPlotSlot[];
+  harvestStock: HarvestStockEntry[];
+  poopStored: number;
+  spoiledCount: number;
+  fertilizerCount: number;
 }
 
 export interface CropProgress {
@@ -46,6 +67,7 @@ export function createDefaultSlots(): CropPlotSlot[] {
     state: 'raw',
     soilQuality: 1,
     watered: false,
+    fertilized: false,
   }));
 }
 
@@ -64,12 +86,18 @@ export function farmingSkillFromXp(xp: number): { level: number; nextLevelXp: nu
 
 /**
  * Lógica estilo RimWorld para cada pé plantado individualmente:
- * - Solo bem preparado + rega + habilidade do fazendeiro aceleram a colheita (ex: 48h -> ~34h).
+ * - Solo bem preparado + adubo + rega + habilidade do fazendeiro aceleram a colheita.
  * - A barra de vida acompanha o desenvolvimento até 100%.
  * - Em 80%+ já pode colher (rendimento proporcional e item com vida = maturityPct).
- * - Após atingir 100%, se ficar o mesmo tempo de colheita sem ser colhido, apodrece até 0% de vida e some.
+ * - Após atingir 100%, se ficar o mesmo tempo de colheita sem ser colhido, apodrece até 0% de vida e vira material orgânico.
  */
-export function computeCropProgress(slot: CropPlotSlot, farmingLevel = 1, now = Date.now()): CropProgress {
+export function computeCropProgress(
+  slot: CropPlotSlot,
+  farmingLevel = 1,
+  now = Date.now(),
+  seasonMult = 1,
+  weatherMult = 1
+): CropProgress {
   if (slot.state !== 'planted' || !slot.plantedAt) {
     return {
       maturityPct: 0,
@@ -84,16 +112,17 @@ export function computeCropProgress(slot: CropPlotSlot, farmingLevel = 1, now = 
   }
 
   const baseHours = Math.max(0.02, Number(slot.harvestTimeHours) || 24);
-  const soilMult = Math.max(0.75, Math.min(1.5, Number(slot.soilQuality) || 1));
+  const fertMult = slot.fertilized ? 1.25 : 1;
+  const soilMult = Math.max(0.75, Math.min(1.85, (Number(slot.soilQuality) || 1) * fertMult));
   const waterMult = slot.watered ? 1.2 : 0.92;
   const skillMult = 1 + Math.min(0.4, (Math.max(1, farmingLevel) - 1) * 0.03);
-  const effectiveHours = baseHours / (soilMult * waterMult * skillMult);
+  const envMult = Math.max(0.35, Math.min(1.5, seasonMult * weatherMult));
+  const effectiveHours = baseHours / (soilMult * waterMult * skillMult * envMult);
 
   const elapsedHours = Math.max(0, (now - new Date(slot.plantedAt).getTime()) / 3600000);
   const rawPct = (elapsedHours / effectiveHours) * 100;
   const maturityPct = Math.min(100, Math.max(0, rawPct));
 
-  // Janela depois de atingir 100%: durante `effectiveHours` extras fica fresco; depois decai em `effectiveHours`.
   const hoursPastFull = Math.max(0, elapsedHours - effectiveHours);
   const spoilGraceHours = effectiveHours;
   let healthPct = maturityPct;
@@ -122,7 +151,6 @@ export function computeCropProgress(slot: CropPlotSlot, farmingLevel = 1, now = 
 
 export function computeLiveFoodLevel(foodLevel: number, foodUpdatedAt: string, petsCount: number, now = Date.now()): number {
   const hrs = Math.max(0, (now - new Date(foodUpdatedAt).getTime()) / 3600000);
-  // Decai gradualmente conforme animais comem (~100% em 28h com 1 animal, mais rápido com mais)
   const ratePerHour = (100 / 28) * Math.max(0.5, Math.min(3, petsCount * 0.7 || 0.7));
   return Math.max(0, Math.min(100, (Number(foodLevel) || 0) - ratePerHour * hrs));
 }
@@ -133,6 +161,10 @@ export async function loadRanchFarmState(studentId: string): Promise<RanchFarmSt
     foodUpdatedAt: new Date().toISOString(),
     farmingXp: 0,
     slots: createDefaultSlots(),
+    harvestStock: [],
+    poopStored: 0,
+    spoiledCount: 0,
+    fertilizerCount: 0,
   };
   if (!studentId) return fallback;
   try {
@@ -155,6 +187,10 @@ export async function loadRanchFarmState(studentId: string): Promise<RanchFarmSt
       foodUpdatedAt: d.foodUpdatedAt || new Date().toISOString(),
       farmingXp: Number(d.farmingXp || 0),
       slots: loadedSlots,
+      harvestStock: Array.isArray(d.harvestStock) ? d.harvestStock : [],
+      poopStored: Number(d.poopStored || 0),
+      spoiledCount: Number(d.spoiledCount || 0),
+      fertilizerCount: Number(d.fertilizerCount || 0),
     };
   } catch {
     return fallback;
@@ -191,59 +227,264 @@ export async function saveRanchFarmState(
         });
     }
   } catch (e) {
-    console.warn('Erro ao salvar estado da horta/cocho do rancho:', e);
+    console.warn('Erro ao salvar estado da horta/estoque do rancho:', e);
   }
 }
 
-export async function harvestCropSlotToInventory(params: {
-  studentId: string;
-  tenantId: string | null;
-  slot: CropPlotSlot;
-  farmingLevel: number;
-  progress: CropProgress;
-}): Promise<{ quantity: number; health: number; error?: string }> {
-  const { studentId, tenantId, slot, farmingLevel, progress } = params;
-  if (!slot.itemId || !progress.canHarvest) {
-    return { quantity: 0, health: 0, error: 'Ainda não está pronto para colheita.' };
-  }
-
+export function computeHarvestQuantity(slot: CropPlotSlot, farmingLevel: number, progress: CropProgress): { quantity: number; health: number } {
   const health = Math.max(1, Math.min(100, Math.round(progress.healthPct)));
-  // Base: 1 unidade se >= 80%, 2 unidades se >= 95%, + bônus por solo fértil e habilidade
   let quantity = progress.isMature ? 2 : 1;
   if (progress.isMature && (slot.soilQuality >= 1.15 || farmingLevel >= 3)) quantity += 1;
   if (progress.isMature && farmingLevel >= 6 && slot.watered) quantity += 1;
+  if (slot.fertilized) quantity += progress.isMature ? 2 : 1;
   if (progress.isSpoiling && health < 60) quantity = Math.max(1, quantity - 1);
+  return { quantity, health };
+}
+
+/**
+ * Colhe o lote diretamente para o Estoque de Alimentos do Rancho (depositado pelo avatar com sua caixa!).
+ */
+export async function harvestCropSlotToStock(params: {
+  state: RanchFarmState;
+  slot: CropPlotSlot;
+  farmingLevel: number;
+  progress: CropProgress;
+}): Promise<{ nextStock: HarvestStockEntry[]; quantity: number; health: number; itemTitle: string; error?: string }> {
+  const { state, slot, farmingLevel, progress } = params;
+  if (!slot.itemId || !progress.canHarvest) {
+    return { nextStock: state.harvestStock, quantity: 0, health: 0, itemTitle: '', error: 'Ainda não está pronto para colheita.' };
+  }
+
+  const { quantity, health } = computeHarvestQuantity(slot, farmingLevel, progress);
+  let title = slot.itemTitle || 'Alimento Colhido';
+  let imageUrl = slot.imageUrl || '';
+  let feedHours = 1;
+  let storeCost = 40;
 
   try {
     const { data: storeItem } = await supabase
       .from('store_items')
-      .select('*')
+      .select('title, price, image_url, data')
       .eq('id', slot.itemId)
       .maybeSingle();
+    if (storeItem) {
+      const d = (storeItem.data || {}) as any;
+      title = storeItem.title || d.title || title;
+      imageUrl = storeItem.image_url || d.imageUrl || imageUrl;
+      feedHours = Number(d.feedHours) || 1;
+      storeCost = Number(storeItem.price ?? d.cost) || 40;
+    }
+  } catch { /* noop */ }
 
-    const itemData = storeItem?.data || {};
-    const title = storeItem?.title || itemData.title || slot.itemTitle || 'Alimento Colhido';
-    const inserts = Array.from({ length: quantity }).map(() => ({
+  const key = `${slot.itemId}`;
+  const prev = [...(state.harvestStock || [])];
+  const idx = prev.findIndex(e => e.key === key || e.itemId === slot.itemId);
+  if (idx >= 0) {
+    const cur = prev[idx];
+    const totalQty = cur.quantity + quantity;
+    const weightedHealth = Math.round((cur.avgHealth * cur.quantity + health * quantity) / Math.max(1, totalQty));
+    prev[idx] = {
+      ...cur,
+      itemTitle: title,
+      imageUrl: imageUrl || cur.imageUrl,
+      feedHours,
+      storeCost,
+      quantity: totalQty,
+      avgHealth: weightedHealth,
+      harvestedAt: new Date().toISOString(),
+    };
+  } else {
+    prev.push({
+      key,
+      itemId: slot.itemId,
+      itemTitle: title,
+      imageUrl,
+      feedHours,
+      storeCost,
+      quantity,
+      avgHealth: health,
+      harvestedAt: new Date().toISOString(),
+    });
+  }
+
+  return { nextStock: prev, quantity, health, itemTitle: title };
+}
+
+/**
+ * Transfere unidades do Estoque do Rancho para a Mochila (`user_items`).
+ */
+export async function withdrawStockToInventory(params: {
+  studentId: string;
+  tenantId: string | null;
+  entry: HarvestStockEntry;
+  qty: number;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { studentId, tenantId, entry, qty } = params;
+  if (!studentId || qty <= 0) return { ok: false, error: 'Quantidade inválida.' };
+  try {
+    const { data: storeItem } = await supabase
+      .from('store_items')
+      .select('*')
+      .eq('id', entry.itemId)
+      .maybeSingle();
+
+    const itemData = (storeItem?.data || {}) as any;
+    const title = storeItem?.title || itemData.title || entry.itemTitle;
+    const { error } = await supabase.from('user_items').insert({
       student_id: studentId,
-      item_id: slot.itemId!,
+      item_id: entry.itemId,
       equipped: false,
       tenant_id: tenantId,
       data: {
         itemTitle: title,
-        itemImageUrl: storeItem?.image_url || itemData.imageUrl || slot.imageUrl || '',
+        itemImageUrl: storeItem?.image_url || itemData.imageUrl || entry.imageUrl || '',
         itemType: storeItem?.type || itemData.type || 'ranch',
         gameEffect: itemData.gameEffect || 'pet_feed',
-        feedHours: itemData.feedHours ?? 1,
-        cropHealth: health,
-        harvestedAt: new Date().toISOString(),
+        feedHours: itemData.feedHours ?? entry.feedHours ?? 1,
+        quantity: qty,
+        cropHealth: entry.avgHealth,
+        harvestedAt: entry.harvestedAt,
+        minSalePrice: itemData.minSalePrice || 0,
+        rarity: itemData.rarity || 'common',
         equipped: false,
       },
-    }));
-
-    const { error } = await supabase.from('user_items').insert(inserts);
-    if (error) return { quantity: 0, health, error: error.message };
-    return { quantity, health };
+    });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
   } catch (e: any) {
-    return { quantity: 0, health, error: e?.message || 'Erro ao colher alimento.' };
+    return { ok: false, error: e?.message || 'Erro ao mover para mochila.' };
+  }
+}
+
+/**
+ * Anuncia unidades do Estoque diretamente no Bazar (requer Licença de Venda `bazar_sale_permit`).
+ */
+export async function listStockOnBazar(params: {
+  studentId: string;
+  tenantId: string | null;
+  userData: any;
+  entry: HarvestStockEntry;
+  qty: number;
+  price: number;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { studentId, tenantId, userData, entry, qty, price } = params;
+  if (!studentId || qty <= 0 || price <= 0) return { ok: false, error: 'Quantidade e preço inválidos.' };
+  try {
+    const { data: inv } = await supabase.from('user_items').select('*').eq('student_id', studentId);
+    const permit = (inv || []).find((r: any) => !r.data?.forSale && r.data?.gameEffect === 'bazar_sale_permit');
+    if (!permit) {
+      return { ok: false, error: 'Você precisa de uma Licença de Venda no Bazar (bazar_sale_permit) na mochila!' };
+    }
+
+    const { data: storeItem } = await supabase.from('store_items').select('*').eq('id', entry.itemId).maybeSingle();
+    const itemData = (storeItem?.data || {}) as any;
+    const minPrice = Number(itemData.minSalePrice) || 0;
+    if (minPrice > 0 && price < minPrice) {
+      return { ok: false, error: `O preço mínimo de revenda para este item no Bazar é ${minPrice} moedas.` };
+    }
+
+    const buffDays = Math.min(15, Math.max(1, Number(permit.data?.buffDurationDays) || 3));
+    const saleExpiresAt = Date.now() + buffDays * 24 * 60 * 60 * 1000;
+    const isStaff = userData?.role !== 'student' && !userData?.studentViewActive;
+
+    let sellerClassName = isStaff ? 'Staff' : '';
+    let sellerClassColor = isStaff ? '#f59e0b' : '';
+    if (!isStaff && userData?.classId) {
+      const { data: cls } = await supabase.from('classes').select('name, color').eq('id', userData.classId).maybeSingle();
+      if (cls) {
+        sellerClassName = cls.name || '';
+        sellerClassColor = cls.color || '';
+      }
+    }
+
+    const { error: insErr } = await supabase.from('user_items').insert({
+      student_id: studentId,
+      item_id: entry.itemId,
+      equipped: false,
+      tenant_id: tenantId,
+      data: {
+        itemTitle: storeItem?.title || itemData.title || entry.itemTitle,
+        itemDescription: itemData.description || 'Colhido organicamente no Rancho!',
+        itemImageUrl: storeItem?.image_url || itemData.imageUrl || entry.imageUrl || '',
+        itemType: storeItem?.type || itemData.type || 'ranch',
+        gameEffect: itemData.gameEffect || 'pet_feed',
+        feedHours: itemData.feedHours ?? entry.feedHours ?? 1,
+        quantity: qty,
+        cropHealth: entry.avgHealth,
+        minSalePrice: minPrice,
+        rarity: itemData.rarity || 'common',
+        forSale: true,
+        price,
+        preferredCurrency: 'coins',
+        sellerName: userData?.name || 'Fazendeiro',
+        sellerClassName,
+        sellerClassColor,
+        isStaffSeller: isStaff,
+        sellerRole: userData?.role || 'student',
+        saleExpiresAt,
+        saleBuffDays: buffDays,
+        equipped: false,
+      },
+    });
+    if (insErr) return { ok: false, error: insErr.message };
+
+    // Consome 1 unidade da Licença de Venda
+    const pQty = Number(permit.data?.quantity) || 1;
+    if (pQty <= 1) await supabase.from('user_items').delete().eq('id', permit.id);
+    else await supabase.from('user_items').update({ data: { ...permit.data, quantity: pQty - 1 } }).eq('id', permit.id);
+
+    try { window.dispatchEvent(new CustomEvent('bazar-badge-updated')); } catch {}
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'Erro ao anunciar no Bazar.' };
+  }
+}
+
+/**
+ * Converte fezes coletadas + alimentos estragados armazenados na Composteira em Adubo Orgânico.
+ */
+export function convertCompostToFertilizer(state: RanchFarmState): { nextState: RanchFarmState; produced: number } {
+  const rawUnits = Math.max(0, Math.floor(state.poopStored || 0)) + Math.max(0, Math.floor(state.spoiledCount || 0));
+  if (rawUnits <= 0) return { nextState: state, produced: 0 };
+  const produced = rawUnits * 2;
+  return {
+    produced,
+    nextState: {
+      ...state,
+      poopStored: 0,
+      spoiledCount: 0,
+      fertilizerCount: (state.fertilizerCount || 0) + produced,
+    },
+  };
+}
+
+/**
+ * Consome 1 unidade de semente (gameEffect = 'ranch_seed') da mochila do jogador para um alimento `foodId`.
+ */
+export async function consumeSeedFromInventory(studentId: string, foodId: string): Promise<boolean> {
+  if (!studentId || !foodId) return false;
+  try {
+    const { data: rows } = await supabase
+      .from('user_items')
+      .select('id, item_id, data')
+      .eq('student_id', studentId)
+      .eq('equipped', false);
+
+    const match = (rows || []).find((r: any) => {
+      const d = r.data || {};
+      if (d.forSale) return false;
+      if (d.gameEffect !== 'ranch_seed') return false;
+      return String(d.seedTargetFoodId || r.item_id) === String(foodId);
+    });
+    if (!match) return false;
+    const qty = Number(match.data?.quantity) || 1;
+    if (qty <= 1) {
+      await supabase.from('user_items').delete().eq('id', match.id);
+    } else {
+      await supabase.from('user_items').update({ data: { ...match.data, quantity: qty - 1 } }).eq('id', match.id);
+    }
+    return true;
+  } catch {
+    return false;
   }
 }

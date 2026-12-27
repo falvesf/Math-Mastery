@@ -190,6 +190,11 @@ export interface MonsterStatsConfig {
   followGiveUpDistance?: number;
   /** Animais (PETS): habilidades desbloqueadas por NÍVEL DE TREINAMENTO. */
   trainingHabilities?: Array<{ level: number; name: string; description?: string; effect?: string }>;
+  /** Produção na Fazenda (Rancho): item periódico (lã/leite/esterco) e produtos ao abater (pele/carne/ossos/chifre). */
+  farmProduction?: {
+    periodic?: { itemId?: string; itemTitle: string; imageUrl?: string; intervalHours: number; qty: number; isRefineMaterial?: boolean; isManure?: boolean } | null;
+    butcherDrops?: Array<{ itemId?: string; itemTitle: string; imageUrl?: string; minQty: number; maxQty: number; isRefineMaterial?: boolean }>;
+  };
   /** Velocidade de movimento (multiplicador) no mapa explorável. 1 = padrão. */
   speed?: number;
   /** Velocidade de ataque: golpes por SEGUNDO (ex.: 2 = ataca 2x/s; 0.5 = 1 golpe a cada 2s). */
@@ -315,6 +320,7 @@ export const MonsterAttributesEditor: React.FC<MonsterAttributesEditorProps> = (
     favoriteFoodIds: value.stats?.favoriteFoodIds || [],
     followGiveUpDistance: value.stats?.followGiveUpDistance,
     trainingHabilities: value.stats?.trainingHabilities,
+    farmProduction: value.stats?.farmProduction,
     speed: value.stats?.speed,
     attackSpeed: value.stats?.attackSpeed,
     canSwim: value.stats?.canSwim ?? value.canSwim,
@@ -1051,6 +1057,64 @@ export const MonsterAttributesEditor: React.FC<MonsterAttributesEditorProps> = (
                 ))}
                 <button onClick={() => updateStats({ damageEffectByLevel: [...(currentStats.damageEffectByLevel || []), { level: (currentStats.damageEffectByLevel || []).length ? Math.max((currentStats.damageEffectByLevel || []).map(x => x.level || 1).reduce((a, b) => Math.max(a, b), 0) + 1, 1) : 1, effect: 'poison' as string }] })} style={{ padding: '0.3rem 0.6rem', borderRadius: 6, background: 'rgba(16,185,129,0.15)', border: '1px dashed rgba(16,185,129,0.5)', color: '#34d399', cursor: 'pointer', fontSize: '0.75rem' }}>+ Faixa de nível</button>
                 <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', marginTop: 4 }}>Ex.: nível 1 já com veneno (animal que inflige naturalmente), nível 5 vira queimadura. Antes da 1ª faixa vale o efeito base.</div>
+              </div>
+            )}
+            {isAnimal && (
+              <div style={{ gridColumn: '1 / -1', background: 'rgba(251,191,36,0.06)', border: '1px solid rgba(251,191,36,0.28)', borderRadius: 8, padding: '0.7rem' }}>
+                <label style={{ display: 'block', marginBottom: '0.4rem', color: '#fde68a', fontSize: '0.82rem', fontWeight: 700 }}>
+                  🧶 Produção na Fazenda (Lã, Leite, Esterco, Refino, Abate)
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: 6, marginBottom: 8 }}>
+                  <input
+                    value={currentStats.farmProduction?.periodic?.itemTitle || ''}
+                    placeholder="Produto periódico (ex: Lã Macia, Leite)"
+                    onChange={e => updateStats({
+                      farmProduction: {
+                        ...(currentStats.farmProduction || {}),
+                        periodic: {
+                          ...(currentStats.farmProduction?.periodic || { intervalHours: 12, qty: 1 }),
+                          itemTitle: e.target.value,
+                        },
+                      },
+                    })}
+                    style={{ padding: '0.4rem', borderRadius: 6, background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontSize: '0.78rem' }}
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder="Horas p/ produzir"
+                    value={currentStats.farmProduction?.periodic?.intervalHours ?? 12}
+                    onChange={e => updateStats({
+                      farmProduction: {
+                        ...(currentStats.farmProduction || {}),
+                        periodic: {
+                          ...(currentStats.farmProduction?.periodic || { itemTitle: 'Esterco', qty: 1 }),
+                          intervalHours: Math.max(1, parseInt(e.target.value) || 12),
+                        },
+                      },
+                    })}
+                    style={{ padding: '0.4rem', borderRadius: 6, background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontSize: '0.78rem' }}
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder="Qtde p/ coleta"
+                    value={currentStats.farmProduction?.periodic?.qty ?? 1}
+                    onChange={e => updateStats({
+                      farmProduction: {
+                        ...(currentStats.farmProduction || {}),
+                        periodic: {
+                          ...(currentStats.farmProduction?.periodic || { itemTitle: 'Esterco', intervalHours: 12 }),
+                          qty: Math.max(1, parseInt(e.target.value) || 1),
+                        },
+                      },
+                    })}
+                    style={{ padding: '0.4rem', borderRadius: 6, background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontSize: '0.78rem' }}
+                  />
+                </div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
+                  Se deixar em branco, o jogo aplica automaticamente o produto natural da espécie (ex.: Ovelha → Lã, Vaca → Leite, Porco → Esterco/Carne/Ossos, Coelho → Pele, Rena → Chifre/Carne).
+                </div>
               </div>
             )}
           </div>

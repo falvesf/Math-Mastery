@@ -15,7 +15,7 @@ export interface BankTransaction {
 
 export interface BankInvestment {
   id: string;
-  fundId: 'tesouro_math' | 'fundo_patentes' | 'acoes_forja';
+  fundId: 'tesouro_math' | 'fundo_patentes' | 'acoes_forja' | 'agro_graos' | 'coop_pecuaria';
   fundName: string;
   principal: number;
   entryIndex: number;
@@ -105,7 +105,7 @@ export interface BankAccount {
 }
 
 export interface MarketFundSnapshot {
-  id: 'tesouro_math' | 'fundo_patentes' | 'acoes_forja';
+  id: 'tesouro_math' | 'fundo_patentes' | 'acoes_forja' | 'agro_graos' | 'coop_pecuaria';
   name: string;
   riskLabel: string;
   description: string;
@@ -478,6 +478,46 @@ export function getMarketSnapshot(nowMs = Date.now()): MarketFundSnapshot[] {
       hForja,
       '#38bdf8'
     ),
+  ];
+}
+
+/** Índices da Bolsa Agrícola sincronizados com a Estação do Ano e Clima do Tenant. */
+export function getAgroMarketSnapshot(
+  seasonId: 'autumn' | 'winter' | 'spring' | 'summer',
+  weatherCondition: 'clear' | 'drizzle' | 'rain' | 'storm' | 'drought',
+  nowMs = Date.now()
+): MarketFundSnapshot[] {
+  const bucket = Math.floor(nowMs / (10 * 60 * 1000));
+  const graosDrift =
+    (seasonId === 'spring' ? 0.012 : seasonId === 'winter' ? -0.012 : seasonId === 'summer' ? 0.007 : 0.005) +
+    (weatherCondition === 'storm' || weatherCondition === 'drought' ? -0.015 : weatherCondition === 'drizzle' ? 0.006 : 0);
+  const pecuariaDrift =
+    (seasonId === 'winter' ? 0.014 : 0.007) +
+    (weatherCondition === 'storm' ? 0.006 : 0);
+
+  const build = (seed: number, vol: number, drift: number) => {
+    const pts: number[] = [];
+    let val = 100;
+    for (let i = 11; i >= 0; i--) {
+      const r = pseudoWave(seed, bucket - i) * 2 - 1;
+      val = Math.max(55, Number((val * (1 + drift + r * vol)).toFixed(2)));
+      pts.push(val);
+    }
+    return pts;
+  };
+  const toSnap = (id: 'agro_graos' | 'coop_pecuaria', name: string, riskLabel: string, description: string, hist: number[], color: string): MarketFundSnapshot => {
+    const curr = hist[hist.length - 1];
+    const prev = hist[hist.length - 2] || curr;
+    const changePct = Number((((curr - prev) / prev) * 100).toFixed(2));
+    return {
+      id, name, riskLabel, description, currentIndex: curr, changePct,
+      trend: changePct > 0.15 ? 'up' : changePct < -0.15 ? 'down' : 'flat',
+      history: hist, color,
+    };
+  };
+  return [
+    toSnap('agro_graos', 'Fundo Safra & Sementes', 'Agro Variável', 'Oscila conforme chuvas, secas e estações produtivas.', build(6.4, 0.045, graosDrift), '#22c55e'),
+    toSnap('coop_pecuaria', 'Cooperativa Pecuária', 'Renda Agro', 'Valoriza no inverno e quando itens animais (lã, leite, couro) sobem.', build(8.9, 0.032, pecuariaDrift), '#f59e0b'),
   ];
 }
 

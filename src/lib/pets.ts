@@ -1,6 +1,15 @@
 import { supabase } from './supabase';
 import type { PetAppearance } from './petCustomization';
 
+export interface PetBazarListing {
+  forSale: boolean;
+  price: number;
+  sellerId: string;
+  sellerName: string;
+  tenantId?: string | null;
+  listedAt: string;
+}
+
 export interface PetStats {
   hp?: number;
   attack?: number;
@@ -13,6 +22,9 @@ export interface PetStats {
   hygiene?: number;
   bladder?: number;
   relPoints?: number;
+  lastProducedAt?: string;
+  lastBredAt?: string;
+  bazarListing?: PetBazarListing | null;
   appearance?: PetAppearance;
 }
 
@@ -60,6 +72,8 @@ export const RELATIONSHIP_LEVELS: Record<number, {
   /** Bloqueio (horas) ao ficar irritado/triste [min, max]. */
   blockHours?: [number, number];
 }> = {
+  [-1]: { name: 'Traumatizado', barHours: 10, waitHours: 4, onStarve: 'flee', onInteraction: 'flee' },
+  0: { name: 'Magoado / Desconfiado', barHours: 10, waitHours: 6, onStarve: 'flee', onInteraction: 'flee' },
   1: { name: 'Selvagem', barHours: 12, waitHours: 12, onStarve: 'flee', onInteraction: 'flee' },
   2: { name: 'Doméstico', barHours: 15, waitHours: 12, onStarve: 'flee', onInteraction: 'flee' },
   3: { name: 'Companheiro', barHours: 18, waitHours: 15, onStarve: 'die', onInteraction: 'angry', blockHours: [3, 6] },
@@ -68,7 +82,8 @@ export const RELATIONSHIP_LEVELS: Record<number, {
 };
 
 export function relationshipName(level: number): string {
-  return RELATIONSHIP_LEVELS[Math.max(1, Math.min(5, level))]?.name || 'Selvagem';
+  const k = Math.max(-1, Math.min(5, Math.round(level)));
+  return RELATIONSHIP_LEVELS[k]?.name || (k <= 0 ? 'Magoado' : 'Selvagem');
 }
 
 const clamp = (v: number, a = 0, b = 100) => Math.max(a, Math.min(b, v));
@@ -98,7 +113,7 @@ export interface PetComputed {
  * Se o pet estiver EQUIPADO (em batalha/ativo), as barras NÃO caem.
  */
 export function computePet(pet: Pet, now = Date.now()): PetComputed {
-  const lvl = RELATIONSHIP_LEVELS[Math.max(1, Math.min(5, pet.relationship))];
+  const lvl = RELATIONSHIP_LEVELS[Math.max(-1, Math.min(5, pet.relationship))] || RELATIONSHIP_LEVELS[1];
   if (pet.equipped || pet.state === 'dead' || pet.state === 'ran_away') {
     return {
       hunger: pet.hunger, thirst: pet.thirst, interaction: pet.interaction,
@@ -112,11 +127,14 @@ export function computePet(pet: Pet, now = Date.now()): PetComputed {
   const hungry = h.value <= 0.01, thirsty = t.value <= 0.01, lonely = i.value <= 0.01;
 
   let suggested: PetComputed['suggested'] = 'none';
+  // Relacionamento muito baixo ou negativo -> grande propensão a fugir!
+  if (pet.relationship <= -1) suggested = 'flee';
+  else if (pet.relationship <= 0 && (hungry || thirsty || lonely)) suggested = 'flee';
   // Fome/Sede zeradas além da janela de espera → foge ou morre.
-  if (hungry && h.hoursAtZero >= lvl.waitHours) suggested = lvl.onStarve;
+  else if (hungry && h.hoursAtZero >= lvl.waitHours) suggested = lvl.onStarve;
   else if (thirsty && t.hoursAtZero >= lvl.waitHours) suggested = lvl.onStarve;
   // Interação zerada → foge/irritado/triste.
-  else if (lonely && i.hoursAtZero >= 0 && i.hoursAtZero >= 0) suggested = lvl.onInteraction === 'flee' ? 'flee' : (lvl.onInteraction === 'angry' ? 'angry' : 'sad');
+  else if (lonely && i.hoursAtZero >= 0) suggested = lvl.onInteraction === 'flee' ? 'flee' : (lvl.onInteraction === 'angry' ? 'angry' : 'sad');
 
   return { hunger: h.value, thirst: t.value, interaction: i.value, hungerZeroH: h.hoursAtZero, thirstZeroH: t.hoursAtZero, interactionZeroH: i.hoursAtZero, hungry, thirsty, lonely, suggested };
 }
@@ -164,17 +182,170 @@ export function feedPet(pet: Pet, feedHours: number, now = Date.now(), isFavorit
   return { ...pet, hunger: clamp(c.hunger + add), relationship, stats, hunger_updated_at: iso, state: 'ranch' };
 }
 
-/** Promove pontos de relacionamento por cuidado/socialização/carinho. */
+/** Promove ou reduz pontos de relacionamento por cuidado/socialização/insistência/negligência. */
 export function addPetRelationshipPoints(pet: Pet, points = 1): Pet {
   const stats: PetStats = { ...(pet.stats || {}) };
   let relationship = pet.relationship;
   let pts = (stats.relPoints || 0) + points;
-  if (pts >= 4 && relationship < 5) {
+  while (pts >= 4 && relationship < 5) {
     relationship = Math.min(5, relationship + 1);
-    pts = 0;
+    pts -= 4;
   }
+  while (pts < 0 && relationship > -1) {
+    relationship = Math.max(-1, relationship - 1);
+    pts += 4;
+  }
+  if (relationship >= 5) pts = Math.max(0, Math.min(3, pts));
+  if (relationship <= -1) pts = Math.max(-4, pts);
   stats.relPoints = pts;
   return { ...pet, relationship, stats };
+}
+
+/**
+ * Busca pets que fugiram (`state = 'ran_away'`) no tenant para evento raro de resgate em cenários.
+ * Aparece em baixa probabilidade tanto para o dono original (~7%) quanto para outros jogadores (~3.5%).
+ */
+export async function fetchStrayRunawayPets(tenantId: string | null | undefined, viewerId: string): Promise<Pet[]> {
+  try {
+    let q = supabase.from('pets').select('*').eq('state', 'ran_away').limit(25);
+    if (tenantId) q = q.eq('tenant_id', tenantId);
+    const { data } = await q;
+    const rows = (data as Pet[]) || [];
+    return rows.filter(p => {
+      const isOwner = String(p.student_id) === String(viewerId);
+      // Baixa probabilidade de encontrar o pet fugido ao entrar no cenário
+      return Math.random() < (isOwner ? 0.08 : 0.035);
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Resgata um pet fugido em um cenário, devolvendo-o ao Rancho do jogador que o resgatou
+ * mantendo seu nível de treinamento, XP, cor de pelagem, nome e acessórios equipados.
+ */
+export async function rescueRunawayPet(pet: Pet, rescuerId: string, rescuerName: string): Promise<Pet> {
+  const nowIso = new Date().toISOString();
+  const prevOwner = pet.student_id;
+  const restored: Pet = withHistory(
+    {
+      ...pet,
+      student_id: rescuerId,
+      state: 'ranch',
+      equipped: false,
+      relationship: Math.max(1, pet.relationship || 1),
+      hunger: Math.max(35, pet.hunger || 35),
+      thirst: Math.max(35, pet.thirst || 35),
+      interaction: Math.max(40, pet.interaction || 40),
+      hunger_updated_at: nowIso,
+      thirst_updated_at: nowIso,
+      interaction_updated_at: nowIso,
+      stats: { ...(pet.stats || {}), relPoints: 0 },
+    },
+    'achievement',
+    prevOwner === rescuerId
+      ? `Foi reencontrado e resgatado nos cenários pelo seu dono (${rescuerName})!`
+      : `Foi encontrado perdido nos cenários e resgatado por ${rescuerName}!`
+  );
+  const { error } = await supabase.from('pets').update({
+    student_id: restored.student_id,
+    state: restored.state,
+    equipped: false,
+    relationship: restored.relationship,
+    hunger: restored.hunger,
+    thirst: restored.thirst,
+    interaction: restored.interaction,
+    hunger_updated_at: restored.hunger_updated_at,
+    thirst_updated_at: restored.thirst_updated_at,
+    interaction_updated_at: restored.interaction_updated_at,
+    stats: restored.stats,
+    history: restored.history,
+  }).eq('id', pet.id);
+  if (error) throw error;
+  return restored;
+}
+
+/** Anuncia um pet vivo no Bazar preservando nome, cor, acessórios e treinamento. */
+export async function listPetOnBazar(pet: Pet, price: number, sellerName: string, tenantId?: string | null): Promise<Pet> {
+  const next: Pet = withHistory(
+    {
+      ...pet,
+      equipped: false,
+      state: 'ranch',
+      stats: {
+        ...(pet.stats || {}),
+        bazarListing: {
+          forSale: true,
+          price: Math.max(1, Math.round(price)),
+          sellerId: pet.student_id,
+          sellerName,
+          tenantId: tenantId || pet.tenant_id || null,
+          listedAt: new Date().toISOString(),
+        },
+      },
+    },
+    'record',
+    `Anunciado no Bazar de Animais por ${Math.round(price)} moedas.`
+  );
+  await savePet(next);
+  return next;
+}
+
+/** Remove o anúncio do pet do Bazar, devolvendo-o ao Rancho do vendedor. */
+export async function unlistPetFromBazar(pet: Pet): Promise<Pet> {
+  const nextStats = { ...(pet.stats || {}) };
+  delete nextStats.bazarListing;
+  const next: Pet = { ...pet, stats: nextStats };
+  await savePet(next);
+  return next;
+}
+
+/** Lista pets à venda no Bazar (filtrando por tenant quando informado). */
+export async function fetchBazarPets(tenantId?: string | null): Promise<Pet[]> {
+  try {
+    let q = supabase.from('pets').select('*').eq('state', 'ranch').eq('equipped', false).eq('stats->bazarListing->>forSale', 'true');
+    if (tenantId) q = q.eq('tenant_id', tenantId);
+    const { data } = await q;
+    return ((data as Pet[]) || []).filter(p => p.stats?.bazarListing?.forSale);
+  } catch {
+    return [];
+  }
+}
+
+/** Compra um pet no Bazar: transfere propriedade preservando nome, cor, acessórios, nível e treino. */
+export async function buyBazarPet(pet: Pet, buyerId: string, buyerName: string): Promise<Pet> {
+  const nowIso = new Date().toISOString();
+  const nextStats = { ...(pet.stats || {}) };
+  delete nextStats.bazarListing;
+  const transferred = withHistory(
+    {
+      ...pet,
+      student_id: buyerId,
+      state: 'ranch' as const,
+      equipped: false,
+      relationship: Math.max(1, pet.relationship || 1),
+      hunger_updated_at: nowIso,
+      thirst_updated_at: nowIso,
+      interaction_updated_at: nowIso,
+      stats: nextStats,
+    },
+    'achievement',
+    `Adquirido no Bazar por ${buyerName} (treinamento e acessórios preservados)!`
+  );
+  const { error } = await supabase.from('pets').update({
+    student_id: transferred.student_id,
+    state: 'ranch',
+    equipped: false,
+    relationship: transferred.relationship,
+    hunger_updated_at: transferred.hunger_updated_at,
+    thirst_updated_at: transferred.thirst_updated_at,
+    interaction_updated_at: transferred.interaction_updated_at,
+    stats: transferred.stats,
+    history: transferred.history,
+  }).eq('id', pet.id);
+  if (error) throw error;
+  return transferred;
 }
 
 /** Verifica se algum pet no rancho está passando fome e envia aviso dos vizinhos na Caixa de Correio (máx 1x a cada 12h). */

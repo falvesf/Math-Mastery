@@ -8,7 +8,9 @@ import { applyTextureAnisotropy } from '../lib/studioEnv';
 import { generateMinecraftSkinUrl } from '../lib/SkinGenerator';
 import { applyPetCoatColor, attachPetAccessories, type PetAppearance } from '../lib/petCustomization';
 import { getRanchSession, saveRanchSession } from '../lib/ranchSession';
-import { computeCropProgress, type CropPlotSlot } from '../lib/ranchCrops';
+import { computeCropProgress, type CropPlotSlot, type PlantVisualType } from '../lib/ranchCrops';
+import { buildSeedPouchMesh } from '../lib/seedDesigner';
+import type { SeasonId, WeatherCondition } from '../lib/ranchWeather';
 import { getSafeUrl } from '../lib/utils';
 
 export interface RanchPetView {
@@ -17,6 +19,7 @@ export interface RanchPetView {
   modelUrl?: string;
   skinUrl?: string;
   slim?: boolean;
+  faceOffset?: number;
   state: 'ranch' | 'equipped' | 'ran_away' | 'dead';
   angry?: boolean;
   sad?: boolean;
@@ -32,11 +35,12 @@ export interface RanchPetView {
 }
 
 export type RanchCareCommand =
-  | { id: string; kind: 'feed'; petId: string; foodTitle: string; foodImageUrl?: string; feedHours: number; isFavorite?: boolean; userItemId: string }
+  | { id: string; kind: 'feed'; petId: string; foodTitle: string; foodImageUrl?: string; feedHours: number; isFavorite?: boolean; userItemId: string; fromStock?: boolean }
   | { id: string; kind: 'water'; petId: string }
   | { id: string; kind: 'interact'; petId: string }
   | { id: string; kind: 'bath'; petId: string }
-  | { id: string; kind: 'farm'; slotIndex: number; farmAction: 'till' | 'plant' | 'water' | 'harvest'; seedTitle?: string; seedImageUrl?: string };
+  | { id: string; kind: 'refuse'; petId: string; reason: string; dropsRel?: boolean }
+  | { id: string; kind: 'farm'; slotIndex: number; farmAction: 'till' | 'plant' | 'water' | 'fertilize' | 'harvest'; seedTitle?: string; seedImageUrl?: string; plantVisualType?: PlantVisualType };
 
 interface Ranch3DProps {
   pets: RanchPetView[];
@@ -45,12 +49,24 @@ interface Ranch3DProps {
   hasFood?: boolean;
   hasWater?: boolean;
   hasHay?: boolean;
+  penLevel?: number; // 0 = sem cercado (só casa/gramado), 1 = pequeno, 2 = médio, 3+ = grande
+  hasBath?: boolean;
+  hasHorta?: boolean;
+  hortaSlotsCount?: number; // 0, 4, 8, 12
+  hasStock?: boolean;
+  hasCompost?: boolean;
+  hasBreeding?: boolean;
+  seasonId?: SeasonId;
+  weatherCondition?: WeatherCondition;
   playerAvatarConfig?: any;
   workOutfit?: boolean;
   visitorName?: string | null;
   sessionOwnerId?: string | null;
   cropSlots?: CropPlotSlot[];
   farmingLevel?: number;
+  harvestStockCount?: number;
+  compostCount?: number;
+  fertilizerCount?: number;
   cameraFocus?: 'ranch' | 'crops' | 'overview';
   careCommand?: RanchCareCommand | null;
   onSelectPet?: (id: string) => void;
@@ -61,6 +77,7 @@ interface Ranch3DProps {
   onPetSocialTick?: (petId: string, deltaInteraction: number) => void;
   onPetPoop?: (petId: string) => void;
   onPetClean?: () => void;
+  onCompostDeposit?: (kind: 'poop' | 'spoiled', qty: number) => void;
   onPetMentored?: (mentorId: string, pupilId: string) => void;
   onCareStep?: (petId: string, stat: 'hunger' | 'thirst' | 'interaction' | 'hygiene', delta: number) => void;
   onCareComplete?: (cmd: RanchCareCommand) => void;
@@ -131,35 +148,31 @@ function drawBubbleCanvas(text: string, kind: 'thought' | 'speech' = 'thought'):
   return { tex, w: c.width, h: c.height };
 }
 
-function drawBadgeCanvas(label: string, accentColor: string): THREE.CanvasTexture {
+function drawBadgeCanvas(label: string, accentColor: string): { tex: THREE.CanvasTexture; w: number; h: number } {
   const c = document.createElement('canvas');
-  c.width = 160;
-  c.height = 46;
+  const ctx0 = c.getContext('2d')!;
+  ctx0.font = 'bold 21px "Segoe UI Emoji", "Segoe UI", sans-serif';
+  const tw = Math.ceil(ctx0.measureText(label).width);
+  const w = Math.max(150, tw + 40);
+  const h = 46;
+  c.width = w;
+  c.height = h;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
   ctx.strokeStyle = accentColor;
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.roundRect(4, 4, 152, 38, 12);
+  ctx.roundRect(4, 4, w - 8, h - 8, 12);
   ctx.fill();
   ctx.stroke();
   ctx.font = 'bold 21px "Segoe UI Emoji", "Segoe UI", sans-serif';
   ctx.fillStyle = '#f8fafc';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, 80, 24);
+  ctx.fillText(label, w / 2, h / 2 + 1);
   const tex = new THREE.CanvasTexture(c);
   try { (tex as any).colorSpace = (THREE as any).SRGBColorSpace; } catch { /* noop */ }
-  return tex;
-}
-
-function cropSlotWorldPos(index: number): { x: number; z: number } {
-  const col = index % 3;
-  const row = Math.floor(index / 3);
-  return {
-    x: -11.6 + col * 1.9,
-    z: -3.1 + row * 2.05,
-  };
+  return { tex, w, h };
 }
 
 /**
@@ -173,12 +186,24 @@ export default function Ranch3D({
   hasFood = true,
   hasWater = true,
   hasHay = true,
+  penLevel = 0,
+  hasBath = false,
+  hasHorta = false,
+  hortaSlotsCount = 0,
+  hasStock = false,
+  hasCompost = false,
+  hasBreeding = false,
+  seasonId = 'summer',
+  weatherCondition = 'clear',
   playerAvatarConfig,
   workOutfit = true,
   visitorName = null,
   sessionOwnerId = null,
   cropSlots = [],
   farmingLevel = 1,
+  harvestStockCount = 0,
+  compostCount = 0,
+  fertilizerCount = 0,
   cameraFocus = 'ranch',
   careCommand = null,
   onSelectPet,
@@ -189,6 +214,7 @@ export default function Ranch3D({
   onPetSocialTick,
   onPetPoop,
   onPetClean,
+  onCompostDeposit,
   onPetMentored,
   onCareStep,
   onCareComplete,
@@ -210,6 +236,20 @@ export default function Ranch3D({
   cropSlotsRef.current = cropSlots;
   const farmingLevelRef = useRef(farmingLevel);
   farmingLevelRef.current = farmingLevel;
+  const cropDirtyRef = useRef(true);
+  useEffect(() => {
+    cropDirtyRef.current = true;
+  }, [cropSlots, farmingLevel]);
+  const harvestStockCountRef = useRef(harvestStockCount);
+  harvestStockCountRef.current = harvestStockCount;
+  const compostCountRef = useRef(compostCount);
+  compostCountRef.current = compostCount;
+  const fertilizerCountRef = useRef(fertilizerCount);
+  fertilizerCountRef.current = fertilizerCount;
+  const seasonIdRef = useRef(seasonId);
+  seasonIdRef.current = seasonId;
+  const weatherCondRef = useRef(weatherCondition);
+  weatherCondRef.current = weatherCondition;
   const cameraFocusRef = useRef(cameraFocus);
   cameraFocusRef.current = cameraFocus;
   const workOutfitGroupRef = useRef<{ hat: THREE.Group; apron: THREE.Mesh; fork: THREE.Group } | null>(null);
@@ -222,6 +262,7 @@ export default function Ranch3D({
   const onPetSocialTickRef = useRef(onPetSocialTick); onPetSocialTickRef.current = onPetSocialTick;
   const onPetPoopRef = useRef(onPetPoop); onPetPoopRef.current = onPetPoop;
   const onPetCleanRef = useRef(onPetClean); onPetCleanRef.current = onPetClean;
+  const onCompostDepositRef = useRef(onCompostDeposit); onCompostDepositRef.current = onCompostDeposit;
   const onPetMentoredRef = useRef(onPetMentored); onPetMentoredRef.current = onPetMentored;
   const onCareStepRef = useRef(onCareStep); onCareStepRef.current = onCareStep;
   const onCareCompleteRef = useRef(onCareComplete); onCareCompleteRef.current = onCareComplete;
@@ -258,9 +299,17 @@ export default function Ranch3D({
     const width = Math.max(240, mount.clientWidth || 640);
     const initH = Math.max(220, mount.clientHeight || (typeof height === 'number' ? height : 340));
 
+    const isWetWeather = weatherCondition === 'drizzle' || weatherCondition === 'rain' || weatherCondition === 'storm';
+    const skyColor =
+      weatherCondition === 'storm' ? 0x334155
+      : weatherCondition === 'rain' || weatherCondition === 'drizzle' ? 0x64748b
+      : weatherCondition === 'drought' ? 0xf59e0b
+      : seasonId === 'winter' ? 0xcbd5e1
+      : seasonId === 'autumn' ? 0xfcd34d
+      : 0x87ceeb;
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x87ceeb);
-    scene.fog = new THREE.Fog(0x87ceeb, 30, 72);
+    scene.background = new THREE.Color(skyColor);
+    scene.fog = new THREE.Fog(skyColor, 26, 70);
 
     const camera = new THREE.PerspectiveCamera(42, width / initH, 0.1, 130);
     const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -274,9 +323,12 @@ export default function Ranch3D({
     renderer.domElement.style.display = 'block';
     mount.appendChild(renderer.domElement);
 
-    // Iluminação quente de fazenda ensolarada
-    scene.add(new THREE.HemisphereLight(0xfef9c3, 0x3b6b28, 0.85));
-    const sun = new THREE.DirectionalLight(0xfff5d6, 1.35);
+    // Iluminação adaptada à estação do ano e ao clima
+    const hemiSky = seasonId === 'winter' ? 0xe2e8f0 : seasonId === 'autumn' ? 0xfde68a : 0xfef9c3;
+    const hemiGround = seasonId === 'winter' ? 0x64748b : seasonId === 'autumn' ? 0x854d0e : 0x3b6b28;
+    scene.add(new THREE.HemisphereLight(hemiSky, hemiGround, isWetWeather ? 0.65 : 0.88));
+    const sunColor = seasonId === 'autumn' ? 0xfdba74 : seasonId === 'winter' ? 0xe0f2fe : weatherCondition === 'drought' ? 0xfef08a : 0xfff5d6;
+    const sun = new THREE.DirectionalLight(sunColor, weatherCondition === 'storm' ? 0.75 : weatherCondition === 'rain' ? 0.9 : 1.35);
     sun.position.set(10, 18, 12);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 1024;
@@ -288,6 +340,9 @@ export default function Ranch3D({
     sun.shadow.camera.top = 18;
     sun.shadow.camera.bottom = -18;
     scene.add(sun);
+
+    const flashLight = new THREE.AmbientLight(0xe0f2fe, 0);
+    scene.add(flashLight);
 
     // Texturas procedurais estilo pixel art
     const makePixelTex = (draw: (ctx: CanvasRenderingContext2D, s: number) => void, rep = 1, s = 16) => {
@@ -304,10 +359,14 @@ export default function Ranch3D({
       return tex;
     };
 
+    const grassPalette =
+      seasonId === 'winter' ? ['#8fa89b', '#9cb4a6', '#7e998c', '#adc2b5']
+      : seasonId === 'autumn' ? ['#6e8f2a', '#7c9a30', '#8b8324', '#638028']
+      : weatherCondition === 'drought' ? ['#7c8a2c', '#8b9130', '#6d7c24', '#9a9b39']
+      : ['#4c9a2a', '#55a630', '#448d24', '#63b339'];
     const grassTex = makePixelTex((ctx, s) => {
-      const greens = ['#4c9a2a', '#55a630', '#448d24', '#63b339'];
       for (let y = 0; y < s; y += 2) for (let x = 0; x < s; x += 2) {
-        ctx.fillStyle = greens[Math.floor(Math.random() * greens.length)];
+        ctx.fillStyle = grassPalette[Math.floor(Math.random() * grassPalette.length)];
         ctx.fillRect(x, y, 2, 2);
       }
     }, 18);
@@ -339,7 +398,7 @@ export default function Ranch3D({
       }
     }, 3);
 
-    // Chão verde amplo + terra batida do cercado
+    // Chão verde amplo
     const outerGrass = new THREE.Mesh(
       new THREE.PlaneGeometry(70, 70),
       new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.95 })
@@ -349,67 +408,87 @@ export default function Ranch3D({
     outerGrass.receiveShadow = true;
     scene.add(outerGrass);
 
-    const penFloor = new THREE.Mesh(
-      new THREE.BoxGeometry(13.4, 0.06, 13.4),
-      new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 0.95 })
-    );
-    penFloor.position.y = -0.01;
-    penFloor.receiveShadow = true;
-    scene.add(penFloor);
+    // Flores da Primavera no gramado ao redor
+    if (seasonId === 'spring') {
+      const flColors = [0xf472b6, 0xfacc15, 0xa855f7, 0xffffff];
+      for (let i = 0; i < 26; i++) {
+        const fx = (Math.sin(i * 12.7) * 14);
+        const fz = (Math.cos(i * 9.3) * 14);
+        if (Math.abs(fx) < 7 && Math.abs(fz) < 7) continue;
+        const fl = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, 0.14, 0.18),
+          new THREE.MeshStandardMaterial({ color: flColors[i % flColors.length] })
+        );
+        fl.position.set(fx, 0.06, fz);
+        scene.add(fl);
+      }
+    }
 
-    // Cerca de madeira (deixa abertura/portão na lateral esquerda x=-6.7 para o avatar sair até a horta)
+    // CERCADO PROGRESSIVO (Nv.0 = sem cercado, só a casa! Nv.1 = 3.9, Nv.2 = 5.3, Nv.3+ = 6.7)
+    const hasPen = penLevel > 0;
+    const half = !hasPen ? 5.2 : penLevel === 1 ? 3.9 : penLevel === 2 ? 5.3 : 6.7;
+    const penScale = hasPen ? half / 6.7 : 0.78;
     const postMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0x8b5a2b, roughness: 0.85 });
     const postCapMat = new THREE.MeshStandardMaterial({ color: 0x5c3a1a, roughness: 0.9 });
     const railMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xa06b38, roughness: 0.85 });
-    const half = 6.7;
-    const postCoords: [number, number][] = [];
-    for (let i = -3; i <= 3; i++) {
-      const v = (i / 3) * half;
-      postCoords.push([v, -half], [v, half]);
-      if (i !== -3 && i !== 3) {
-        postCoords.push([half, v]);
-        // Lado esquerdo deixa vão livre entre z=-1.2 e z=1.2 como portão para a horta!
-        if (Math.abs(v) > 1.2) postCoords.push([-half, v]);
-      }
-    }
-    postCoords.forEach(([px, pz]) => {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.15, 0.24), postMat);
-      p.position.set(px, 0.57, pz);
-      p.castShadow = true; p.receiveShadow = true;
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.28), postCapMat);
-      cap.position.set(px, 1.16, pz);
-      scene.add(p, cap);
-    });
-    const addFenceRails = (x: number, z: number, len: number, horizontal: boolean) => {
-      [0.42, 0.86].forEach(ry => {
-        const rail = new THREE.Mesh(
-          new THREE.BoxGeometry(horizontal ? len : 0.1, 0.12, horizontal ? 0.1 : len),
-          railMat
-        );
-        rail.position.set(x, ry, z);
-        rail.castShadow = true;
-        scene.add(rail);
-      });
-    };
-    addFenceRails(0, -half, half * 2, true);
-    addFenceRails(0, half, half * 2, true);
-    addFenceRails(half, 0, half * 2, false);
-    // Lateral esquerda dividida pelo portão
-    addFenceRails(-half, -4.45, 4.5, false);
-    addFenceRails(-half, 4.45, 4.5, false);
-    // Postes do portão aberto para a horta
-    [-2.0, 2.0].forEach(gz => {
-      const gp = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.35, 0.28), postCapMat);
-      gp.position.set(-half, 0.67, gz);
-      gp.castShadow = true;
-      scene.add(gp);
-    });
 
-    // Celeiro ao fundo
+    if (hasPen) {
+      const penFloor = new THREE.Mesh(
+        new THREE.BoxGeometry(half * 2, 0.06, half * 2),
+        new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 0.95 })
+      );
+      penFloor.position.y = -0.01;
+      penFloor.receiveShadow = true;
+      scene.add(penFloor);
+
+      const postCoords: [number, number][] = [];
+      for (let i = -3; i <= 3; i++) {
+        const v = (i / 3) * half;
+        postCoords.push([v, -half], [v, half]);
+        if (i !== -3 && i !== 3) {
+          postCoords.push([half, v]);
+          if (Math.abs(v) > 1.25) postCoords.push([-half, v]);
+        }
+      }
+      postCoords.forEach(([px, pz]) => {
+        const p = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.15, 0.24), postMat);
+        p.position.set(px, 0.57, pz);
+        p.castShadow = true; p.receiveShadow = true;
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.28), postCapMat);
+        cap.position.set(px, 1.16, pz);
+        scene.add(p, cap);
+      });
+      const addFenceRails = (x: number, z: number, len: number, horizontal: boolean) => {
+        if (len <= 0.1) return;
+        [0.42, 0.86].forEach(ry => {
+          const rail = new THREE.Mesh(
+            new THREE.BoxGeometry(horizontal ? len : 0.1, 0.12, horizontal ? 0.1 : len),
+            railMat
+          );
+          rail.position.set(x, ry, z);
+          rail.castShadow = true;
+          scene.add(rail);
+        });
+      };
+      addFenceRails(0, -half, half * 2, true);
+      addFenceRails(0, half, half * 2, true);
+      addFenceRails(half, 0, half * 2, false);
+      const sideSegLen = Math.max(0.4, half - 1.35);
+      addFenceRails(-half, -(1.35 + sideSegLen / 2), sideSegLen, false);
+      addFenceRails(-half, 1.35 + sideSegLen / 2, sideSegLen, false);
+      [-1.35, 1.35].forEach(gz => {
+        const gp = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.35, 0.28), postCapMat);
+        gp.position.set(-half, 0.67, gz);
+        gp.castShadow = true;
+        scene.add(gp);
+      });
+    }
+
+    // Celeiro / Casa ao fundo (sempre visível desde o início!)
     const barn = new THREE.Group();
     const barnBody = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 2.8), new THREE.MeshStandardMaterial({ color: 0xb93829, roughness: 0.85 }));
     barnBody.position.y = 1.3; barnBody.castShadow = true; barnBody.receiveShadow = true;
-    const barnRoof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.7, 4), new THREE.MeshStandardMaterial({ color: 0x5a3419, roughness: 0.9 }));
+    const barnRoof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.7, 4), new THREE.MeshStandardMaterial({ color: seasonId === 'winter' ? 0xdbeafe : 0x5a3419, roughness: 0.9 }));
     barnRoof.position.y = 3.45; barnRoof.rotation.y = Math.PI / 4; barnRoof.castShadow = true;
     const barnDoor = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.85, 0.12), new THREE.MeshStandardMaterial({ color: 0x4b2b12 }));
     barnDoor.position.set(0, 0.95, 1.41);
@@ -417,12 +496,13 @@ export default function Ranch3D({
     cross1.position.set(0, 1.0, 1.42); cross1.rotation.z = 0.55;
     const cross2 = cross1.clone(); cross2.rotation.z = -0.55;
     barn.add(barnBody, barnRoof, barnDoor, cross1, cross2);
-    barn.position.set(0, 0, -9.2);
+    barn.position.set(0, 0, -Math.max(6.8, half + 2.4));
     scene.add(barn);
 
-    // Árvores e flores ao redor (evitando a área da horta em x=-13..-7)
+    // Árvores ao redor (cores mudam conforme a estação do ano)
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f7d32, roughness: 0.85 });
+    const leafHex = seasonId === 'autumn' ? 0xd97706 : seasonId === 'winter' ? 0x94a3b8 : seasonId === 'spring' ? 0x4ade80 : 0x2f7d32;
+    const leafMat = new THREE.MeshStandardMaterial({ color: leafHex, roughness: 0.85 });
     [[-14.5, -9], [10.5, -9.2], [11.5, 6.5], [-14.2, 8.5], [4.5, 11.2]].forEach(([tx, tz]) => {
       const tg = new THREE.Group();
       const tr = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.2, 0.6), trunkMat);
@@ -435,6 +515,13 @@ export default function Ranch3D({
       tg.position.set(tx, 0, tz);
       scene.add(tg);
     });
+
+    // Posições proporcionais dentro do cercado conforme penScale
+    const foodPos = { x: -3.2 * penScale, z: -4.4 * penScale };
+    const waterPos = { x: 3.1 * penScale, z: -4.4 * penScale };
+    const hayPos = { x: 4.0 * penScale, z: 3.9 * penScale };
+    const bathPos = { x: -4.0 * penScale, z: 3.7 * penScale };
+    const breedPos = { x: 0, z: 4.3 * penScale };
 
     // COCHO DE COMIDA com nível visual da ração + placa flutuante de %
     let foodMound: THREE.Mesh | null = null;
@@ -461,15 +548,16 @@ export default function Ranch3D({
       );
       foodMound.position.y = 0.44;
       foodTrough.add(baseP, wallF, wallB, wallL, wallR, foodMound);
-      foodTrough.position.set(-3.4, 0, -4.8);
-      foodTrough.rotation.y = 0.18;
+      foodTrough.position.set(foodPos.x, 0, foodPos.z);
+      foodTrough.rotation.y = 0.12;
       scene.add(foodTrough);
 
       const fPct = Math.round(foodLevelRef.current);
       lastFoodBadgePct = fPct;
-      foodBadge = new THREE.Sprite(new THREE.SpriteMaterial({ map: drawBadgeCanvas(`🍽️ ${fPct}%`, '#f59e0b'), transparent: true, depthTest: false }));
-      foodBadge.scale.set(1.5, 0.43, 1);
-      foodBadge.position.set(-3.4, 1.35, -4.8);
+      const fb = drawBadgeCanvas(`🍽️ ${fPct}%`, '#f59e0b');
+      foodBadge = new THREE.Sprite(new THREE.SpriteMaterial({ map: fb.tex, transparent: true, depthTest: false }));
+      foodBadge.scale.set((fb.w / fb.h) * 0.43, 0.43, 1);
+      foodBadge.position.set(foodPos.x, 1.35, foodPos.z);
       foodBadge.renderOrder = 25;
       scene.add(foodBadge);
     }
@@ -479,23 +567,23 @@ export default function Ranch3D({
       const hayGroup = new THREE.Group();
       const hayMat = new THREE.MeshStandardMaterial({ map: hayTex, color: 0xf0cc4b, roughness: 0.95 });
       const twineMat = new THREE.MeshStandardMaterial({ color: 0x8c5321, roughness: 0.9 });
-      const bedding = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.65, 0.08, 14), hayMat);
+      const bedding = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.55, 0.08, 14), hayMat);
       bedding.position.y = 0.04; bedding.receiveShadow = true;
       hayGroup.add(bedding);
       const addBale = (bx: number, by: number, bz: number, ry = 0) => {
         const bg = new THREE.Group();
-        const bale = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.56, 0.68), hayMat);
+        const bale = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.52, 0.62), hayMat);
         bale.castShadow = true; bale.receiveShadow = true;
-        const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.58, 0.7), twineMat); t1.position.x = -0.32;
-        const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.58, 0.7), twineMat); t2.position.x = 0.32;
+        const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.54, 0.64), twineMat); t1.position.x = -0.28;
+        const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.54, 0.64), twineMat); t2.position.x = 0.28;
         bg.add(bale, t1, t2);
         bg.position.set(bx, by, bz); bg.rotation.y = ry;
         hayGroup.add(bg);
       };
-      addBale(-0.35, 0.32, 0.25, 0.15);
-      addBale(0.65, 0.32, -0.2, -0.4);
-      addBale(0.05, 0.88, 0.08, 0.55);
-      hayGroup.position.set(4.2, 0, 4.1);
+      addBale(-0.32, 0.3, 0.22, 0.15);
+      addBale(0.6, 0.3, -0.18, -0.4);
+      addBale(0.05, 0.82, 0.08, 0.55);
+      hayGroup.position.set(hayPos.x, 0, hayPos.z);
       scene.add(hayGroup);
     }
 
@@ -506,20 +594,20 @@ export default function Ranch3D({
     if (hasWater) {
       const waterGroup = new THREE.Group();
       const basinMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0x868e96, roughness: 0.8 });
-      const baseW = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 1.15), basinMat);
+      const baseW = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 1.1), basinMat);
       baseW.position.y = 0.07; baseW.castShadow = true; baseW.receiveShadow = true;
-      const wF = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.44, 0.12), basinMat); wF.position.set(0, 0.34, 0.515); wF.castShadow = true;
-      const wB = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.44, 0.12), basinMat); wB.position.set(0, 0.34, -0.515); wB.castShadow = true;
-      const wL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.44, 0.92), basinMat); wL.position.set(-1.04, 0.34, 0); wL.castShadow = true;
-      const wR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.44, 0.92), basinMat); wR.position.set(1.04, 0.34, 0); wR.castShadow = true;
-      const pumpPost = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.05, 0.2), postCapMat); pumpPost.position.set(-1.28, 0.525, 0); pumpPost.castShadow = true;
-      const spout = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.1, 0.1), basinMat); spout.position.set(-1.06, 0.82, 0);
+      const wF = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.44, 0.12), basinMat); wF.position.set(0, 0.34, 0.49); wF.castShadow = true;
+      const wB = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.44, 0.12), basinMat); wB.position.set(0, 0.34, -0.49); wB.castShadow = true;
+      const wL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.44, 0.88), basinMat); wL.position.set(-0.99, 0.34, 0); wL.castShadow = true;
+      const wR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.44, 0.88), basinMat); wR.position.set(0.99, 0.34, 0); wR.castShadow = true;
+      const pumpPost = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.05, 0.2), postCapMat); pumpPost.position.set(-1.22, 0.525, 0); pumpPost.castShadow = true;
+      const spout = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.1, 0.1), basinMat); spout.position.set(-1.0, 0.82, 0);
       waterGroup.add(baseW, wF, wB, wL, wR, pumpPost, spout);
 
       const wl = Math.max(0, Math.min(100, waterLevel)) / 100;
       const hgt = Math.max(0.04, 0.36 * wl);
       waterMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(1.94, hgt, 0.88),
+        new THREE.BoxGeometry(1.86, hgt, 0.84),
         new THREE.MeshStandardMaterial({
           color: 0x38bdf8,
           transparent: true,
@@ -532,55 +620,248 @@ export default function Ranch3D({
       );
       waterMesh.position.set(0, 0.14 + hgt / 2, 0);
       waterGroup.add(waterMesh);
-      waterGroup.position.set(3.2, 0, -4.8);
-      waterGroup.rotation.y = -0.15;
+      waterGroup.position.set(waterPos.x, 0, waterPos.z);
+      waterGroup.rotation.y = -0.12;
       scene.add(waterGroup);
 
       const wPct = Math.round(waterLevelRef.current);
       lastWaterBadgePct = wPct;
-      waterBadge = new THREE.Sprite(new THREE.SpriteMaterial({ map: drawBadgeCanvas(`💧 ${wPct}%`, '#38bdf8'), transparent: true, depthTest: false }));
-      waterBadge.scale.set(1.5, 0.43, 1);
-      waterBadge.position.set(3.2, 1.35, -4.8);
+      const wb = drawBadgeCanvas(`💧 ${wPct}%`, '#38bdf8');
+      waterBadge = new THREE.Sprite(new THREE.SpriteMaterial({ map: wb.tex, transparent: true, depthTest: false }));
+      waterBadge.scale.set((wb.w / wb.h) * 0.43, 0.43, 1);
+      waterBadge.position.set(waterPos.x, 1.35, waterPos.z);
       waterBadge.renderOrder = 25;
       scene.add(waterBadge);
     }
 
-    // ESTAÇÃO DE BANHO (área de pedra + suporte de mangueira + balde de espuma) em [-4.2, 0, 3.8]
-    const bathPos = { x: -4.2, z: 3.8 };
-    {
+    // ESTAÇÃO DE BANHO (só aparece quando adquirida!)
+    if (hasBath) {
       const bathGroup = new THREE.Group();
       const pad = new THREE.Mesh(
-        new THREE.BoxGeometry(2.5, 0.07, 2.3),
+        new THREE.BoxGeometry(2.3, 0.07, 2.1),
         new THREE.MeshStandardMaterial({ map: stoneTex, color: 0x94a3b8, roughness: 0.65 })
       );
       pad.position.y = 0.035; pad.receiveShadow = true;
       const drain = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.08, 12), new THREE.MeshStandardMaterial({ color: 0x334155 }));
       drain.position.y = 0.04;
       const hosePost = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.45, 0.18), postCapMat);
-      hosePost.position.set(-1.05, 0.72, -0.85); hosePost.castShadow = true;
+      hosePost.position.set(-0.95, 0.72, -0.78); hosePost.castShadow = true;
       const hoseCoil = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.055, 8, 18), new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.5 }));
-      hoseCoil.position.set(-0.92, 0.85, -0.85); hoseCoil.rotation.y = Math.PI / 2;
+      hoseCoil.position.set(-0.82, 0.85, -0.78); hoseCoil.rotation.y = Math.PI / 2;
       const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.17, 0.34, 10), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }));
-      bucket.position.set(-0.9, 0.18, 0.75); bucket.castShadow = true;
+      bucket.position.set(-0.85, 0.18, 0.72); bucket.castShadow = true;
       const foamTop = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 10), new THREE.MeshStandardMaterial({ color: 0xf8fafc }));
-      foamTop.position.set(-0.9, 0.35, 0.75);
+      foamTop.position.set(-0.85, 0.35, 0.72);
       bathGroup.add(pad, drain, hosePost, hoseCoil, bucket, foamTop);
       bathGroup.position.set(bathPos.x, 0, bathPos.z);
       scene.add(bathGroup);
 
-      const bathLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: drawBadgeCanvas('🛁 Banho', '#22d3ee'), transparent: true, depthTest: false }));
-      bathLabel.scale.set(1.4, 0.4, 1);
+      const bl = drawBadgeCanvas('🛁 Banho', '#22d3ee');
+      const bathLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: bl.tex, transparent: true, depthTest: false }));
+      bathLabel.scale.set((bl.w / bl.h) * 0.4, 0.4, 1);
       bathLabel.position.set(bathPos.x, 1.65, bathPos.z);
       bathLabel.renderOrder = 25;
       scene.add(bathLabel);
     }
 
-    // HORTA EXTERNA (fora do cercado na grama verde à esquerda: 12 lotes individuais estilo RimWorld!)
-    const farmSign = new THREE.Sprite(new THREE.SpriteMaterial({ map: drawBadgeCanvas('🌱 Horta / Colheita', '#22c55e'), transparent: true, depthTest: false }));
-    farmSign.scale.set(2.1, 0.55, 1);
-    farmSign.position.set(-9.7, 1.85, -4.6);
-    farmSign.renderOrder = 25;
-    scene.add(farmSign);
+    // MATERNIDADE / NINHO DE REPRODUÇÃO (só aparece quando adquirida!)
+    if (hasBreeding) {
+      const bg = new THREE.Group();
+      const nest = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.25, 0.18, 12), new THREE.MeshStandardMaterial({ map: hayTex, color: 0xfde047, roughness: 0.9 }));
+      nest.position.y = 0.09;
+      bg.add(nest);
+      bg.position.set(breedPos.x, 0, breedPos.z);
+      scene.add(bg);
+      const nb = drawBadgeCanvas('💕 Maternidade', '#ec4899');
+      const ns = new THREE.Sprite(new THREE.SpriteMaterial({ map: nb.tex, transparent: true, depthTest: false }));
+      ns.scale.set((nb.w / nb.h) * 0.38, 0.38, 1);
+      ns.position.set(breedPos.x, 1.2, breedPos.z);
+      ns.renderOrder = 25;
+      scene.add(ns);
+    }
+
+    // ESTOQUE DE COLHEITA (só aparece se adquirido!)
+    const stockPos = { x: -half - 1.55, z: -5.6 };
+    const stockCrates: THREE.Mesh[] = [];
+    let stockBadge: THREE.Sprite | null = null;
+    let lastStockBadge = -1;
+    if (hasStock) {
+      const sg = new THREE.Group();
+      const rackBase = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.18, 1.4), new THREE.MeshStandardMaterial({ map: woodTex, color: 0x7c4a21, roughness: 0.9 }));
+      rackBase.position.y = 0.09; rackBase.receiveShadow = true; rackBase.castShadow = true;
+      const post1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.35, 0.14), postCapMat); post1.position.set(-0.9, 0.68, -0.58);
+      const post2 = post1.clone(); post2.position.set(0.9, 0.68, -0.58);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.1, 1.5), new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.85 }));
+      roof.position.set(0, 1.36, -0.05); roof.rotation.x = 0.12; roof.castShadow = true;
+      sg.add(rackBase, post1, post2, roof);
+      const crateMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xc28a49, roughness: 0.85 });
+      const crateCoords: [number, number, number][] = [
+        [-0.54, 0.36, 0.18], [0, 0.36, 0.18], [0.54, 0.36, 0.18],
+        [-0.28, 0.72, -0.15], [0.28, 0.72, -0.15], [0, 1.04, -0.15],
+      ];
+      crateCoords.forEach(([cx, cy, cz]) => {
+        const cm = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.32, 0.42), crateMat);
+        cm.position.set(cx, cy, cz); cm.castShadow = true; cm.visible = false;
+        sg.add(cm);
+        stockCrates.push(cm);
+      });
+      sg.position.set(stockPos.x, 0, stockPos.z);
+      scene.add(sg);
+
+      const sb = drawBadgeCanvas(`📦 Estoque: ${harvestStockCountRef.current}`, '#f59e0b');
+      lastStockBadge = harvestStockCountRef.current;
+      stockBadge = new THREE.Sprite(new THREE.SpriteMaterial({ map: sb.tex, transparent: true, depthTest: false }));
+      stockBadge.scale.set((sb.w / sb.h) * 0.42, 0.42, 1);
+      stockBadge.position.set(stockPos.x, 1.88, stockPos.z);
+      stockBadge.renderOrder = 25;
+      scene.add(stockBadge);
+    }
+
+    // COMPOSTEIRA DE ADUBO (só aparece se adquirida!)
+    const compostPos = { x: -half - 4.75, z: -5.6 };
+    let compostMound: THREE.Mesh | null = null;
+    let compostBadge: THREE.Sprite | null = null;
+    let lastCompostSig = '';
+    if (hasCompost) {
+      const cg = new THREE.Group();
+      const binMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0x6b4423, roughness: 0.9 });
+      const bFloor = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.1, 1.3), binMat); bFloor.position.y = 0.05;
+      const w1 = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.62, 0.12), binMat); w1.position.set(0, 0.34, 0.59);
+      const w2 = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.62, 0.12), binMat); w2.position.set(0, 0.34, -0.59);
+      const w3 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.62, 1.06), binMat); w3.position.set(-0.79, 0.34, 0);
+      const w4 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.62, 1.06), binMat); w4.position.set(0.79, 0.34, 0);
+      compostMound = new THREE.Mesh(
+        new THREE.BoxGeometry(1.42, 0.38, 1.02),
+        new THREE.MeshStandardMaterial({ color: 0x3b2313, roughness: 0.95 })
+      );
+      compostMound.position.y = 0.28;
+      cg.add(bFloor, w1, w2, w3, w4, compostMound);
+      cg.position.set(compostPos.x, 0, compostPos.z);
+      scene.add(cg);
+
+      const csig = `${compostCountRef.current}|${fertilizerCountRef.current}`;
+      lastCompostSig = csig;
+      const cb = drawBadgeCanvas(`♻️ Composto: ${compostCountRef.current} | Adubo: ${fertilizerCountRef.current}`, '#84cc16');
+      compostBadge = new THREE.Sprite(new THREE.SpriteMaterial({ map: cb.tex, transparent: true, depthTest: false }));
+      compostBadge.scale.set((cb.w / cb.h) * 0.4, 0.4, 1);
+      compostBadge.position.set(compostPos.x, 1.5, compostPos.z);
+      compostBadge.renderOrder = 25;
+      scene.add(compostBadge);
+    }
+
+    // HORTA EXTERNA (só aparece se adquirida! Lotes progressivos: 4, 8 ou 12)
+    const activeHortaCount = hasHorta ? Math.max(4, Math.min(12, hortaSlotsCount || 4)) : 0;
+    const hortaCenterX = -half - 3.1;
+    const slotWorld = (idx: number) => {
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      return {
+        x: hortaCenterX - 1.9 + col * 1.9,
+        z: -3.1 + row * 2.05,
+      };
+    };
+    if (hasHorta) {
+      const fs = drawBadgeCanvas('🌱 Horta / Colheita', '#22c55e');
+      const farmSign = new THREE.Sprite(new THREE.SpriteMaterial({ map: fs.tex, transparent: true, depthTest: false }));
+      farmSign.scale.set((fs.w / fs.h) * 0.45, 0.45, 1);
+      farmSign.position.set(hortaCenterX, 1.85, -4.4);
+      farmSign.renderOrder = 25;
+      scene.add(farmSign);
+
+      const farmBorderMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+      [
+        [hortaCenterX - 3.1, 0, 0.15, 8.8],
+        [hortaCenterX, -4.4, 6.4, 0.15],
+        [hortaCenterX, 4.4, 6.4, 0.15],
+      ].forEach(([bx, bz, bw, bd]) => {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.22, bd), farmBorderMat);
+        b.position.set(bx, 0.11, bz);
+        scene.add(b);
+      });
+    }
+
+    // Obstáculos com FÍSICA SÓLIDA (apenas estruturas realmente instaladas!)
+    const STATIC_OBSTACLES: { x: number; z: number; rx: number; rz: number; tag: string }[] = [
+      ...(hasFood ? [{ x: foodPos.x, z: foodPos.z, rx: 1.12, rz: 0.6, tag: 'food' }] : []),
+      ...(hasWater ? [{ x: waterPos.x, z: waterPos.z, rx: 1.18, rz: 0.64, tag: 'water' }] : []),
+      ...(hasHay ? [{ x: hayPos.x, z: hayPos.z, rx: 1.25, rz: 1.15, tag: 'hay' }] : []),
+      ...(hasBath ? [
+        { x: bathPos.x - 0.92, z: bathPos.z - 0.72, rx: 0.36, rz: 0.36, tag: 'bath_post' },
+        { x: bathPos.x - 0.85, z: bathPos.z + 0.72, rx: 0.32, rz: 0.32, tag: 'bath_post' },
+      ] : []),
+      ...(hasStock ? [{ x: stockPos.x, z: stockPos.z, rx: 1.1, rz: 0.78, tag: 'stock' }] : []),
+      ...(hasCompost ? [{ x: compostPos.x, z: compostPos.z, rx: 0.95, rz: 0.72, tag: 'compost' }] : []),
+    ];
+
+    const penLimit = half - 0.75;
+    const resolveStaticCollision = (x: number, z: number, radius: number, allowOutsidePen: boolean, ignoreTag?: string): { x: number; z: number } => {
+      let nx = x;
+      let nz = z;
+      for (const ob of STATIC_OBSTACLES) {
+        if (ob.tag === ignoreTag) continue;
+        const dx = nx - ob.x;
+        const dz = nz - ob.z;
+        const minX = ob.rx + radius;
+        const minZ = ob.rz + radius;
+        if (Math.abs(dx) < minX && Math.abs(dz) < minZ) {
+          const penX = minX - Math.abs(dx);
+          const penZ = minZ - Math.abs(dz);
+          if (penX < penZ) nx += (dx >= 0 ? penX : -penX);
+          else nz += (dz >= 0 ? penZ : -penZ);
+        }
+      }
+      if (!hasPen) {
+        // Sem cercado: mantém dentro da área visível perto da casa
+        nx = Math.max(-7.5, Math.min(7.5, nx));
+        nz = Math.max(-5.5, Math.min(6.5, nz));
+        return { x: nx, z: nz };
+      }
+      if (!allowOutsidePen) {
+        nx = Math.max(-penLimit, Math.min(penLimit, nx));
+        nz = Math.max(-penLimit, Math.min(penLimit, nz));
+      } else {
+        nx = Math.max(hortaCenterX - 3.6, Math.min(penLimit, nx));
+        if (nx > -half) nz = Math.max(-penLimit, Math.min(penLimit, nz));
+        else nz = Math.max(-6.9, Math.min(5.2, nz));
+      }
+      return { x: nx, z: nz };
+    };
+
+    const FOOD_SLOTS: { x: number; z: number }[] = [
+      { x: foodPos.x - 0.78, z: foodPos.z + 1.05 },
+      { x: foodPos.x - 0.25, z: foodPos.z + 1.05 },
+      { x: foodPos.x + 0.28, z: foodPos.z + 1.05 },
+      { x: foodPos.x + 0.8, z: foodPos.z + 1.05 },
+    ];
+    const WATER_SLOTS: { x: number; z: number }[] = [
+      { x: waterPos.x - 0.78, z: waterPos.z + 1.1 },
+      { x: waterPos.x - 0.25, z: waterPos.z + 1.1 },
+      { x: waterPos.x + 0.28, z: waterPos.z + 1.1 },
+      { x: waterPos.x + 0.8, z: waterPos.z + 1.1 },
+    ];
+
+    // Partículas de clima (gotas de chuva / tempestade / folhas de outono / flocos de inverno)
+    const weatherParticles: { mesh: THREE.Mesh; vx: number; vy: number; vz: number }[] = [];
+    const weatherParticleCount = isWetWeather ? (weatherCondition === 'storm' ? 90 : weatherCondition === 'rain' ? 65 : 32) : (seasonId === 'autumn' || seasonId === 'winter' ? 28 : 0);
+    for (let i = 0; i < weatherParticleCount; i++) {
+      const mat = isWetWeather
+        ? new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.7 })
+        : seasonId === 'autumn'
+          ? new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xf59e0b : 0xea580c })
+          : new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.85 });
+      const geo = isWetWeather
+        ? new THREE.BoxGeometry(0.03, weatherCondition === 'storm' ? 0.55 : 0.38, 0.03)
+        : new THREE.BoxGeometry(0.11, 0.04, 0.11);
+      const pm = new THREE.Mesh(geo, mat);
+      pm.position.set((Math.random() - 0.5) * 26, 2 + Math.random() * 11, (Math.random() - 0.5) * 22);
+      scene.add(pm);
+      weatherParticles.push({
+        mesh: pm,
+        vx: weatherCondition === 'storm' ? -2.2 : isWetWeather ? -0.4 : 0.45,
+        vy: weatherCondition === 'storm' ? -18 : isWetWeather ? -12 : -1.4,
+        vz: isWetWeather ? 0.2 : 0.35,
+      });
+    }
 
     // Base cercadinha baixa decorativa da área de plantio
     const farmBorderMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
@@ -607,21 +888,30 @@ export default function Ranch3D({
       return tx;
     };
 
-    const drawCropBarTex = (pct: number, health: number, canHarvest: boolean, spoiling: boolean): THREE.CanvasTexture => {
+    const drawCropBarTex = (pct: number, health: number, canHarvest: boolean, spoiling: boolean, fertilized?: boolean): THREE.CanvasTexture => {
       const c = document.createElement('canvas');
-      c.width = 128; c.height = 36;
+      c.width = 148; c.height = 38;
       const ctx = c.getContext('2d')!;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-      ctx.beginPath(); ctx.roundRect(2, 2, 124, 32, 8); ctx.fill();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.beginPath(); ctx.roundRect(2, 2, 144, 34, 8); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.16)';
-      ctx.fillRect(10, 20, 108, 8);
+      ctx.fillRect(10, 22, 128, 8);
       const fillRatio = Math.max(0, Math.min(1, (spoiling ? health : pct) / 100));
       ctx.fillStyle = spoiling ? '#ef4444' : canHarvest ? '#facc15' : '#4ade80';
-      ctx.fillRect(10, 20, Math.round(108 * fillRatio), 8);
+      ctx.fillRect(10, 22, Math.round(128 * fillRatio), 8);
       ctx.font = 'bold 13px sans-serif';
       ctx.fillStyle = spoiling ? '#fca5a5' : canHarvest ? '#fde047' : '#e2e8f0';
       ctx.textAlign = 'center';
-      ctx.fillText(spoiling ? `Estragando ${Math.round(health)}%` : canHarvest ? `Colher! ${Math.round(pct)}%` : `${Math.round(pct)}%`, 64, 14);
+      const prefix = fertilized ? '♻️ ' : '';
+      ctx.fillText(
+        spoiling
+          ? `${prefix}Estragando ${Math.round(health)}%`
+          : canHarvest
+            ? `${prefix}Colher! ${Math.round(pct)}%`
+            : `${prefix}${Math.round(pct)}%`,
+        74,
+        15
+      );
       const tx = new THREE.CanvasTexture(c);
       try { (tx as any).colorSpace = (THREE as any).SRGBColorSpace; } catch {}
       return tx;
@@ -636,8 +926,8 @@ export default function Ranch3D({
       lastSig: string;
     }
     const cropTiles: CropTileActor[] = [];
-    for (let i = 0; i < 12; i++) {
-      const wp = cropSlotWorldPos(i);
+    for (let i = 0; i < activeHortaCount; i++) {
+      const wp = slotWorld(i);
       const g = new THREE.Group();
       g.position.set(wp.x, 0, wp.z);
       const soilMesh = new THREE.Mesh(
@@ -670,20 +960,20 @@ export default function Ranch3D({
         const slot = slots[tile.index];
         if (!slot) continue;
         const prog = slot.state === 'planted' ? computeCropProgress(slot, fLvl, nowMs) : null;
-        const mBucket = prog ? Math.round(prog.maturityPct / 5) * 5 : 0;
-        const hBucket = prog ? Math.round(prog.healthPct / 5) * 5 : 0;
-        const sig = `${slot.state}|${slot.watered ? 1 : 0}|${slot.itemId || ''}|${slot.plantVisualType || 'plant'}|${mBucket}|${hBucket}|${prog?.isSpoiling ? 1 : 0}|${prog?.canHarvest ? 1 : 0}`;
+        const mExact = prog ? Math.round(prog.maturityPct) : 0;
+        const hExact = prog ? Math.round(prog.healthPct) : 0;
+        const sig = `${slot.state}|${slot.watered ? 1 : 0}|${slot.fertilized ? 1 : 0}|${slot.itemId || ''}|${slot.plantVisualType || 'plant'}|${mExact}|${hExact}|${prog?.isSpoiling ? 1 : 0}|${prog?.canHarvest ? 1 : 0}`;
         if (sig === tile.lastSig) continue;
         tile.lastSig = sig;
 
-        // Solo visual: bruto (grama), arado (marrom claro), regado (terra úmida escura)
+        // Solo visual: bruto (grama), arado (marrom claro), regado/adubado (terra rica escura)
         const sMat = tile.soilMesh.material as THREE.MeshStandardMaterial;
         if (slot.state === 'raw') {
           sMat.color.setHex(0x55a630);
           tile.soilMesh.scale.y = 0.6;
         } else {
           tile.soilMesh.scale.y = 1;
-          sMat.color.setHex(slot.watered ? 0x3e2715 : 0x6f4726);
+          sMat.color.setHex(slot.fertilized ? (slot.watered ? 0x26150a : 0x3b2212) : (slot.watered ? 0x452a16 : 0x6f4726));
         }
 
         // Reconstrói visual da planta
@@ -692,9 +982,8 @@ export default function Ranch3D({
         }
 
         if (slot.state === 'tilled') {
-          // Sulcos da terra arado
           for (let r = -1; r <= 1; r++) {
-            const ridge = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.06, 0.16), new THREE.MeshStandardMaterial({ color: slot.watered ? 0x2c1a0c : 0x56361c }));
+            const ridge = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.06, 0.16), new THREE.MeshStandardMaterial({ color: slot.fertilized ? 0x1e1107 : slot.watered ? 0x2c1a0c : 0x56361c }));
             ridge.position.set(0, 0.07, r * 0.44);
             tile.plantGroup.add(ridge);
           }
@@ -723,7 +1012,6 @@ export default function Ranch3D({
             leaves.position.y = 0.2 * sc;
             tile.plantGroup.add(stem, leaves);
           } else {
-            // 'plant'
             const sc = 0.3 + matFrac * 0.85;
             [[-0.22, -0.18], [0.2, 0.18], [-0.15, 0.22], [0.22, -0.16]].forEach(([px, pz]) => {
               const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.12 * sc, 0.55 * sc, 0.12 * sc), fMat);
@@ -732,7 +1020,6 @@ export default function Ranch3D({
             });
           }
 
-          // Ícone do próprio alimento crescendo de pequenino/verde até o tamanho/cor original!
           const iconTex = slot.imageUrl ? getCropIconTex(slot.imageUrl) : null;
           if (iconTex) {
             const fruitColor = isSpoiling ? 0x92400e : isRipe ? 0xffffff : 0x86efac;
@@ -753,7 +1040,7 @@ export default function Ranch3D({
           tile.barSprite.visible = true;
           tile.barSprite.position.y = vType === 'tree' ? 1.65 : 1.15;
           (tile.barSprite.material as THREE.SpriteMaterial).map?.dispose();
-          (tile.barSprite.material as THREE.SpriteMaterial).map = drawCropBarTex(prog.maturityPct, prog.healthPct, prog.canHarvest, prog.isSpoiling);
+          (tile.barSprite.material as THREE.SpriteMaterial).map = drawCropBarTex(prog.maturityPct, prog.healthPct, prog.canHarvest, prog.isSpoiling, slot.fertilized);
           (tile.barSprite.material as THREE.SpriteMaterial).needsUpdate = true;
         } else {
           tile.barSprite.visible = false;
@@ -829,7 +1116,10 @@ export default function Ranch3D({
     }
     const petGroups: PetActor[] = [];
     const loader = new GLTFLoader();
-    const placeAt = () => ({ x: (Math.random() - 0.5) * 9.8, z: (Math.random() - 0.5) * 9.8 });
+    const placeAt = () => ({
+      x: (Math.random() - 0.5) * Math.max(4, penLimit * 1.65),
+      z: (Math.random() - 0.5) * Math.max(4, penLimit * 1.65),
+    });
 
     const makeBubbleSprite = () => {
       const mat = new THREE.SpriteMaterial({ transparent: true, depthTest: false });
@@ -848,6 +1138,9 @@ export default function Ranch3D({
           const gltf: any = await loader.loadAsync(p.modelUrl);
           if (disposed) return;
           const m = gltf.scene;
+          const faceRot = p.faceOffset || 0;
+          m.rotation.y = faceRot;
+          m.updateMatrixWorld(true);
           const box = new THREE.Box3().setFromObject(m);
           const sz = new THREE.Vector3(); box.getSize(sz);
           const ctr = new THREE.Vector3(); box.getCenter(ctr);
@@ -894,14 +1187,17 @@ export default function Ranch3D({
     let disposed = false;
     (async () => {
       const totalPets = petsRef.current.length;
-      for (const p of petsRef.current) {
+      for (let pIdx = 0; pIdx < totalPets; pIdx++) {
+        const p = petsRef.current[pIdx];
         if (disposed) return;
         const g = new THREE.Group(); const base = new THREE.Group();
         const savedP = savedSession?.pets?.[p.id];
         const hVal = p.hunger ?? 100;
         const tVal = p.thirst ?? 100;
+        const dSlot = WATER_SLOTS[pIdx % WATER_SLOTS.length];
+        const fSlot = FOOD_SLOTS[pIdx % FOOD_SLOTS.length];
         let initMode: PetMode = 'graze';
-        let pos = placeAt();
+        let pos = resolveStaticCollision(placeAt().x, placeAt().z, 0.55, false);
         let initTarget = placeAt();
         let initTimer = 2.0 + Math.random() * 2.5;
         let initYaw = Math.random() * Math.PI * 2;
@@ -909,32 +1205,32 @@ export default function Ranch3D({
         if (savedP) {
           initMode = (savedP.mode as PetMode) || 'graze';
           if (initMode === 'care_hold') initMode = 'graze';
-          pos = { x: savedP.x, z: savedP.z };
+          pos = resolveStaticCollision(savedP.x, savedP.z, 0.55, false);
           initTarget = { x: savedP.tx, z: savedP.tz };
           initTimer = Math.max(0.4, savedP.modeTimer);
           initYaw = savedP.yaw;
           if (tVal < 20 && hasWater && waterLevelRef.current > 4 && initMode !== 'drink') {
             initMode = 'drink';
-            initTarget = { x: 3.1 + (Math.random() - 0.5) * 0.6, z: -3.65 };
+            initTarget = { ...dSlot };
             initTimer = 4.5;
           } else if (hVal < 20 && hasFood && foodLevelRef.current > 4 && initMode !== 'eat') {
             initMode = 'eat';
-            initTarget = { x: -3.3 + (Math.random() - 0.5) * 0.6, z: -3.65 };
+            initTarget = { ...fSlot };
             initTimer = 4.5;
           }
         } else {
           const roll = Math.random();
           if (tVal < 75 && hasWater && waterLevelRef.current > 5 && roll < 0.7) {
             initMode = 'drink';
-            initTarget = { x: 3.1 + (Math.random() - 0.5) * 0.6, z: -3.65 };
-            pos = Math.random() < 0.5 ? { ...initTarget } : placeAt();
+            initTarget = { ...dSlot };
+            pos = Math.random() < 0.5 ? { ...initTarget } : resolveStaticCollision(placeAt().x, placeAt().z, 0.55, false);
           } else if (hVal < 75 && hasFood && foodLevelRef.current > 5 && roll < 0.7) {
             initMode = 'eat';
-            initTarget = { x: -3.3 + (Math.random() - 0.5) * 0.6, z: -3.65 };
-            pos = Math.random() < 0.5 ? { ...initTarget } : placeAt();
+            initTarget = { ...fSlot };
+            pos = Math.random() < 0.5 ? { ...initTarget } : resolveStaticCollision(placeAt().x, placeAt().z, 0.55, false);
           } else if (hasHay && roll < 0.28) {
             initMode = 'sleep';
-            initTarget = { x: 4.1 + (Math.random() - 0.5) * 0.9, z: 4.0 + (Math.random() - 0.5) * 0.9 };
+            initTarget = { x: 2.75 + (pIdx % 2) * 0.7, z: 3.6 + Math.floor(pIdx / 2) * 0.7 };
             pos = { ...initTarget };
           } else if (totalPets >= 2 && roll < 0.52) {
             initMode = p.angry ? 'fight' : 'play';
@@ -975,7 +1271,7 @@ export default function Ranch3D({
     })();
 
     // Avatar do jogador no rancho
-    type FarmerMode = 'stroll' | 'pet_interact' | 'feed' | 'fork' | 'clean_poop' | 'care_script';
+    type FarmerMode = 'stroll' | 'pet_interact' | 'feed' | 'fork' | 'clean_poop' | 'carry_poop_compost' | 'care_script';
     let hayMessy = savedSession?.hayMessy ?? false;
     const poopList: { x: number; z: number; mesh: THREE.Group }[] = [];
     const spawnPoop = (x: number, z: number) => {
@@ -1031,7 +1327,7 @@ export default function Ranch3D({
     // Estado da cena interativa em andamento
     let activeCare: {
       cmd: RanchCareCommand;
-      phase: 'approaching' | 'offering' | 'biting' | 'leading' | 'drinking' | 'interacting' | 'bathing' | 'farming';
+      phase: 'approaching' | 'offering' | 'biting' | 'leading' | 'drinking' | 'interacting' | 'bathing' | 'refusing' | 'farming' | 'fetching_compost' | 'carrying_to_stock';
       elapsed: number;
       tickAcc: number;
       bitesDone: number;
@@ -1230,7 +1526,7 @@ export default function Ranch3D({
       }
 
       if (pg.energy < 35 && hasHay) {
-        pg.mode = 'sleep'; pg.tx = 4.1 + (Math.random() - 0.5) * 0.9; pg.tz = 4.0 + (Math.random() - 0.5) * 0.9; pg.speed = 2.4; pg.modeTimer = 6.0 + Math.random() * 2.5;
+        pg.mode = 'sleep'; pg.tx = 2.75 + (selfIdx % 2) * 0.65; pg.tz = 3.55 + Math.floor(selfIdx / 2) * 0.65; pg.speed = 2.4; pg.modeTimer = 6.0 + Math.random() * 2.5;
         hayMessy = true; return;
       }
 
@@ -1238,10 +1534,12 @@ export default function Ranch3D({
       const hungerChance = pg.hunger < 20 ? 1.0 : pg.hunger < 50 ? 0.68 : pg.hunger < 80 ? 0.35 : 0;
 
       if (thirstChance > 0 && hasWater && curWL > 4 && (pg.thirst <= pg.hunger || hungerChance === 0) && Math.random() < thirstChance) {
-        pg.mode = 'drink'; pg.tx = 3.1 + (Math.random() - 0.5) * 0.7; pg.tz = -3.65; pg.speed = pg.thirst < 20 ? 3.8 : 2.8; pg.modeTimer = 5 + Math.random() * 2; return;
+        const slot = WATER_SLOTS[selfIdx % WATER_SLOTS.length];
+        pg.mode = 'drink'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = pg.thirst < 20 ? 3.8 : 2.8; pg.modeTimer = 5 + Math.random() * 2; return;
       }
       if (hungerChance > 0 && hasFood && curFL > 4 && Math.random() < hungerChance) {
-        pg.mode = 'eat'; pg.tx = -3.3 + (Math.random() - 0.5) * 0.7; pg.tz = -3.65; pg.speed = pg.hunger < 20 ? 3.8 : 2.8; pg.modeTimer = 5 + Math.random() * 2; return;
+        const slot = FOOD_SLOTS[selfIdx % FOOD_SLOTS.length];
+        pg.mode = 'eat'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = pg.hunger < 20 ? 3.8 : 2.8; pg.modeTimer = 5 + Math.random() * 2; return;
       }
 
       const trainee = livingOthers.find(x => pg.training >= 30 && x.o.training < 90);
@@ -1253,7 +1551,7 @@ export default function Ranch3D({
 
       const r = Math.random();
       if (r < 0.18 && hasHay) {
-        pg.mode = 'sleep'; pg.tx = 4.1 + (Math.random() - 0.5) * 0.9; pg.tz = 4.0 + (Math.random() - 0.5) * 0.9; pg.speed = 2.3; pg.modeTimer = 5.5 + Math.random() * 3.0;
+        pg.mode = 'sleep'; pg.tx = 2.75 + (selfIdx % 2) * 0.65; pg.tz = 3.55 + Math.floor(selfIdx / 2) * 0.65; pg.speed = 2.3; pg.modeTimer = 5.5 + Math.random() * 3.0;
         hayMessy = true;
       } else if (r < 0.28 && livingOthers.length > 0 && (pg.angry || livingOthers.some(x => x.o.angry) || Math.random() < 0.3)) {
         const rival = livingOthers[Math.floor(Math.random() * livingOthers.length)];
@@ -1299,11 +1597,29 @@ export default function Ranch3D({
       // Alvo suave da câmera por foco selecionado
       const focus = cameraFocusRef.current;
       const wantTarget = focus === 'crops'
-        ? new THREE.Vector3(-9.7, 0.65, 0)
+        ? new THREE.Vector3(hortaCenterX, 0.65, 0)
         : focus === 'overview'
-          ? new THREE.Vector3(-4.2, 0.75, 0)
+          ? new THREE.Vector3(hasHorta ? hortaCenterX * 0.42 : 0, 0.75, 0)
           : new THREE.Vector3(0, 0.9, 0);
       camTarget.lerp(wantTarget, 0.08);
+
+      // Partículas de clima (chuva / trovões / folhas de outono / nevasca leve)
+      if (weatherParticles.length > 0) {
+        weatherParticles.forEach(wp => {
+          wp.mesh.position.x += wp.vx * dt;
+          wp.mesh.position.y += wp.vy * dt;
+          wp.mesh.position.z += wp.vz * dt;
+          if (wp.mesh.position.y < 0.05) {
+            wp.mesh.position.set((Math.random() - 0.5) * 26, 9 + Math.random() * 4, (Math.random() - 0.5) * 22);
+          }
+        });
+      }
+      if (weatherCondRef.current === 'storm') {
+        const bolt = Math.sin(t * 2.1) * Math.sin(t * 7.3) > 0.97;
+        flashLight.intensity = bolt ? 2.4 : THREE.MathUtils.lerp(flashLight.intensity, 0, 0.18);
+      } else {
+        flashLight.intensity = 0;
+      }
 
       const horiz = Math.cos(camPitch) * camDist;
       camera.position.set(
@@ -1331,8 +1647,10 @@ export default function Ranch3D({
           lastWaterBadgePct = wPct;
           const m = waterBadge.material as THREE.SpriteMaterial;
           m.map?.dispose();
-          m.map = drawBadgeCanvas(`💧 ${wPct}%`, wPct < 20 ? '#ef4444' : '#38bdf8');
+          const wb = drawBadgeCanvas(`💧 ${wPct}%`, wPct < 20 ? '#ef4444' : '#38bdf8');
+          m.map = wb.tex;
           m.needsUpdate = true;
+          waterBadge.scale.set((wb.w / wb.h) * 0.43, 0.43, 1);
         }
       }
 
@@ -1349,13 +1667,50 @@ export default function Ranch3D({
           lastFoodBadgePct = fPct;
           const m = foodBadge.material as THREE.SpriteMaterial;
           m.map?.dispose();
-          m.map = drawBadgeCanvas(`🍽️ ${fPct}%`, fPct < 20 ? '#ef4444' : '#f59e0b');
+          const fb = drawBadgeCanvas(`🍽️ ${fPct}%`, fPct < 20 ? '#ef4444' : '#f59e0b');
+          m.map = fb.tex;
           m.needsUpdate = true;
+          foodBadge.scale.set((fb.w / fb.h) * 0.43, 0.43, 1);
         }
       }
 
-      // Sincroniza visual da horta externa a cada ~1s
-      if (Date.now() - lastCropSync > 900) {
+      // Atualiza caixas no Estoque e Composteira
+      const scCount = Math.max(0, Math.round(harvestStockCountRef.current || 0));
+      stockCrates.forEach((cm, ci) => {
+        cm.visible = scCount > 0 && (ci === 0 || scCount >= ci * 2);
+      });
+      if (stockBadge && scCount !== lastStockBadge) {
+        lastStockBadge = scCount;
+        const m = stockBadge.material as THREE.SpriteMaterial;
+        m.map?.dispose();
+        const sb = drawBadgeCanvas(`📦 Estoque: ${scCount}`, '#f59e0b');
+        m.map = sb.tex;
+        m.needsUpdate = true;
+        stockBadge.scale.set((sb.w / sb.h) * 0.42, 0.42, 1);
+      }
+
+      const compCnt = Math.max(0, Math.round(compostCountRef.current || 0));
+      const fertCnt = Math.max(0, Math.round(fertilizerCountRef.current || 0));
+      if (compostMound) {
+        compostMound.visible = compCnt > 0 || fertCnt > 0;
+        const frac = Math.min(1.15, 0.25 + (compCnt + fertCnt) * 0.12);
+        compostMound.scale.y = THREE.MathUtils.lerp(compostMound.scale.y || 0.3, frac, 0.1);
+        compostMound.position.y = 0.09 + 0.19 * compostMound.scale.y;
+      }
+      const compSig = `${compCnt}|${fertCnt}`;
+      if (compostBadge && compSig !== lastCompostSig) {
+        lastCompostSig = compSig;
+        const m = compostBadge.material as THREE.SpriteMaterial;
+        m.map?.dispose();
+        const cb = drawBadgeCanvas(`♻️ Composto: ${compCnt} | Adubo: ${fertCnt}`, '#84cc16');
+        m.map = cb.tex;
+        m.needsUpdate = true;
+        compostBadge.scale.set((cb.w / cb.h) * 0.4, 0.4, 1);
+      }
+
+      // Sincroniza visual da horta externa imediatamente quando muda ou a cada ~0.9s
+      if (cropDirtyRef.current || Date.now() - lastCropSync > 900) {
+        cropDirtyRef.current = false;
         lastCropSync = Date.now();
         syncCropTileVisuals(lastCropSync);
       }
@@ -1365,8 +1720,20 @@ export default function Ranch3D({
         const cmd = pendingCareRef.current;
         pendingCareRef.current = null;
         if (cmd.kind === 'farm') {
-          activeCare = { cmd, phase: 'approaching', elapsed: 0, tickAcc: 0, bitesDone: 0, stepAccum: 0 };
+          const initPhase = cmd.farmAction === 'fertilize' ? 'fetching_compost' : 'approaching';
+          activeCare = { cmd, phase: initPhase, elapsed: 0, tickAcc: 0, bitesDone: 0, stepAccum: 0 };
           farmerActor.mode = 'care_script';
+          if (cmd.farmAction === 'plant') {
+            const seedMesh = buildSeedPouchMesh(cmd.seedTitle || 'Semente', cmd.plantVisualType || 'plant');
+            farmerActor.heldItemGroup.add(seedMesh);
+          } else if (cmd.farmAction === 'harvest') {
+            // Caixa de madeira vazia nas mãos para ir colher
+            const crate = new THREE.Group();
+            const cm = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xc28a49, roughness: 0.85 });
+            const cBase = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.36), cm);
+            crate.add(cBase);
+            farmerActor.heldItemGroup.add(crate);
+          }
         } else {
           const pet = petGroups.find(p => p.id === cmd.petId);
           if (pet && !pet.dead) {
@@ -1471,8 +1838,16 @@ export default function Ranch3D({
           const vLen = Math.hypot(vx, vz) || 1;
           vx /= vLen; vz /= vLen;
           const step = Math.min(dist, pg.curSpeed * dt);
-          pg.g.position.x = Math.max(-5.8, Math.min(5.8, pg.g.position.x + vx * step));
-          pg.g.position.z = Math.max(-5.8, Math.min(5.8, pg.g.position.z + vz * step));
+          const ignoreObs = pg.mode === 'eat' ? 'food' : pg.mode === 'drink' ? 'water' : pg.mode === 'sleep' ? 'hay' : undefined;
+          const resolvedP = resolveStaticCollision(
+            pg.g.position.x + vx * step,
+            pg.g.position.z + vz * step,
+            0.52,
+            false,
+            ignoreObs
+          );
+          pg.g.position.x = resolvedP.x;
+          pg.g.position.z = resolvedP.z;
           const wantYaw = Math.atan2(vx, vz);
           pg.yaw = lerpAngle(pg.yaw, wantYaw, 0.16);
           pg.g.rotation.y = pg.yaw;
@@ -1494,7 +1869,7 @@ export default function Ranch3D({
         } else {
           pg.curSpeed = THREE.MathUtils.lerp(pg.curSpeed, 0, 0.2);
           if (pg.mode === 'eat') {
-            pg.yaw = lerpAngle(pg.yaw, Math.PI, 0.14);
+            pg.yaw = lerpAngle(pg.yaw, Math.atan2(foodPos.x - pg.g.position.x, foodPos.z - pg.g.position.z), 0.18);
             pg.g.rotation.y = pg.yaw;
             pg.base.rotation.x = 0.22 + Math.sin(t * 9) * 0.08;
             pg.g.position.y = 0;
@@ -1504,7 +1879,7 @@ export default function Ranch3D({
               onPetEatRef.current?.(pg.id);
             }
           } else if (pg.mode === 'drink') {
-            pg.yaw = lerpAngle(pg.yaw, Math.PI, 0.14);
+            pg.yaw = lerpAngle(pg.yaw, Math.atan2(waterPos.x - pg.g.position.x, waterPos.z - pg.g.position.z), 0.18);
             pg.g.rotation.y = pg.yaw;
             pg.base.rotation.x = 0.25 + Math.sin(t * 8) * 0.07;
             pg.g.position.y = 0;
@@ -1599,30 +1974,68 @@ export default function Ranch3D({
           const cmd = ac.cmd;
 
           if (cmd.kind === 'farm') {
-            const wp = cropSlotWorldPos(cmd.slotIndex);
-            // Passa pelo portão se estiver dentro do cercado
-            const needGate = farmerActor.g.position.x > -6.5 && wp.x < -6.5 && Math.abs(farmerActor.g.position.z) > 1.4;
-            const goalX = needGate ? -6.7 : wp.x + 0.9;
-            const goalZ = needGate ? 0 : wp.z;
-            const dx = goalX - farmerActor.g.position.x;
-            const dz = goalZ - farmerActor.g.position.z;
-            const dist = Math.hypot(dx, dz);
+            const wp = slotWorld(cmd.slotIndex);
+            const moveFarmerOutside = (gx: number, gz: number, bubbleText: string, spd = 4.6) => {
+              const curX = farmerActor!.g.position.x;
+              const curZ = farmerActor!.g.position.z;
+              const gateX = -half;
+              let targetX = gx;
+              let targetZ = gz;
 
-            if (ac.phase === 'approaching') {
-              if (dist > 0.3) {
-                const spd = 4.2;
-                farmerActor.g.position.x += (dx / dist) * Math.min(dist, spd * dt);
-                farmerActor.g.position.z += (dz / dist) * Math.min(dist, spd * dt);
-                farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(dx, dz), 0.18);
-                farmerActor.g.rotation.y = farmerActor.yaw;
-                farmerActor.phase += dt * 12;
-                const a = Math.sin(farmerActor.phase) * 0.7;
-                farmerActor.po.skin.leftLeg.rotation.x = a;
-                farmerActor.po.skin.rightLeg.rotation.x = -a;
-                farmerActor.po.skin.leftArm.rotation.x = -a * 0.8;
-                farmerActor.po.skin.rightArm.rotation.x = a * 0.8;
-                setActorBubble(farmerActor, '🌱', 'thought');
-              } else if (!needGate) {
+              // Roteamento em 2 etapas pelo centro do portão (-half, 0) para nunca prender na cerca!
+              if (hasPen) {
+                const insidePen = curX > gateX + 0.1;
+                const destInsidePen = gx > gateX + 0.1;
+                if (insidePen && !destInsidePen) {
+                  if (Math.abs(curZ) > 0.75) {
+                    targetX = gateX + 1.05;
+                    targetZ = 0;
+                  } else {
+                    targetX = gateX - 0.95;
+                    targetZ = 0;
+                  }
+                } else if (!insidePen && destInsidePen) {
+                  if (Math.abs(curZ) > 0.75) {
+                    targetX = gateX - 0.95;
+                    targetZ = 0;
+                  } else {
+                    targetX = gateX + 1.05;
+                    targetZ = 0;
+                  }
+                }
+              }
+
+              const dx = targetX - curX;
+              const dz = targetZ - curZ;
+              const dist = Math.hypot(dx, dz);
+              if (dist > 0.28 || targetX !== gx || targetZ !== gz) {
+                if (dist > 0.05) {
+                  farmerActor!.g.position.x += (dx / dist) * Math.min(dist, spd * dt);
+                  farmerActor!.g.position.z += (dz / dist) * Math.min(dist, spd * dt);
+                  farmerActor!.yaw = lerpAngle(farmerActor!.yaw, Math.atan2(dx, dz), 0.18);
+                  farmerActor!.g.rotation.y = farmerActor!.yaw;
+                  farmerActor!.phase += dt * 12;
+                  const a = Math.sin(farmerActor!.phase) * 0.7;
+                  farmerActor!.po.skin.leftLeg.rotation.x = a;
+                  farmerActor!.po.skin.rightLeg.rotation.x = -a;
+                  farmerActor!.po.skin.leftArm.rotation.x = -a * 0.8;
+                  farmerActor!.po.skin.rightArm.rotation.x = a * 0.8;
+                }
+                setActorBubble(farmerActor!, bubbleText, 'thought');
+                return false;
+              }
+              return true;
+            };
+
+            if (ac.phase === 'fetching_compost') {
+              if (moveFarmerOutside(compostPos.x, compostPos.z + 1.15, '♻️ Pegando adubo')) {
+                const bag = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.3, 0.24), new THREE.MeshStandardMaterial({ color: 0x3f2e18 }));
+                farmerActor.heldItemGroup.add(bag);
+                ac.phase = 'approaching';
+                ac.elapsed = 0;
+              }
+            } else if (ac.phase === 'approaching') {
+              if (moveFarmerOutside(wp.x + 0.9, wp.z, cmd.farmAction === 'harvest' ? '🧺 Indo colher' : '🌱')) {
                 ac.phase = 'farming';
                 ac.elapsed = 0;
                 try { farmerActor.po.skin.resetJoints(); } catch {}
@@ -1631,20 +2044,41 @@ export default function Ranch3D({
               farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(wp.x - farmerActor.g.position.x, wp.z - farmerActor.g.position.z), 0.2);
               farmerActor.g.rotation.y = farmerActor.yaw;
               farmerActor.po.skin.rightArm.rotation.x = -0.75 + Math.sin(t * 11) * 0.55;
-              const label = cmd.farmAction === 'till' ? 'Arando a terra! ⛏️' : cmd.farmAction === 'plant' ? 'Plantando semente! 🌱' : cmd.farmAction === 'water' ? 'Regando a planta! 💧' : 'Colhendo! 🧺';
+              const label =
+                cmd.farmAction === 'till' ? 'Arando a terra! ⛏️'
+                : cmd.farmAction === 'plant' ? `Jogando ${cmd.seedTitle || 'sementes'}! 🌱`
+                : cmd.farmAction === 'water' ? 'Regando a planta! 💧'
+                : cmd.farmAction === 'fertilize' ? 'Adubando a terra! ♻️'
+                : 'Colhendo na caixa! 🧺';
               setActorBubble(farmerActor, label, 'speech');
               if (cmd.farmAction === 'water') {
                 sprayDrops.forEach((d, di) => {
                   d.mesh.visible = true;
                   const ph = (t * 2.5 + di * 0.13) % 1;
-                  d.mesh.position.set(
-                    wp.x + Math.sin(di * 1.9) * 0.35 * ph,
-                    1.05 - ph * 0.95,
-                    wp.z + Math.cos(di * 2.3) * 0.35 * ph
-                  );
+                  d.mesh.position.set(wp.x + Math.sin(di * 1.9) * 0.35 * ph, 1.05 - ph * 0.95, wp.z + Math.cos(di * 2.3) * 0.35 * ph);
                 });
               }
-              if (ac.elapsed >= 1.25) {
+              if (ac.elapsed >= 1.2) {
+                if (cmd.farmAction === 'harvest') {
+                  // Coloca ícone da colheita dentro da caixa e caminha até o Estoque!
+                  const tx = cmd.seedImageUrl ? getCropIconTex(cmd.seedImageUrl) : null;
+                  if (tx) {
+                    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true }));
+                    sp.scale.set(0.36, 0.36, 1);
+                    sp.position.y = 0.22;
+                    farmerActor.heldItemGroup.add(sp);
+                  }
+                  ac.phase = 'carrying_to_stock';
+                  ac.elapsed = 0;
+                } else {
+                  const finished = cmd;
+                  cleanupCareScene();
+                  onCareCompleteRef.current?.(finished);
+                }
+              }
+            } else if (ac.phase === 'carrying_to_stock') {
+              if (moveFarmerOutside(stockPos.x, stockPos.z + 1.18, '📦 Levando ao Estoque!')) {
+                setActorBubble(farmerActor, '📦 Guardado no Estoque!', 'speech');
                 const finished = cmd;
                 cleanupCareScene();
                 onCareCompleteRef.current?.(finished);
@@ -1655,13 +2089,20 @@ export default function Ranch3D({
             if (!pet || pet.dead) {
               cleanupCareScene();
             } else {
-              const walkFarmerTo = (gx: number, gz: number, spd = 3.8) => {
+              const walkFarmerTo = (gx: number, gz: number, spd = 3.8, ignoreTag?: string) => {
                 const dx = gx - farmerActor!.g.position.x;
                 const dz = gz - farmerActor!.g.position.z;
                 const dist = Math.hypot(dx, dz);
                 if (dist > 0.28) {
-                  farmerActor!.g.position.x = Math.max(-5.8, Math.min(5.8, farmerActor!.g.position.x + (dx / dist) * Math.min(dist, spd * dt)));
-                  farmerActor!.g.position.z = Math.max(-5.8, Math.min(5.8, farmerActor!.g.position.z + (dz / dist) * Math.min(dist, spd * dt)));
+                  const next = resolveStaticCollision(
+                    farmerActor!.g.position.x + (dx / dist) * Math.min(dist, spd * dt),
+                    farmerActor!.g.position.z + (dz / dist) * Math.min(dist, spd * dt),
+                    0.45,
+                    false,
+                    ignoreTag
+                  );
+                  farmerActor!.g.position.x = next.x;
+                  farmerActor!.g.position.z = next.z;
                   farmerActor!.yaw = lerpAngle(farmerActor!.yaw, Math.atan2(dx, dz), 0.18);
                   farmerActor!.g.rotation.y = farmerActor!.yaw;
                   farmerActor!.phase += dt * 11;
@@ -1683,7 +2124,27 @@ export default function Ranch3D({
                 pet.g.rotation.y = pet.yaw;
               };
 
-              if (cmd.kind === 'feed') {
+              if (cmd.kind === 'refuse') {
+                if (ac.phase === 'approaching') {
+                  setActorBubble(farmerActor, `Vem cá, ${pet.name}...`, 'speech');
+                  if (walkFarmerTo(pet.g.position.x + 1.15, pet.g.position.z + 0.35, 3.8)) {
+                    ac.phase = 'refusing';
+                    ac.elapsed = 0;
+                  }
+                } else {
+                  faceEachOther();
+                  pet.yaw += Math.sin(t * 16) * 0.12;
+                  pet.g.rotation.y = pet.yaw;
+                  pet.base.rotation.x = -0.18;
+                  setActorBubble(pet, cmd.dropsRel ? '😠🚫💔' : '😤🚫', 'thought');
+                  setActorBubble(farmerActor, cmd.reason, 'speech');
+                  if (ac.elapsed >= 1.55) {
+                    const finished = cmd;
+                    cleanupCareScene();
+                    onCareCompleteRef.current?.(finished);
+                  }
+                }
+              } else if (cmd.kind === 'feed') {
                 if (ac.phase === 'approaching') {
                   setActorBubble(farmerActor, `Trouxe ${cmd.foodTitle}! 🍽️`, 'speech');
                   setActorBubble(pet, '👀', 'thought');
@@ -1734,16 +2195,22 @@ export default function Ranch3D({
                 } else if (ac.phase === 'leading') {
                   setActorBubble(farmerActor, 'Vem comigo pro bebedouro!', 'speech');
                   setActorBubble(pet, '🐾💧', 'thought');
-                  const arrivedF = walkFarmerTo(2.1, -3.5, 3.4);
-                  // Pet segue o fazendeiro com corda/guia visível
-                  const px = 3.1, pz = -3.65;
-                  const pdx = px - pet.g.position.x, pdz = pz - pet.g.position.z;
+                  const slotW = WATER_SLOTS[0];
+                  const arrivedF = walkFarmerTo(slotW.x - 1.1, slotW.z + 0.15, 3.6, 'water');
+                  const pdx = slotW.x - pet.g.position.x, pdz = slotW.z - pet.g.position.z;
                   const pdist = Math.hypot(pdx, pdz);
                   let arrivedP = true;
-                  if (pdist > 0.28) {
+                  if (pdist > 0.32) {
                     arrivedP = false;
-                    pet.g.position.x += (pdx / pdist) * Math.min(pdist, 3.2 * dt);
-                    pet.g.position.z += (pdz / pdist) * Math.min(pdist, 3.2 * dt);
+                    const pNext = resolveStaticCollision(
+                      pet.g.position.x + (pdx / pdist) * Math.min(pdist, 3.4 * dt),
+                      pet.g.position.z + (pdz / pdist) * Math.min(pdist, 3.4 * dt),
+                      0.45,
+                      false,
+                      'water'
+                    );
+                    pet.g.position.x = pNext.x;
+                    pet.g.position.z = pNext.z;
                     pet.yaw = lerpAngle(pet.yaw, Math.atan2(pdx, pdz), 0.18);
                     pet.g.rotation.y = pet.yaw;
                     if (!pet.legs) pet.g.position.y = Math.abs(Math.sin(t * 14)) * 0.05;
@@ -1754,17 +2221,18 @@ export default function Ranch3D({
                   posAttr.setXYZ(1, pet.g.position.x, 0.72, pet.g.position.z);
                   posAttr.needsUpdate = true;
 
-                  if (arrivedF && arrivedP) {
+                  if ((arrivedF && arrivedP) || ac.elapsed > 5.5) {
                     leadLine.visible = false;
                     ac.phase = 'drinking';
                     ac.elapsed = 0;
                     ac.tickAcc = 0;
                   }
                 } else if (ac.phase === 'drinking') {
-                  pet.yaw = lerpAngle(pet.yaw, Math.PI, 0.16);
+                  pet.yaw = lerpAngle(pet.yaw, Math.atan2(waterPos.x - pet.g.position.x, waterPos.z - pet.g.position.z), 0.18);
                   pet.g.rotation.y = pet.yaw;
                   pet.base.rotation.x = 0.28 + Math.sin(t * 9) * 0.08;
-                  faceEachOther();
+                  farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(pet.g.position.x - farmerActor.g.position.x, pet.g.position.z - farmerActor.g.position.z), 0.16);
+                  farmerActor.g.rotation.y = farmerActor.yaw;
                   setActorBubble(farmerActor, 'Bebe à vontade! 💧', 'speech');
                   setActorBubble(pet, '💧😋', 'thought');
                   ac.tickAcc += dt;
@@ -1816,15 +2284,25 @@ export default function Ranch3D({
                 } else if (ac.phase === 'leading') {
                   setActorBubble(farmerActor, 'Vamos pro banho! 🚿', 'speech');
                   setActorBubble(pet, '🛁', 'thought');
-                  const arrivedF = walkFarmerTo(bathPos.x - 1.1, bathPos.z + 0.15, 3.4);
-                  const pdx = bathPos.x + 0.25 - pet.g.position.x;
-                  const pdz = bathPos.z - pet.g.position.z;
+                  // Fazendeiro vai para o lado livre da pedra (direita) e pet vai para o centro da pedra!
+                  const arrivedF = walkFarmerTo(bathPos.x + 1.32, bathPos.z, 3.8, 'bath_post');
+                  const petTargetX = bathPos.x - 0.05;
+                  const petTargetZ = bathPos.z;
+                  const pdx = petTargetX - pet.g.position.x;
+                  const pdz = petTargetZ - pet.g.position.z;
                   const pdist = Math.hypot(pdx, pdz);
                   let arrivedP = true;
-                  if (pdist > 0.26) {
+                  if (pdist > 0.32) {
                     arrivedP = false;
-                    pet.g.position.x += (pdx / pdist) * Math.min(pdist, 3.2 * dt);
-                    pet.g.position.z += (pdz / pdist) * Math.min(pdist, 3.2 * dt);
+                    const pNext = resolveStaticCollision(
+                      pet.g.position.x + (pdx / pdist) * Math.min(pdist, 3.6 * dt),
+                      pet.g.position.z + (pdz / pdist) * Math.min(pdist, 3.6 * dt),
+                      0.45,
+                      false,
+                      'bath_post'
+                    );
+                    pet.g.position.x = pNext.x;
+                    pet.g.position.z = pNext.z;
                     pet.yaw = lerpAngle(pet.yaw, Math.atan2(pdx, pdz), 0.18);
                     pet.g.rotation.y = pet.yaw;
                     if (!pet.legs) pet.g.position.y = Math.abs(Math.sin(t * 14)) * 0.05;
@@ -1835,7 +2313,7 @@ export default function Ranch3D({
                   posAttr.setXYZ(1, pet.g.position.x, 0.72, pet.g.position.z);
                   posAttr.needsUpdate = true;
 
-                  if (arrivedF && arrivedP) {
+                  if ((arrivedF && arrivedP) || ac.elapsed > 5.5) {
                     leadLine.visible = false;
                     ac.phase = 'bathing';
                     ac.elapsed = 0;
@@ -1875,7 +2353,7 @@ export default function Ranch3D({
         } else {
           // Modo autônomo normal do fazendeiro (caminhada natural e animada)
           farmerActor.timer -= dt;
-          if (farmerActor.timer <= 0) {
+          if (farmerActor.timer <= 0 && farmerActor.mode !== 'carry_poop_compost' && (!hasPen || farmerActor.g.position.x > -half + 0.35)) {
             const living = petGroups.filter(x => !x.dead);
             const lonelyPet = living.find(x => x.interaction < 80 || x.sad);
             const hungryPet = living.find(x => x.hunger < 80);
@@ -1887,30 +2365,32 @@ export default function Ranch3D({
               farmerActor.tx = pp.x + 0.55;
               farmerActor.tz = pp.z + 0.35;
               farmerActor.timer = 4.5;
-              farmerActor.speechLine = ['Hora de limpar! 🧹', 'Deixando tudo limpinho!'][Math.floor(Math.random() * 2)];
+              farmerActor.speechLine = hasCompost
+                ? ['Coletando p/ composteira! ♻️', 'Levando à composteira!'][Math.floor(Math.random() * 2)]
+                : ['Limpando o cercado! 🧹', 'Deixando tudo limpo!'][Math.floor(Math.random() * 2)];
             } else if (hayMessy && hasHay) {
               farmerActor.mode = 'fork';
-              farmerActor.tx = 2.6 + (Math.random() - 0.5) * 0.6;
-              farmerActor.tz = 3.5 + (Math.random() - 0.5) * 0.6;
+              farmerActor.tx = hayPos.x - 1.3;
+              farmerActor.tz = hayPos.z - 0.3;
               farmerActor.timer = 4.2;
               farmerActor.speechLine = ['Arrumando a palha! 🌾', 'Cama fofinha de novo!'][Math.floor(Math.random() * 2)];
             } else if (lonelyPet) {
               farmerActor.mode = 'pet_interact';
-              farmerActor.tx = Math.max(-5.4, Math.min(5.4, lonelyPet.g.position.x + (Math.random() > 0.5 ? 1.1 : -1.1)));
-              farmerActor.tz = Math.max(-5.4, Math.min(5.4, lonelyPet.g.position.z + 0.35));
+              farmerActor.tx = Math.max(-penLimit, Math.min(penLimit, lonelyPet.g.position.x + (Math.random() > 0.5 ? 1.1 : -1.1)));
+              farmerActor.tz = Math.max(-penLimit, Math.min(penLimit, lonelyPet.g.position.z + 0.35));
               farmerActor.timer = 4.2;
               farmerActor.speechLine = ['Carinho pra você! 💚', 'Estou aqui, amiguinho!'][Math.floor(Math.random() * 2)];
             } else if (hungryPet && hasFood && foodLevelRef.current > 5) {
               farmerActor.mode = 'feed';
-              farmerActor.tx = -3.4;
-              farmerActor.tz = -3.5;
+              farmerActor.tx = foodPos.x;
+              farmerActor.tz = foodPos.z + 1.25;
               farmerActor.timer = 3.8;
               farmerActor.speechLine = ['Repondo a ração! 🥣', 'Comida fresquinha!'][Math.floor(Math.random() * 2)];
             } else if (living.length > 0 && Math.random() < 0.55) {
               const targetPet = living[Math.floor(Math.random() * living.length)];
               farmerActor.mode = 'pet_interact';
-              farmerActor.tx = Math.max(-5.4, Math.min(5.4, targetPet.g.position.x + (Math.random() > 0.5 ? 1.15 : -1.15)));
-              farmerActor.tz = Math.max(-5.4, Math.min(5.4, targetPet.g.position.z + 0.35));
+              farmerActor.tx = Math.max(-penLimit, Math.min(penLimit, targetPet.g.position.x + (Math.random() > 0.5 ? 1.15 : -1.15)));
+              farmerActor.tz = Math.max(-penLimit, Math.min(penLimit, targetPet.g.position.z + 0.35));
               farmerActor.timer = 3.8 + Math.random() * 1.5;
               farmerActor.speechLine = visitorNameRef.current
                 ? [`Bem-vindo, ${visitorNameRef.current}! 🤠`, 'Olha como ele é esperto!', 'Fique à vontade no rancho! 💚'][Math.floor(Math.random() * 3)]
@@ -1921,14 +2401,32 @@ export default function Ranch3D({
               farmerActor.speechLine = undefined;
             }
           }
-          const fdx = farmerActor.tx - farmerActor.g.position.x;
-          const fdz = farmerActor.tz - farmerActor.g.position.z;
+          const isCompostTrip = farmerActor.mode === 'carry_poop_compost';
+          const gateXAuto = -half;
+          let autoGoalX = farmerActor.tx;
+          let autoGoalZ = farmerActor.tz;
+          let crossingGate = false;
+          if (hasPen) {
+            const insideA = farmerActor.g.position.x > gateXAuto + 0.1;
+            const destInsideA = farmerActor.tx > gateXAuto + 0.1;
+            if (insideA && !destInsideA) {
+              crossingGate = true;
+              if (Math.abs(farmerActor.g.position.z) > 0.75) { autoGoalX = gateXAuto + 1.05; autoGoalZ = 0; }
+              else { autoGoalX = gateXAuto - 0.95; autoGoalZ = 0; }
+            } else if (!insideA && destInsideA) {
+              crossingGate = true;
+              if (Math.abs(farmerActor.g.position.z) > 0.75) { autoGoalX = gateXAuto - 0.95; autoGoalZ = 0; }
+              else { autoGoalX = gateXAuto + 1.05; autoGoalZ = 0; }
+            }
+          }
+          const fdx = autoGoalX - farmerActor.g.position.x;
+          const fdz = autoGoalZ - farmerActor.g.position.z;
           const fdist = Math.hypot(fdx, fdz);
-          const fMoving = fdist > 0.25;
+          const fMoving = fdist > 0.28 || crossingGate;
           if (fMoving) {
-            farmerActor.curSpeed = THREE.MathUtils.lerp(farmerActor.curSpeed, 3.1, 0.16);
-            let fvx = fdx / fdist;
-            let fvz = fdz / fdist;
+            farmerActor.curSpeed = THREE.MathUtils.lerp(farmerActor.curSpeed, isCompostTrip ? 4.0 : 3.2, 0.16);
+            let fvx = fdx / Math.max(0.01, fdist);
+            let fvz = fdz / Math.max(0.01, fdist);
             const fMinDist = farmerActor.mode === 'pet_interact' ? 0.95 : 1.30;
             for (const pg of petGroups) {
               if (pg.dead) continue;
@@ -1943,9 +2441,14 @@ export default function Ranch3D({
             }
             const fvLen = Math.hypot(fvx, fvz) || 1;
             fvx /= fvLen; fvz /= fvLen;
-            const step = Math.min(fdist, farmerActor.curSpeed * dt);
-            farmerActor.g.position.x = Math.max(-5.8, Math.min(5.8, farmerActor.g.position.x + fvx * step));
-            farmerActor.g.position.z = Math.max(-5.8, Math.min(5.8, farmerActor.g.position.z + fvz * step));
+            const step = Math.min(Math.max(0.05, fdist), farmerActor.curSpeed * dt);
+            const rawFX = farmerActor.g.position.x + fvx * step;
+            const rawFZ = farmerActor.g.position.z + fvz * step;
+            const nextF = crossingGate
+              ? { x: rawFX, z: rawFZ }
+              : resolveStaticCollision(rawFX, rawFZ, 0.45, isCompostTrip || farmerActor.g.position.x < -half);
+            farmerActor.g.position.x = nextF.x;
+            farmerActor.g.position.z = nextF.z;
             farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(fvx, fvz), 0.16);
             farmerActor.g.rotation.y = farmerActor.yaw;
             farmerActor.phase += dt * 10;
@@ -1954,22 +2457,43 @@ export default function Ranch3D({
             farmerActor.po.skin.rightLeg.rotation.x = -a;
             farmerActor.po.skin.leftArm.rotation.x = -a * 0.78;
             farmerActor.po.skin.rightArm.rotation.x = a * 0.78;
-            setActorBubble(farmerActor, farmerActor.mode === 'clean_poop' ? '🧹' : farmerActor.mode === 'fork' ? '🌾' : farmerActor.mode === 'feed' ? '🥣' : null, 'thought');
+            setActorBubble(farmerActor, isCompostTrip ? '♻️💩' : farmerActor.mode === 'clean_poop' ? '🧹' : farmerActor.mode === 'fork' ? '🌾' : farmerActor.mode === 'feed' ? '🥣' : null, 'thought');
           } else {
             farmerActor.curSpeed = THREE.MathUtils.lerp(farmerActor.curSpeed, 0, 0.2);
             try { farmerActor.po.skin.resetJoints(); } catch { /* noop */ }
             if (farmerActor.mode === 'clean_poop') {
               farmerActor.po.skin.rightArm.rotation.x = -0.65 + Math.sin(t * 10) * 0.55;
-              setActorBubble(farmerActor, farmerActor.speechLine || 'Limpeza feita! 🧹', 'speech');
+              setActorBubble(farmerActor, farmerActor.speechLine || 'Limpando! 🧹', 'speech');
               if (farmerActor.targetPoop) {
                 const idxP = poopList.indexOf(farmerActor.targetPoop);
-                if (idxP !== -1 && farmerActor.timer < 3.0) {
+                if (idxP !== -1 && farmerActor.timer < 3.4) {
                   scene.remove(farmerActor.targetPoop.mesh);
                   poopList.splice(idxP, 1);
                   farmerActor.targetPoop = null;
                   onPetCleanRef.current?.();
+                  if (hasCompost) {
+                    const bucketMesh = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.26), new THREE.MeshStandardMaterial({ color: 0x5c3a1a }));
+                    farmerActor.heldItemGroup.add(bucketMesh);
+                    farmerActor.mode = 'carry_poop_compost';
+                    farmerActor.tx = compostPos.x;
+                    farmerActor.tz = compostPos.z + 1.15;
+                    farmerActor.timer = 11.0;
+                  } else {
+                    farmerActor.mode = 'stroll';
+                    farmerActor.timer = 2.0;
+                  }
                 }
               }
+            } else if (farmerActor.mode === 'carry_poop_compost') {
+              while (farmerActor.heldItemGroup.children.length > 0) {
+                farmerActor.heldItemGroup.remove(farmerActor.heldItemGroup.children[0]);
+              }
+              onCompostDepositRef.current?.('poop', 1);
+              setActorBubble(farmerActor, 'Depositado na Composteira! ♻️', 'speech');
+              farmerActor.mode = 'stroll';
+              farmerActor.tx = Math.max(-penLimit + 1, -2.5);
+              farmerActor.tz = 0;
+              farmerActor.timer = 2.0;
             } else if (farmerActor.mode === 'fork') {
               farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(4.2 - farmerActor.g.position.x, 4.1 - farmerActor.g.position.z), 0.14);
               farmerActor.g.rotation.y = farmerActor.yaw;
@@ -2019,7 +2543,7 @@ export default function Ranch3D({
             x: farmerActor.g.position.x,
             z: farmerActor.g.position.z,
             yaw: farmerActor.yaw,
-            mode: farmerActor.mode === 'care_script' ? 'stroll' : farmerActor.mode,
+            mode: (farmerActor.mode === 'care_script' || farmerActor.mode === 'carry_poop_compost') ? 'stroll' : farmerActor.mode,
             timer: farmerActor.timer,
             tx: farmerActor.tx,
             tz: farmerActor.tz,
@@ -2037,7 +2561,7 @@ export default function Ranch3D({
       try { mount.removeChild(renderer.domElement); } catch { /* noop */ }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [petIdsKey, hasFood, hasWater, hasHay, playerCfgKey]);
+  }, [petIdsKey, hasFood, hasWater, hasHay, penLevel, hasBath, hasHorta, hortaSlotsCount, hasStock, hasCompost, hasBreeding, seasonId, weatherCondition, playerCfgKey]);
 
   return (
     <div
