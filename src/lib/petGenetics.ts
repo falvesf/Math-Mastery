@@ -54,7 +54,10 @@ export interface PetGenetics {
   lifespanDays: number;
   infertile?: boolean;
   generation?: number;
-  parents?: { fatherName?: string; motherName?: string };
+  parents?: { fatherName?: string; motherName?: string; fatherId?: string; motherId?: string };
+  fosterMotherId?: string | null;
+  fosterRejections?: Record<string, string>;
+  hasBredOnce?: boolean;
 }
 
 export interface PetLifeState {
@@ -62,6 +65,8 @@ export interface PetLifeState {
   stage: PetLifeStage;
   stageLabel: string;
   stageEmoji: string;
+  isDependentBaby: boolean;
+  dependencyDays: number;
   growthFactor: number; // 0.40 (recém-nascido) .. 1.00 (adulto)
   sizeScale: number; // porte genético adulto
   visualScale: number; // sizeScale * growthFactor
@@ -77,6 +82,7 @@ export interface PetLifeState {
   genetics: PetGenetics;
 }
 
+export const DEFAULT_DEPENDENCY_DAYS = 3;
 export const DEFAULT_MATURITY_DAYS = 6;
 export const DEFAULT_LIFESPAN_DAYS = 54;
 const DAY_MS = 86400000;
@@ -275,10 +281,10 @@ export function rollWildAnimalGenome(opts: {
     };
   }
 
-  // Idade natural na selva
+  // Idade natural na selva (jovens na natureza já são desmamados >= 3.1d para não nascerem órfãos ao domar)
   const ageRoll = Math.random();
   let initialAgeDays = 10;
-  if (ageRoll < 0.16) initialAgeDays = round2(1.2 + Math.random() * 4.0); // filhote/jovem
+  if (ageRoll < 0.16) initialAgeDays = round2(3.1 + Math.random() * 2.3); // jovem em crescimento
   else if (ageRoll < 0.64) initialAgeDays = round2(6 + Math.random() * 18); // adulto
   else if (ageRoll < 0.88) initialAgeDays = round2(24 + Math.random() * 14); // maduro
   else initialAgeDays = round2(38 + Math.random() * 10); // idoso
@@ -475,11 +481,14 @@ export function computePetLifeState(pet: any, nowMs = Date.now()): PetLifeState 
   const sizeScale = clamp(Number(genetics.sizeScale) || 1, 0.78, 1.25);
   const visualScale = round2(sizeScale * growthFactor);
 
+  const dependencyDays = DEFAULT_DEPENDENCY_DAYS;
+  const isDependentBaby = ageDays < dependencyDays;
+
   let stage: PetLifeStage = 'adult';
   let stageLabel = 'Adulto';
   let stageEmoji = '💪';
-  if (ageDays < 2.5) {
-    stage = 'baby'; stageLabel = 'Filhote'; stageEmoji = '🍼';
+  if (isDependentBaby) {
+    stage = 'baby'; stageLabel = 'Filhote (Dependente)'; stageEmoji = '🍼';
   } else if (ageDays < maturityDays) {
     stage = 'juvenile'; stageLabel = 'Jovem'; stageEmoji = '🌱';
   } else if (ageDays < lifespanDays * 0.58) {
@@ -529,6 +538,8 @@ export function computePetLifeState(pet: any, nowMs = Date.now()): PetLifeState 
     stage,
     stageLabel,
     stageEmoji,
+    isDependentBaby,
+    dependencyDays,
     growthFactor,
     sizeScale,
     visualScale,
@@ -543,6 +554,129 @@ export function computePetLifeState(pet: any, nowMs = Date.now()): PetLifeState 
     injuries,
     genetics,
   };
+}
+
+function getGenderForPet(pet: any): 'male' | 'female' {
+  const g = pet?.stats?.appearance?.gender;
+  if (g === 'male' || g === 'female') return g;
+  let sum = 0;
+  const s = String(pet?.id || '');
+  for (let i = 0; i < s.length; i++) sum += s.charCodeAt(i);
+  return sum % 2 === 0 ? 'male' : 'female';
+}
+
+/** Retorna a mãe (biológica ou adotiva) atualmente ativa e viva no rancho cuidando do filhote. */
+export function getActiveMotherForBaby(babyPet: any, allPets: any[], nowMs = Date.now()): any | null {
+  const life = computePetLifeState(babyPet, nowMs);
+  if (!life.isDependentBaby) return null;
+  const g = life.genetics;
+  const momId = g.fosterMotherId || g.parents?.motherId;
+  if (!momId) return null;
+  const mom = allPets.find(p =>
+    String(p.id) === String(momId) &&
+    p.state === 'ranch' &&
+    !p.equipped
+  );
+  if (mom) return mom;
+  if (g.fosterMotherId && g.parents?.motherId && g.parents.motherId !== g.fosterMotherId) {
+    return allPets.find(p =>
+      String(p.id) === String(g.parents!.motherId) &&
+      p.state === 'ranch' &&
+      !p.equipped
+    ) || null;
+  }
+  return null;
+}
+
+/** Lista todos os filhotes ainda dependentes que pertencem / estão sob cuidados desta fêmea. */
+export function getDependentBabiesForMother(motherPet: any, allPets: any[], nowMs = Date.now()): any[] {
+  if (!motherPet?.id) return [];
+  return allPets.filter(p => {
+    if (p.id === motherPet.id || p.state === 'dead' || p.state === 'ran_away') return false;
+    const life = computePetLifeState(p, nowMs);
+    if (!life.isDependentBaby) return false;
+    const activeMom = getActiveMotherForBaby(p, allPets, nowMs);
+    return activeMom ? String(activeMom.id) === String(motherPet.id) : false;
+  });
+}
+
+/**
+ * Avalia a probabilidade de uma fêmea da mesma espécie aceitar amamentar um filhote órfão.
+ * Fêmeas muito novas/inexperientes tendem a rejeitar; fêmeas experientes/mais velhas e bem cuidadas têm mais chance.
+ */
+export function evaluateFosterMotherCandidate(
+  femalePet: any,
+  babyPet: any,
+  needs?: { hunger?: number; thirst?: number; interaction?: number },
+  nowMs = Date.now()
+): { eligible: boolean; blockedReason?: string; chancePct: number; label: string; reasons: string[] } {
+  const fLife = computePetLifeState(femalePet, nowMs);
+  if (getGenderForPet(femalePet) !== 'female') {
+    return { eligible: false, blockedReason: 'Apenas fêmeas podem amamentar.', chancePct: 0, label: 'Incompatível', reasons: [] };
+  }
+  if ((femalePet.species_name || '').toLowerCase() !== (babyPet.species_name || '').toLowerCase()) {
+    return { eligible: false, blockedReason: 'Precisa ser da mesma espécie.', chancePct: 0, label: 'Incompatível', reasons: [] };
+  }
+  if (femalePet.state !== 'ranch' || femalePet.equipped || femalePet.stats?.bazarListing?.forSale) {
+    return { eligible: false, blockedReason: 'Fêmea indisponível no rancho.', chancePct: 0, label: 'Indisponível', reasons: [] };
+  }
+  const matDays = fLife.genetics.maturityDays || DEFAULT_MATURITY_DAYS;
+  if (fLife.ageDays < matDays) {
+    return { eligible: false, blockedReason: 'Fêmea ainda não atingiu a maturidade.', chancePct: 0, label: 'Muito jovem', reasons: [] };
+  }
+
+  const rejIso = babyPet?.stats?.genetics?.fosterRejections?.[femalePet.id];
+  if (rejIso && (nowMs - new Date(rejIso).getTime()) < 6 * 3600000) {
+    return { eligible: false, blockedReason: 'Rejeitou recentemente (aguarde algumas horas ou tente outra fêmea).', chancePct: 0, label: 'Rejeitou há pouco', reasons: [] };
+  }
+
+  let chance = 24;
+  const reasons: string[] = [];
+
+  // Experiência materna prévia
+  const hasBredBefore = Boolean(fLife.genetics.hasBredOnce || femalePet?.stats?.lastBredAt);
+  if (hasBredBefore) {
+    chance += 28;
+    reasons.push('Experiência materna (+28%)');
+  } else {
+    chance -= 6;
+    reasons.push('Sem experiência prévia (-6%)');
+  }
+
+  // Idade da fêmea: muito jovem tende a rejeitar; madura/mais velha acolhe melhor (idosas muito frágeis têm limite físico)
+  if (fLife.ageDays < matDays + 5) {
+    chance -= 12;
+    reasons.push('Muito jovem/inexperiente (-12%)');
+  } else if (fLife.stage === 'mature') {
+    chance += 18;
+    reasons.push('Idade madura e protetora (+18%)');
+  } else if (fLife.stage === 'elder') {
+    chance += 10;
+    reasons.push('Experiência de vida, porém vigor reduzido (+10%)');
+  } else {
+    chance += 8;
+    reasons.push('Adulta estável (+8%)');
+  }
+
+  // Relacionamento e bem-estar atual
+  const rel = Number(femalePet.relationship ?? 1);
+  if (rel >= 4) { chance += 16; reasons.push('Muito dócil/confiante (+16%)'); }
+  else if (rel >= 3) { chance += 10; reasons.push('Bom relacionamento (+10%)'); }
+  else if (rel <= 1) { chance -= 14; reasons.push('Pouco dócil/arisca (-14%)'); }
+
+  const h = needs?.hunger ?? femalePet.hunger ?? 80;
+  const t = needs?.thirst ?? femalePet.thirst ?? 80;
+  if (h >= 60 && t >= 60) { chance += 8; reasons.push('Bem alimentada (+8%)'); }
+  else if (h < 30 || t < 30) { chance -= 18; reasons.push('Com fome ou sede (-18%)'); }
+
+  if (fLife.injuries.some(i => i.outcome === 'debilitated')) {
+    chance -= 10;
+    reasons.push('Debilitada (-10%)');
+  }
+
+  const finalPct = Math.round(clamp(chance, 8, 92));
+  const label = finalPct >= 68 ? 'Alta chance' : finalPct >= 42 ? 'Chance moderada' : 'Arriscado (inexperiente)';
+  return { eligible: true, chancePct: finalPct, label, reasons };
 }
 
 /** Garante que `appearance` leve também as cicatrizes/injúrias para que qualquer miniatura ou 3D reflita o corpo real do pet. */
@@ -613,6 +747,10 @@ export function breedPetGenetics(params: {
   const generation = Math.max(gA.generation || 1, gB.generation || 1) + 1;
   const lifespanDays = Math.round(clamp((gA.lifespanDays + gB.lifespanDays) / 2 + (Math.random() - 0.45) * 4, 48, 66));
 
+  const parentAGender = getGenderForPet(params.parentA);
+  const motherObj = parentAGender === 'female' ? params.parentA : params.parentB;
+  const fatherObj = parentAGender === 'female' ? params.parentB : params.parentA;
+
   const genetics: PetGenetics = {
     sizeScale,
     genes,
@@ -625,8 +763,10 @@ export function breedPetGenetics(params: {
     infertile: Math.random() < 0.03,
     generation,
     parents: {
-      fatherName: params.parentA?.name || params.parentA?.species_name || 'Genitor A',
-      motherName: params.parentB?.name || params.parentB?.species_name || 'Genitor B',
+      fatherName: fatherObj?.name || fatherObj?.species_name || 'Pai',
+      motherName: motherObj?.name || motherObj?.species_name || 'Mãe',
+      fatherId: fatherObj?.id,
+      motherId: motherObj?.id,
     },
   };
 

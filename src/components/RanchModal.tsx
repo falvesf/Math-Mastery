@@ -11,11 +11,12 @@ import { filterAvailableRows } from '../lib/inventorySlots';
 import {
   fetchPets, savePet, fetchRanch, upsertRanch, fetchRanchItems, computePet, feedPet,
   addPetRelationshipPoints, withHistory, relationshipName, RELATIONSHIP_LEVELS,
-  equipPet, releasePet, listPetOnBazar, unlistPetFromBazar, type Pet,
+  equipPet, releasePet, listPetOnBazar, unlistPetFromBazar, getPetRecruitBlockReason, type Pet,
 } from '../lib/pets';
 import { PET_COAT_PRESETS, PET_ACCESSORY_OPTIONS, resolvePetGender, type PetAppearance } from '../lib/petCustomization';
 import {
-  computePetLifeState, formatPetAgeShort, lineageLabel, resolvePetVisualAppearance,
+  computePetLifeState, evaluateFosterMotherCandidate, formatPetAgeShort,
+  getActiveMotherForBaby, getDependentBabiesForMother, lineageLabel, resolvePetVisualAppearance,
 } from '../lib/petGenetics';
 import { getAdvancedLiveExtra, getRanchSession, saveRanchSession } from '../lib/ranchSession';
 import {
@@ -34,7 +35,7 @@ import {
 } from '../lib/serverTime';
 import {
   resolveSpeciesProduction, isPeriodicProductReady, collectAnimalProduct,
-  butcherAnimalForDrops, breedPetsInRanch,
+  butcherAnimalForDrops, breedPetsInRanch, attemptFosterAdoption,
 } from '../lib/ranchProduction';
 import {
   getAgroMarketSnapshot, loadBankAccount, investInFund, redeemFromFund,
@@ -133,6 +134,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const [agroInvestInput, setAgroInvestInput] = useState<Record<string, string>>({ agro_graos: '100', coop_pecuaria: '100' });
   const [petBazarPrice, setPetBazarPrice] = useState('500');
   const [breedPartnerId, setBreedPartnerId] = useState('');
+  const [fosterFemaleId, setFosterFemaleId] = useState('');
   const [timeSyncTick, setTimeSyncTick] = useState(0);
 
   const uid = userData?.uid;
@@ -480,7 +482,12 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   })();
 
   const foodLevel = useMemo(
-    () => computeLiveFoodLevel(farmState.foodLevel, farmState.foodUpdatedAt, pets.filter(p => !p.equipped && p.state === 'ranch').length, nowTick),
+    () => computeLiveFoodLevel(
+      farmState.foodLevel,
+      farmState.foodUpdatedAt,
+      pets.filter(p => !p.equipped && p.state === 'ranch' && !computePetLifeState(p, nowTick).isDependentBaby).length,
+      nowTick
+    ),
     [farmState.foodLevel, farmState.foodUpdatedAt, pets, nowTick]
   );
 
@@ -498,6 +505,8 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
 
   const handleAutonomousDrink = async (petId?: string) => {
     if (petId) {
+      const targetCheck = pets.find(p => p.id === petId);
+      if (targetCheck && computePetLifeState(targetCheck, nowTick).isDependentBaby) return;
       setLiveExtra(prev => {
         const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
         return { ...prev, [petId]: { ...cur, thirstDrop: 0, bladder: Math.max(5, cur.bladder - 10) } };
@@ -522,6 +531,8 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   };
 
   const handleAutonomousEat = (petId: string) => {
+    const targetCheck = pets.find(p => p.id === petId);
+    if (targetCheck && computePetLifeState(targetCheck, nowTick).isDependentBaby) return;
     setLiveExtra(prev => {
       const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
       return { ...prev, [petId]: { ...cur, hungerDrop: 0, bladder: Math.max(5, cur.bladder - 3) } };
@@ -556,6 +567,36 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         const updated = persistExtraToStats(target, { energy: nextE });
         setPets(prev => prev.map(p => (p.id === petId ? updated : p)));
         savePet(updated).catch(() => {});
+      }
+    }
+  };
+
+  const handlePetNurseTick = (babyId: string, motherId: string) => {
+    const nowIso = new Date().toISOString();
+    setLiveExtra(prev => {
+      const next = { ...prev };
+      const bc = next[babyId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
+      next[babyId] = { ...bc, hungerDrop: 0, thirstDrop: 0 };
+      const mc = next[motherId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
+      next[motherId] = { ...mc, energy: Math.max(12, mc.energy - 1.2), hungerDrop: mc.hungerDrop + 0.45, thirstDrop: mc.thirstDrop + 0.5 };
+      return next;
+    });
+    if (!visitorMode) {
+      const baby = pets.find(p => p.id === babyId);
+      if (baby) {
+        const curH = computed.get(babyId)?.hunger ?? baby.hunger;
+        const curT = computed.get(babyId)?.thirst ?? baby.thirst;
+        if (curH < 98 || curT < 98) {
+          const updated = {
+            ...baby,
+            hunger: Math.min(100, curH + 14),
+            thirst: Math.min(100, curT + 14),
+            hunger_updated_at: nowIso,
+            thirst_updated_at: nowIso,
+          };
+          setPets(prev => prev.map(p => p.id === babyId ? updated : p));
+          savePet(updated).catch(() => {});
+        }
       }
     }
   };
@@ -704,6 +745,21 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         await consumeOne(cmd.userItemId);
       }
       setMsg(`🍖 ${target.name || 'Pet'} cheirou e comeu ${cmd.foodTitle} da sua mão!`);
+      load();
+    } else if (cmd.kind === 'bottle_feed') {
+      const p = addPetRelationshipPoints({
+        ...target,
+        hunger: 100,
+        thirst: 100,
+        interaction: 100,
+        hunger_updated_at: nowIso,
+        thirst_updated_at: nowIso,
+        interaction_updated_at: nowIso,
+      }, 1);
+      const withH = withHistory(p, 'record', 'Recebeu mamadeira e cuidados diretos do jogador (filhote órfão).');
+      setPets(prev => prev.map(x => (x.id === target.id ? withH : x)));
+      await savePet(withH).catch(() => {});
+      setMsg(`🍼 ${target.name || 'Filhote'} foi alimentado e cuidado com carinho!`);
       load();
     } else if (cmd.kind === 'water') {
       const p = addPetRelationshipPoints({ ...target, thirst: 100, thirst_updated_at: nowIso }, 1);
@@ -1238,6 +1294,33 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     load();
   };
 
+  const doBottleFeedOrphan = () => {
+    if (!selected || (farmerRoutine.isWorkingHours && careCommand)) return;
+    enqueueOrRunCommand(
+      { id: `cmd_${Date.now()}`, kind: 'bottle_feed', petId: selected.id },
+      `🍼 Indo amamentar e cuidar de ${selected.name || selected.species_name}...`
+    );
+  };
+
+  const doFosterAdopt = async (femaleId: string) => {
+    if (!selected || visitorMode || !uid) return;
+    const female = pets.find(p => p.id === femaleId);
+    if (!female) {
+      setMsg('⚠️ Selecione uma fêmea da mesma espécie.');
+      return;
+    }
+    const fComp = computed.get(female.id);
+    const res = await attemptFosterAdoption({
+      baby: selected,
+      candidateFemale: female,
+      candidateNeeds: fComp ? { hunger: fComp.hunger, thirst: fComp.thirst, interaction: fComp.interaction } : undefined,
+      nowMs: nowTick,
+    });
+    setPets(prev => prev.map(p => (p.id === res.baby.id ? res.baby : p.id === res.female.id ? res.female : p)));
+    setMsg(res.message);
+    try { window.dispatchEvent(new CustomEvent('pets-changed')); } catch { /* noop */ }
+  };
+
   const doToggleBazarPet = async () => {
     if (!selected || visitorMode || !uid) return;
     if (selected.stats?.bazarListing?.forSale) {
@@ -1249,6 +1332,13 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     if (!hasBazarLicense) {
       setMsg('⚠️ Você precisa de uma Licença de Venda para anunciar pets no Bazar!');
       return;
+    }
+    const depBabies = getDependentBabiesForMother(selected, pets, nowTick);
+    if (depBabies.length > 0) {
+      const ok = window.confirm(
+        `⚠️ ${selected.name || selected.species_name} está cuidando de ${depBabies.map(b => b.name || b.species_name).join(', ')}!\n\nSe for vendida, seu(s) filhote(s) ficarão órfãos de mãe e precisarão dos seus cuidados ou de outra fêmea para amamentar.\n\nDeseja anunciar no Bazar mesmo assim?`
+      );
+      if (!ok) return;
     }
     const price = parseInt(petBazarPrice, 10);
     if (!price || price <= 0) {
@@ -1409,11 +1499,21 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     if (selected.equipped) {
       await supabase.from('pets').update({ equipped: false, state: 'ranch' }).eq('id', selected.id);
       setMsg('🔓 Pet desequipado.');
+      load();
     } else {
-      await equipPet(uid, selected.id);
-      setMsg('⚔️ Pet equipado para batalha! Ele ganhará XP nas batalhas.');
+      const block = getPetRecruitBlockReason(selected, pets, nowTick);
+      if (block) {
+        setMsg(block);
+        return;
+      }
+      try {
+        await equipPet(uid, selected.id);
+        setMsg('⚔️ Pet equipado para batalha! Ele ganhará XP nas batalhas.');
+        load();
+      } catch (e: any) {
+        setMsg(e?.message || '❌ Não foi possível recrutar este pet agora.');
+      }
     }
-    load();
   };
 
   const petViews: RanchPetView[] = pets.filter(p => p.state !== 'ran_away').map(p => {
@@ -1433,6 +1533,9 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     };
     const c = computed.get(p.id);
     const life = computePetLifeState(p, nowTick);
+    const activeMom = life.isDependentBaby ? getActiveMotherForBaby(p, pets, nowTick) : null;
+    const isOrphan = life.isDependentBaby && !activeMom;
+    const nursingBabies = getDependentBabiesForMother(p, pets, nowTick);
     return {
       id: p.id, name: p.name || p.species_name || 'Pet',
       speciesName: p.species_name || '',
@@ -1441,6 +1544,10 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       paceMult: life.paceMult,
       isElder: life.stage === 'elder',
       hasMissingLeg: life.hasMissingLeg,
+      isDependentBaby: life.isDependentBaby,
+      isOrphan,
+      motherPetId: activeMom?.id || null,
+      isNursingMother: nursingBabies.length > 0,
       sounds: petSounds,
       state: p.state, angry: c?.suggested === 'angry', sad: c?.suggested === 'sad', selected: p.id === selectedId,
       hunger: c?.hunger, thirst: c?.thirst, interaction: c?.interaction, training: p.training,
@@ -1462,31 +1569,68 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     </div>
   );
 
-  const renderActionButtons = (compact = false) => visitorMode ? (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: compact ? 4 : 10 }}>
-      <button onClick={doVisitorPet} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '0.4rem 0.75rem', borderRadius: 8, background: 'rgba(16,185,129,0.18)', border: '1px solid rgba(16,185,129,0.45)', color: '#6ee7b7', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>
-        💚 Fazer carinho (Visitante)
-      </button>
-    </div>
-  ) : (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: compact ? 4 : 10 }}>
-      {feedItems.length > 0 ? feedItems.slice(0, compact ? 3 : 6).map((f: any) => (
-        <button key={f.userItemId} disabled={!!careCommand} onClick={() => doFeed(f)} title={`${f.title} (+${f.feedHours}h)`} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(34,197,94,0.16)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.73rem', opacity: careCommand ? 0.55 : 1 }}>
-          <Utensils size={12} /> Alimentar ({f.title})
-        </button>
-      )) : <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Sem ração na mochila.</span>}
-      <button disabled={!!careCommand} onClick={doWater} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(59,130,246,0.16)', border: '1px solid rgba(59,130,246,0.4)', color: '#93c5fd', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.73rem', opacity: careCommand ? 0.55 : 1 }}><Droplet size={12} /> Dar água</button>
-      <button disabled={!!careCommand} onClick={doInteract} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(234,179,8,0.16)', border: '1px solid rgba(234,179,8,0.4)', color: '#fde68a', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.73rem', opacity: careCommand ? 0.55 : 1 }}><Smile size={12} /> Interagir</button>
-      <button disabled={!!careCommand} onClick={doBath} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(6,182,212,0.16)', border: '1px solid rgba(6,182,212,0.4)', color: '#67e8f9', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.73rem', opacity: careCommand ? 0.55 : 1 }}>🛁 Dar banho</button>
-      {selected && (
-        <>
-          <button onClick={startTrain} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(34,197,94,0.16)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac', cursor: 'pointer', fontSize: '0.73rem' }}><Dumbbell size={12} /> Treinar</button>
-          <button onClick={doEquipToggle} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: selected.equipped ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.15)', border: selected.equipped ? '1px solid rgba(16,185,129,0.5)' : '1px solid rgba(239,68,68,0.4)', color: selected.equipped ? '#6ee7b7' : '#fca5a5', cursor: 'pointer', fontSize: '0.73rem' }}>{selected.equipped ? '🔓 Desequipar' : '⚔️ Equipar'}</button>
-          {!compact && <button onClick={doReleasePet} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.72rem' }} title="Devolver para a natureza">🌿 Soltar</button>}
-        </>
-      )}
-    </div>
-  );
+  const renderActionButtons = (compact = false) => {
+    if (visitorMode) {
+      return (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: compact ? 4 : 10 }}>
+          <button onClick={doVisitorPet} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '0.4rem 0.75rem', borderRadius: 8, background: 'rgba(16,185,129,0.18)', border: '1px solid rgba(16,185,129,0.45)', color: '#6ee7b7', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>
+            💚 Fazer carinho (Visitante)
+          </button>
+        </div>
+      );
+    }
+    const selLife = selected ? computePetLifeState(selected, nowTick) : null;
+    const isDepBaby = Boolean(selLife?.isDependentBaby);
+    const activeMom = selected && isDepBaby ? getActiveMotherForBaby(selected, pets, nowTick) : null;
+    const isOrphanBaby = Boolean(isDepBaby && !activeMom);
+    const recruitBlock = selected ? getPetRecruitBlockReason(selected, pets, nowTick) : null;
+    return (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: compact ? 4 : 10 }}>
+        {isDepBaby ? (
+          isOrphanBaby ? (
+            <button disabled={!!careCommand} onClick={doBottleFeedOrphan} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.62rem', borderRadius: 8, background: 'rgba(244,63,94,0.22)', border: '1px solid rgba(244,63,94,0.55)', color: '#fecdd3', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.73rem', fontWeight: 700, opacity: careCommand ? 0.55 : 1 }}>
+              🍼 Amamentar / Cuidar (Órfão)
+            </button>
+          ) : (
+            <span style={{ fontSize: '0.72rem', padding: '0.26rem 0.55rem', borderRadius: 8, background: 'rgba(236,72,153,0.12)', border: '1px solid rgba(236,72,153,0.35)', color: '#fbcfe8' }}>
+              🤱 Mamando com {activeMom?.name || activeMom?.species_name} (não come no cocho)
+            </span>
+          )
+        ) : (
+          <>
+            {feedItems.length > 0 ? feedItems.slice(0, compact ? 3 : 6).map((f: any) => (
+              <button key={f.userItemId} disabled={!!careCommand} onClick={() => doFeed(f)} title={`${f.title} (+${f.feedHours}h)`} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(34,197,94,0.16)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.73rem', opacity: careCommand ? 0.55 : 1 }}>
+                <Utensils size={12} /> Alimentar ({f.title})
+              </button>
+            )) : <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Sem ração na mochila.</span>}
+            <button disabled={!!careCommand} onClick={doWater} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(59,130,246,0.16)', border: '1px solid rgba(59,130,246,0.4)', color: '#93c5fd', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.73rem', opacity: careCommand ? 0.55 : 1 }}><Droplet size={12} /> Dar água</button>
+          </>
+        )}
+        <button disabled={!!careCommand} onClick={doInteract} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(234,179,8,0.16)', border: '1px solid rgba(234,179,8,0.4)', color: '#fde68a', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.73rem', opacity: careCommand ? 0.55 : 1 }}><Smile size={12} /> Interagir</button>
+        <button disabled={!!careCommand} onClick={doBath} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(6,182,212,0.16)', border: '1px solid rgba(6,182,212,0.4)', color: '#67e8f9', cursor: careCommand ? 'wait' : 'pointer', fontSize: '0.73rem', opacity: careCommand ? 0.55 : 1 }}>🛁 Dar banho</button>
+        {selected && (
+          <>
+            <button onClick={startTrain} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(34,197,94,0.16)', border: '1px solid rgba(34,197,94,0.4)', color: '#86efac', cursor: 'pointer', fontSize: '0.73rem' }}><Dumbbell size={12} /> Treinar</button>
+            <button
+              onClick={doEquipToggle}
+              title={recruitBlock || undefined}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8,
+                background: selected.equipped ? 'rgba(16,185,129,0.2)' : recruitBlock ? 'rgba(148,163,184,0.12)' : 'rgba(239,68,68,0.15)',
+                border: selected.equipped ? '1px solid rgba(16,185,129,0.5)' : recruitBlock ? '1px solid rgba(148,163,184,0.35)' : '1px solid rgba(239,68,68,0.4)',
+                color: selected.equipped ? '#6ee7b7' : recruitBlock ? '#94a3b8' : '#fca5a5',
+                cursor: recruitBlock && !selected.equipped ? 'not-allowed' : 'pointer',
+                fontSize: '0.73rem',
+              }}
+            >
+              {selected.equipped ? '🔓 Desequipar' : recruitBlock ? '🔒 Bloqueado' : '⚔️ Equipar'}
+            </button>
+            {!compact && <button onClick={doReleasePet} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0.32rem 0.58rem', borderRadius: 8, background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-glass)', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.72rem' }} title="Devolver para a natureza">🌿 Soltar</button>}
+          </>
+        )}
+      </div>
+    );
+  };
 
   const renderFarmPanel = () => {
     const totalStockUnits = (farmState.harvestStock || []).reduce((s, e) => s + e.quantity, 0);
@@ -1808,6 +1952,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             onPetSleep={handleAutonomousSleep}
             onPetSleepTick={handlePetSleepTick}
             onPetSocialTick={handlePetSocialTick}
+            onPetNurseTick={handlePetNurseTick}
             onPetPoop={handleAutonomousPoop}
             onPetClean={handleAutonomousClean}
             onCompostDeposit={handleCompostDeposit}
@@ -2008,11 +2153,15 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                     : pets.map(p => {
                       const c = computed.get(p.id);
                       const life = computePetLifeState(p, nowTick);
+                      const isOrphan = life.isDependentBaby && !getActiveMotherForBaby(p, pets, nowTick);
+                      const nursing = getDependentBabiesForMother(p, pets, nowTick).length > 0;
                       const on = p.id === selectedId;
                       return (
                         <button key={p.id} onClick={() => setSelectedId(p.id)} style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 6, padding: '0.5rem', borderRadius: 8, marginBottom: 6, cursor: 'pointer', border: on ? '1px solid var(--accent-primary)' : '1px solid var(--border-glass)', background: on ? 'rgba(59,130,246,0.15)' : 'transparent', color: 'var(--text-primary)' }}>
                           <span style={{ fontSize: '0.86rem', fontWeight: 600, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{life.stageEmoji} {p.name || p.species_name || 'Pet'}</span>
                           <span style={{ fontSize: '0.64rem', color: 'var(--text-secondary)' }}>Nv.{p.level} · {formatPetAgeShort(life.ageDays)}</span>
+                          {isOrphan && <span title="Filhote órfão de mãe">😢</span>}
+                          {nursing && <span title="Fêmea com crias dependentes">🤱</span>}
                           {life.injuries.length > 0 && <span title={`${life.injuries.length} cicatriz(es)`}>🩹</span>}
                           {p.state === 'dead' && <span title="Morto">💀</span>}
                           {c?.suggested === 'angry' && <span title="Irritado">😠</span>}
@@ -2155,6 +2304,55 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                                   🕯️ Idade muito avançada ({Math.floor(life.ageDays)}/{life.genetics.lifespanDays} dias) — vigor reduzido.
                                 </div>
                               )}
+                              {(() => {
+                                const depBabies = getDependentBabiesForMother(selected, pets, nowTick);
+                                if (depBabies.length > 0) {
+                                  return (
+                                    <div style={{ padding: '5px 7px', borderRadius: 7, background: 'rgba(236,72,153,0.12)', border: '1px solid rgba(236,72,153,0.35)', color: '#fbcfe8', fontSize: '0.7rem' }}>
+                                      🤱 <b>Com crias ({depBabies.map(b => b.name || b.species_name).join(', ')})</b> — amamentando até ficarem independentes; recrutamento bloqueado até lá.
+                                    </div>
+                                  );
+                                }
+                                if (!life.isDependentBaby) return null;
+                                const activeMom = getActiveMotherForBaby(selected, pets, nowTick);
+                                if (activeMom) {
+                                  return (
+                                    <div style={{ padding: '5px 7px', borderRadius: 7, background: 'rgba(236,72,153,0.12)', border: '1px solid rgba(236,72,153,0.35)', color: '#fbcfe8', fontSize: '0.7rem' }}>
+                                      🤱 <b>Sendo amamentado por {activeMom.name || activeMom.species_name}</b> · Filhotes não comem no cocho e ficam independentes aos {life.dependencyDays} dias.
+                                    </div>
+                                  );
+                                }
+                                const candidates = pets.filter(m => m.id !== selected.id && evaluateFosterMotherCandidate(m, selected, computed.get(m.id), nowTick).eligible);
+                                return (
+                                  <div style={{ padding: '6px 8px', borderRadius: 8, background: 'rgba(244,63,94,0.14)', border: '1px solid rgba(244,63,94,0.45)', color: '#fecdd3', fontSize: '0.71rem', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                    <div>
+                                      😢 <b>Filhote Órfão de Mãe!</b> Não come em cocho — cuide com mamadeira ou tente uma fêmea da mesma espécie para amamentar.
+                                    </div>
+                                    {!visitorMode && (
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                                        <button onClick={doBottleFeedOrphan} disabled={!!careCommand} style={{ padding: '0.24rem 0.55rem', borderRadius: 7, background: 'rgba(244,63,94,0.32)', border: '1px solid rgba(251,113,133,0.7)', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: '0.7rem' }}>
+                                          🍼 Cuidar do Órfão
+                                        </button>
+                                        {candidates.length > 0 ? (
+                                          <>
+                                            <select value={fosterFemaleId || candidates[0].id} onChange={e => setFosterFemaleId(e.target.value)} style={{ padding: '0.22rem 0.45rem', borderRadius: 6, background: '#1e293b', border: '1px solid var(--border-glass)', color: '#fff', fontSize: '0.7rem', maxWidth: 240 }}>
+                                              {candidates.map(m => {
+                                                const ev = evaluateFosterMotherCandidate(m, selected, computed.get(m.id), nowTick);
+                                                return <option key={m.id} value={m.id}>{m.name || m.species_name} ({ev.chancePct}% · {ev.label})</option>;
+                                              })}
+                                            </select>
+                                            <button onClick={() => doFosterAdopt(fosterFemaleId || candidates[0].id)} style={{ padding: '0.24rem 0.55rem', borderRadius: 7, background: 'rgba(236,72,153,0.28)', border: '1px solid rgba(236,72,153,0.65)', color: '#fbcfe8', fontWeight: 700, cursor: 'pointer', fontSize: '0.7rem' }}>
+                                              🤱 Tentar Amamentação
+                                            </button>
+                                          </>
+                                        ) : (
+                                          <span style={{ fontSize: '0.68rem', color: '#fde68a' }}>Sem fêmea adulta da mesma espécie disponível para adotar.</span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                               {life.injuries.length > 0 && (
                                 <div style={{ marginTop: 3, display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 5 }}>
                                   <div style={{ fontSize: '0.69rem', fontWeight: 700, color: '#fda4af' }}>🩹 Cicatrizes & Marcas de Vida Selvagem:</div>

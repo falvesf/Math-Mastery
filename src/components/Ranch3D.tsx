@@ -28,6 +28,10 @@ export interface RanchPetView {
   paceMult?: number; // multiplicador de disposição/velocidade (idade + patas)
   isElder?: boolean;
   hasMissingLeg?: boolean;
+  isDependentBaby?: boolean;
+  isOrphan?: boolean;
+  motherPetId?: string | null;
+  isNursingMother?: boolean;
   sounds?: { grunt?: string; attack?: string; hurt?: string };
   state: 'ranch' | 'equipped' | 'ran_away' | 'dead';
   angry?: boolean;
@@ -45,6 +49,7 @@ export interface RanchPetView {
 
 export type RanchCareCommand =
   | { id: string; kind: 'feed'; petId: string; foodTitle: string; foodImageUrl?: string; feedHours: number; isFavorite?: boolean; userItemId: string; fromStock?: boolean }
+  | { id: string; kind: 'bottle_feed'; petId: string }
   | { id: string; kind: 'water'; petId: string }
   | { id: string; kind: 'interact'; petId: string }
   | { id: string; kind: 'bath'; petId: string }
@@ -85,6 +90,7 @@ interface Ranch3DProps {
   onPetSleep?: (petId: string) => void;
   onPetSleepTick?: (petId: string, deltaEnergy: number) => void;
   onPetSocialTick?: (petId: string, deltaInteraction: number) => void;
+  onPetNurseTick?: (babyId: string, motherId: string) => void;
   onPetPoop?: (petId: string) => void;
   onPetClean?: () => void;
   onCompostDeposit?: (kind: 'poop' | 'spoiled', qty: number) => void;
@@ -223,6 +229,7 @@ export default function Ranch3D({
   onPetSleep,
   onPetSleepTick,
   onPetSocialTick,
+  onPetNurseTick,
   onPetPoop,
   onPetClean,
   onCompostDeposit,
@@ -273,6 +280,7 @@ export default function Ranch3D({
   const onPetSleepRef = useRef(onPetSleep); onPetSleepRef.current = onPetSleep;
   const onPetSleepTickRef = useRef(onPetSleepTick); onPetSleepTickRef.current = onPetSleepTick;
   const onPetSocialTickRef = useRef(onPetSocialTick); onPetSocialTickRef.current = onPetSocialTick;
+  const onPetNurseTickRef = useRef(onPetNurseTick); onPetNurseTickRef.current = onPetNurseTick;
   const onPetPoopRef = useRef(onPetPoop); onPetPoopRef.current = onPetPoop;
   const onPetCleanRef = useRef(onPetClean); onPetCleanRef.current = onPetClean;
   const onCompostDepositRef = useRef(onCompostDeposit); onCompostDepositRef.current = onCompostDeposit;
@@ -1162,7 +1170,7 @@ export default function Ranch3D({
     };
 
     // Pets no cercado
-    type PetMode = 'graze' | 'eat' | 'drink' | 'sleep' | 'play' | 'fight' | 'mentor' | 'run' | 'pause' | 'rooster_crow' | 'care_hold';
+    type PetMode = 'graze' | 'eat' | 'drink' | 'sleep' | 'play' | 'fight' | 'mentor' | 'run' | 'pause' | 'rooster_crow' | 'care_hold' | 'nurse';
     interface PetActor {
       id: string;
       name: string;
@@ -1176,6 +1184,11 @@ export default function Ranch3D({
       paceMult?: number;
       isElder?: boolean;
       hasMissingLeg?: boolean;
+      isDependentBaby?: boolean;
+      isOrphan?: boolean;
+      motherPetId?: string | null;
+      isNursingMother?: boolean;
+      nurseTickAcc?: number;
       mode: PetMode;
       modeTimer: number;
       tx: number;
@@ -1381,6 +1394,10 @@ export default function Ranch3D({
           paceMult: p.paceMult ?? 1,
           isElder: !!p.isElder,
           hasMissingLeg: !!p.hasMissingLeg,
+          isDependentBaby: !!p.isDependentBaby,
+          isOrphan: !!p.isOrphan,
+          motherPetId: p.motherPetId || null,
+          isNursingMother: !!p.isNursingMother,
           mode: initMode, modeTimer: initTimer,
           tx: initTarget.x, tz: initTarget.z, speed: (initMode === 'graze' ? 2.1 : 2.6) * (p.paceMult ?? 1), curSpeed: 0, yaw: initYaw,
           angry: !!p.angry, sad: !!p.sad, dead: p.state === 'dead',
@@ -1695,6 +1712,10 @@ export default function Ranch3D({
         pg.paceMult = pLive.paceMult ?? pg.paceMult ?? 1;
         pg.isElder = !!pLive.isElder;
         pg.hasMissingLeg = !!pLive.hasMissingLeg;
+        pg.isDependentBaby = !!pLive.isDependentBaby;
+        pg.isOrphan = !!pLive.isOrphan;
+        pg.motherPetId = pLive.motherPetId || null;
+        pg.isNursingMother = !!pLive.isNursingMother;
         pg.hunger = pLive.hunger ?? pg.hunger; pg.thirst = pLive.thirst ?? pg.thirst;
         pg.interaction = pLive.interaction ?? pg.interaction; pg.training = pLive.training ?? pg.training;
         pg.energy = pLive.energy ?? pg.energy; pg.hygiene = pLive.hygiene ?? pg.hygiene; pg.bladder = pLive.bladder ?? pg.bladder;
@@ -1728,15 +1749,41 @@ export default function Ranch3D({
         playPetSound(pg, 'grunt', 0.42, 4500);
       }
 
+      // Filhote dependente NÃO come no cocho e NÃO bebe no bebedouro: é amamentado/cuidado pela mãe (ou aguarda cuidados do jogador se órfão)!
+      if (pg.isDependentBaby) {
+        const momIdx = pg.motherPetId ? petGroups.findIndex(x => x.id === pg.motherPetId && !x.dead) : -1;
+        const mom = momIdx >= 0 ? petGroups[momIdx] : null;
+        if (mom && (pg.hunger < 84 || pg.thirst < 84 || Math.random() < 0.55)) {
+          pg.mode = 'nurse';
+          pg.playTargetIdx = momIdx;
+          pg.tx = mom.g.position.x + 0.55;
+          pg.tz = mom.g.position.z + 0.55;
+          pg.speed = 2.7;
+          pg.modeTimer = 5.5 + Math.random() * 2.5;
+          if (Math.random() < 0.6) playPetSound(pg, 'grunt', 0.36, 7500);
+          return;
+        }
+        if (pg.isOrphan && (pg.hunger < 80 || pg.thirst < 80)) {
+          const sp = hasHay ? sleepSpot(selfIdx) : resolveStaticCollision(pg.g.position.x, pg.g.position.z, 0.35, false);
+          pg.mode = 'pause';
+          pg.tx = sp.x;
+          pg.tz = sp.z;
+          pg.speed = 1.6;
+          pg.modeTimer = 4.2;
+          playPetSound(pg, 'hurt', 0.38, 7000);
+          return;
+        }
+      }
+
       if (nightRestMode) {
         // Período noturno (19h30 às 05h00, ou até o galo cantar às 04h30): atende necessidades básicas essenciais se baixas, senão descansa/dorme!
-        if (pg.thirst < 50 && hasWater && curWL > 4) {
+        if (!pg.isDependentBaby && pg.thirst < 50 && hasWater && curWL > 4) {
           const slot = WATER_SLOTS[selfIdx % WATER_SLOTS.length];
           pg.mode = 'drink'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = 2.4; pg.modeTimer = 4.5;
           playPetSound(pg, pg.thirst < 20 ? 'hurt' : 'grunt', 0.42, 7000);
           return;
         }
-        if (pg.hunger < 50 && hasFood && curFL > 4) {
+        if (!pg.isDependentBaby && pg.hunger < 50 && hasFood && curFL > 4) {
           const slot = FOOD_SLOTS[selfIdx % FOOD_SLOTS.length];
           pg.mode = 'eat'; pg.tx = slot.x; pg.tz = slot.z; pg.speed = 2.4; pg.modeTimer = 4.5;
           playPetSound(pg, pg.hunger < 20 ? 'hurt' : 'grunt', 0.42, 7000);
@@ -1753,8 +1800,8 @@ export default function Ranch3D({
         hayMessy = true; return;
       }
 
-      const thirstChance = pg.thirst < 20 ? 1.0 : pg.thirst < 50 ? 0.68 : pg.thirst < 80 ? 0.35 : 0;
-      const hungerChance = pg.hunger < 20 ? 1.0 : pg.hunger < 50 ? 0.68 : pg.hunger < 80 ? 0.35 : 0;
+      const thirstChance = pg.isDependentBaby ? 0 : (pg.thirst < 20 ? 1.0 : pg.thirst < 50 ? 0.68 : pg.thirst < 80 ? 0.35 : 0);
+      const hungerChance = pg.isDependentBaby ? 0 : (pg.hunger < 20 ? 1.0 : pg.hunger < 50 ? 0.68 : pg.hunger < 80 ? 0.35 : 0);
 
       if (thirstChance > 0 && hasWater && curWL > 4 && (pg.thirst <= pg.hunger || hungerChance === 0) && Math.random() < thirstChance) {
         const slot = WATER_SLOTS[selfIdx % WATER_SLOTS.length];
@@ -2077,6 +2124,13 @@ export default function Ranch3D({
                 const treat = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.26), new THREE.MeshStandardMaterial({ color: 0xf59e0b }));
                 farmerActor.heldItemGroup.add(treat);
               }
+            } else if (cmd.kind === 'bottle_feed') {
+              const bottle = new THREE.Group();
+              const bodyM = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.28, 12), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }));
+              const tipM = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.06, 0.09, 10), new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.5 }));
+              tipM.position.y = 0.18;
+              bottle.add(bodyM, tipM);
+              farmerActor.heldItemGroup.add(bottle);
             }
           } else {
             onCareCompleteRef.current?.(cmd);
@@ -2100,6 +2154,10 @@ export default function Ranch3D({
           pg.paceMult = pLive.paceMult ?? pg.paceMult ?? 1;
           pg.isElder = !!pLive.isElder;
           pg.hasMissingLeg = !!pLive.hasMissingLeg;
+          pg.isDependentBaby = !!pLive.isDependentBaby;
+          pg.isOrphan = !!pLive.isOrphan;
+          pg.motherPetId = pLive.motherPetId || null;
+          pg.isNursingMother = !!pLive.isNursingMother;
           const nextAppKey = `${JSON.stringify(pLive.appearance || null)}|${(pLive.visualScale ?? 1).toFixed(3)}`;
           if (pg.appearanceKey !== nextAppKey) {
             pg.appearanceKey = nextAppKey;
@@ -2116,11 +2174,14 @@ export default function Ranch3D({
         }
 
         pg.modeTimer -= dt;
-        if ((pg.mode === 'play' || pg.mode === 'fight' || pg.mode === 'mentor') && pg.playTargetIdx != null && petGroups[pg.playTargetIdx] && !petGroups[pg.playTargetIdx].dead) {
+        if ((pg.mode === 'play' || pg.mode === 'fight' || pg.mode === 'mentor' || pg.mode === 'nurse') && pg.playTargetIdx != null && petGroups[pg.playTargetIdx] && !petGroups[pg.playTargetIdx].dead) {
           const mate = petGroups[pg.playTargetIdx];
           if (pg.mode === 'play') {
             pg.tx = mate.g.position.x + Math.cos(t * 2.5 + idx) * 1.15;
             pg.tz = mate.g.position.z + Math.sin(t * 2.5 + idx) * 1.15;
+          } else if (pg.mode === 'nurse') {
+            pg.tx = mate.g.position.x + 0.58;
+            pg.tz = mate.g.position.z + 0.42;
           } else {
             pg.tx = mate.g.position.x + 1.05;
             pg.tz = mate.g.position.z + 0.25;
@@ -2215,6 +2276,8 @@ export default function Ranch3D({
           const nearPoop = poopList.some(pp => Math.hypot(pp.x - pg.g.position.x, pp.z - pg.g.position.z) < 1.8);
           const thought = pg.angry ? '😠💢'
             : nearPoop ? '🤢💨'
+            : pg.mode === 'nurse' ? '🍼💛'
+            : (pg.isOrphan && (pg.hunger < 80 || pg.thirst < 80)) ? '🍼😢'
             : pg.thirst < 20 && pg.mode === 'drink' ? '‼️💧'
             : pg.hunger < 20 && pg.mode === 'eat' ? '‼️🌾'
             : pg.thirst < 80 && pg.mode === 'drink' ? '💧🥣'
@@ -2297,11 +2360,42 @@ export default function Ranch3D({
             pg.base.position.y = Math.abs(Math.sin(t * 9)) * 0.08;
             pg.g.position.y = 0;
             setActorBubble(pg, 'Cocoricóóó! 🐓🎶', 'speech');
+          } else if (pg.mode === 'nurse') {
+            const mom = pg.playTargetIdx != null ? petGroups[pg.playTargetIdx] : null;
+            if (mom && !mom.dead) {
+              pg.yaw = lerpAngle(pg.yaw, Math.atan2(mom.g.position.x - pg.g.position.x, mom.g.position.z - pg.g.position.z), 0.18);
+              pg.g.rotation.y = pg.yaw;
+              pg.base.rotation.x = 0.24 + Math.sin(t * 10) * 0.08;
+              pg.g.position.y = 0;
+              setActorBubble(pg, '🍼💛', 'thought');
+              if (mom.mode !== 'sleep' && mom.mode !== 'care_hold') {
+                setActorBubble(mom, '🤱💛', 'thought');
+              }
+              pg.nurseTickAcc = (pg.nurseTickAcc || 0) + dt;
+              if (pg.nurseTickAcc >= 0.85) {
+                pg.nurseTickAcc = 0;
+                onPetNurseTickRef.current?.(pg.id, mom.id);
+              }
+            }
           } else if (pg.mode === 'pause') {
             pg.base.rotation.x = 0;
             pg.base.position.y = 0;
             pg.g.position.y = 0;
-            const mood = dayNightRef.current?.roosterWokeRanch ? '🐓⏰' : pg.angry ? '😠💢' : pg.sad ? '😢💔' : pg.thirst < 65 ? '💧🥣' : pg.hunger < 65 ? '🌾🍽️' : '❤️';
+            const mood = (pg.isOrphan && (pg.hunger < 80 || pg.thirst < 80))
+              ? '🍼😢'
+              : dayNightRef.current?.roosterWokeRanch
+                ? '🐓⏰'
+                : pg.angry
+                  ? '😠💢'
+                  : pg.sad
+                    ? '😢💔'
+                    : pg.isNursingMother
+                      ? '🤱💛'
+                      : (!pg.isDependentBaby && pg.thirst < 65)
+                        ? '💧🥣'
+                        : (!pg.isDependentBaby && pg.hunger < 65)
+                          ? '🌾🍽️'
+                          : '❤️';
             setActorBubble(pg, mood, 'thought');
           } else {
             pg.base.rotation.x = 0.16 + Math.sin(t * 4) * 0.05;
@@ -2618,6 +2712,36 @@ export default function Ranch3D({
                     if (activeCare.heldSprite) activeCare.heldSprite.scale.setScalar(0.42 * rem);
                     else if (farmerActor.heldItemGroup.children[0]) farmerActor.heldItemGroup.children[0].scale.setScalar(rem);
                     onCareStepRef.current?.(pet.id, 'hunger', 7);
+                    if (ac.bitesDone >= 4) {
+                      const finished = cmd;
+                      cleanupCareScene();
+                      onCareCompleteRef.current?.(finished);
+                    }
+                  }
+                }
+              } else if (cmd.kind === 'bottle_feed') {
+                if (ac.phase === 'approaching') {
+                  setActorBubble(farmerActor, `Trouxe leitinho, ${pet.name}! 🍼`, 'speech');
+                  setActorBubble(pet, '🍼👀', 'thought');
+                  if (walkFarmerNearPet(3.8)) {
+                    ac.phase = 'biting';
+                    ac.elapsed = 0;
+                    ac.tickAcc = 0;
+                    playPetSound(pet, 'grunt', 0.48, 1200, true);
+                  }
+                } else {
+                  faceEachOther();
+                  farmerActor.po.skin.rightArm.rotation.x = -1.0;
+                  pet.base.rotation.x = 0.20 + Math.sin(t * 11) * 0.08;
+                  setActorBubble(farmerActor, `Calma, pequenino... (${ac.bitesDone}/4)`, 'speech');
+                  setActorBubble(pet, '🍼😋💛', 'thought');
+                  ac.tickAcc += dt;
+                  if (ac.tickAcc >= 0.8) {
+                    ac.tickAcc = 0;
+                    ac.bitesDone += 1;
+                    onCareStepRef.current?.(pet.id, 'hunger', 12);
+                    onCareStepRef.current?.(pet.id, 'thirst', 12);
+                    onCareStepRef.current?.(pet.id, 'interaction', 8);
                     if (ac.bitesDone >= 4) {
                       const finished = cmd;
                       cleanupCareScene();

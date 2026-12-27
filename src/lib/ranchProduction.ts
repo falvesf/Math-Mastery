@@ -1,6 +1,8 @@
 import { supabase } from './supabase';
 import { addPetRelationshipPoints, savePet, withHistory, type Pet } from './pets';
-import { breedPetGenetics, computePetLifeState } from './petGenetics';
+import {
+  breedPetGenetics, computePetLifeState, ensurePetGenetics, evaluateFosterMotherCandidate,
+} from './petGenetics';
 
 export interface AnimalPeriodicProduct {
   itemId?: string;
@@ -301,9 +303,111 @@ export async function breedPetsInRanch(params: {
   if (error) return { error: error.message };
 
   await Promise.all([
-    savePet(withHistory({ ...parentA, stats: { ...(parentA.stats || {}), lastBredAt: nowIso } }, 'record', `Teve um filhote com ${parentB.name || baseName}!`)),
-    savePet(withHistory({ ...parentB, stats: { ...(parentB.stats || {}), lastBredAt: nowIso } }, 'record', `Teve um filhote com ${parentA.name || baseName}!`)),
+    savePet(withHistory({
+      ...parentA,
+      stats: {
+        ...(parentA.stats || {}),
+        lastBredAt: nowIso,
+        genetics: { ...ensurePetGenetics(parentA, now), hasBredOnce: true },
+      },
+    }, 'record', `Teve um filhote com ${parentB.name || baseName}!`)),
+    savePet(withHistory({
+      ...parentB,
+      stats: {
+        ...(parentB.stats || {}),
+        lastBredAt: nowIso,
+        genetics: { ...ensurePetGenetics(parentB, now), hasBredOnce: true },
+      },
+    }, 'record', `Teve um filhote com ${parentA.name || baseName}!`)),
   ]);
 
   return { baby: inserted as Pet };
+}
+
+/**
+ * Tenta fazer uma outra fêmea da mesma espécie adotar e amamentar um filhote órfão.
+ * Fêmeas muito novas ou inexperientes podem rejeitar; experientes ou maduras têm maior chance.
+ */
+export async function attemptFosterAdoption(params: {
+  baby: Pet;
+  candidateFemale: Pet;
+  candidateNeeds?: { hunger?: number; thirst?: number; interaction?: number };
+  nowMs?: number;
+}): Promise<{ accepted: boolean; chancePct: number; baby: Pet; female: Pet; message: string }> {
+  const nowMs = params.nowMs ?? Date.now();
+  const { baby, candidateFemale, candidateNeeds } = params;
+  const evalRes = evaluateFosterMotherCandidate(candidateFemale, baby, candidateNeeds, nowMs);
+  if (!evalRes.eligible) {
+    return {
+      accepted: false,
+      chancePct: 0,
+      baby,
+      female: candidateFemale,
+      message: `⚠️ ${evalRes.blockedReason || 'Fêmea não pode amamentar este filhote.'}`,
+    };
+  }
+
+  const babyGen = ensurePetGenetics(baby, nowMs);
+  const femaleGen = ensurePetGenetics(candidateFemale, nowMs);
+  const babyName = baby.name || baby.species_name || 'Filhote';
+  const femName = candidateFemale.name || candidateFemale.species_name || 'Fêmea';
+  const roll = Math.random() * 100;
+
+  if (roll < evalRes.chancePct) {
+    const nextBaby = withHistory(
+      {
+        ...baby,
+        interaction: Math.min(100, (baby.interaction ?? 50) + 18),
+        interaction_updated_at: new Date(nowMs).toISOString(),
+        stats: {
+          ...(baby.stats || {}),
+          genetics: { ...babyGen, fosterMotherId: candidateFemale.id },
+        },
+      },
+      'achievement',
+      `Foi adotado e começou a ser amamentado por ${femName} (${evalRes.chancePct}% de afinidade).`
+    );
+    const nextFemale = withHistory(
+      {
+        ...candidateFemale,
+        stats: {
+          ...(candidateFemale.stats || {}),
+          genetics: { ...femaleGen, hasBredOnce: true },
+        },
+      },
+      'achievement',
+      `Acolheu e passou a amamentar o filhote órfão ${babyName}!`
+    );
+    await Promise.all([savePet(nextBaby), savePet(nextFemale)]);
+    return {
+      accepted: true,
+      chancePct: evalRes.chancePct,
+      baby: nextBaby,
+      female: nextFemale,
+      message: `🤱 ${femName} acolheu ${babyName} e passou a amamentá-lo! (${evalRes.chancePct}% de chance)`,
+    };
+  }
+
+  const rejMap = { ...(babyGen.fosterRejections || {}), [candidateFemale.id]: new Date(nowMs).toISOString() };
+  const nextBaby = withHistory(
+    {
+      ...baby,
+      interaction: Math.max(0, (baby.interaction ?? 50) - 8),
+      interaction_updated_at: new Date(nowMs).toISOString(),
+      stats: {
+        ...(baby.stats || {}),
+        genetics: { ...babyGen, fosterRejections: rejMap },
+      },
+    },
+    'record',
+    `${femName} rejeitou amamentar ${babyName} (${evalRes.label.toLowerCase()} — ${evalRes.chancePct}%).`
+  );
+  await savePet(nextBaby);
+  return {
+    accepted: false,
+    chancePct: evalRes.chancePct,
+    baby: nextBaby,
+    female: candidateFemale,
+    message: `💔 ${femName} rejeitou amamentar ${babyName} (${evalRes.reasons.join(', ') || evalRes.label}). Cuide manualmente ou tente uma fêmea mais experiente!`,
+  };
 }

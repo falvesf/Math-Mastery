@@ -1,6 +1,8 @@
 import { supabase } from './supabase';
 import type { PetAppearance } from './petCustomization';
-import type { PetGenetics, PetInjury } from './petGenetics';
+import {
+  computePetLifeState, getDependentBabiesForMother, type PetGenetics, type PetInjury,
+} from './petGenetics';
 
 export interface PetBazarListing {
   forSale: boolean;
@@ -318,6 +320,7 @@ export async function fetchBazarPets(tenantId?: string | null): Promise<Pet[]> {
 
 /** Compra um pet no Bazar: transfere propriedade preservando nome, cor, acessórios, nível e treino. */
 export async function buyBazarPet(pet: Pet, buyerId: string, buyerName: string): Promise<Pet> {
+  const prevOwnerId = pet.student_id;
   const nowIso = new Date().toISOString();
   const nextStats = { ...(pet.stats || {}) };
   delete nextStats.bazarListing;
@@ -348,6 +351,30 @@ export async function buyBazarPet(pet: Pet, buyerId: string, buyerName: string):
     history: transferred.history,
   }).eq('id', pet.id);
   if (error) throw error;
+
+  // Se era mãe de filhotes dependentes no rancho do vendedor, registra que ficaram órfãos
+  try {
+    if (prevOwnerId && prevOwnerId !== buyerId) {
+      const sellerPets = await fetchPets(prevOwnerId);
+      const nowMs = Date.now();
+      for (const b of sellerPets) {
+        if (b.state !== 'ranch') continue;
+        const life = computePetLifeState(b, nowMs);
+        if (!life.isDependentBaby) continue;
+        const g = life.genetics;
+        if (String(g.parents?.motherId || '') === String(pet.id) || String(g.fosterMotherId || '') === String(pet.id)) {
+          const orphanNote = withHistory(
+            g.fosterMotherId === pet.id
+              ? { ...b, stats: { ...(b.stats || {}), genetics: { ...g, fosterMotherId: null } } }
+              : b,
+            'record',
+            `Ficou órfão de mãe após a venda de ${pet.name || pet.species_name || 'sua mãe'} no Bazar. Precisa de cuidados do jogador ou de uma mãe adotiva!`
+          );
+          await savePet(orphanNote).catch(() => {});
+        }
+      }
+    }
+  } catch { /* noop */ }
   return transferred;
 }
 
@@ -421,9 +448,31 @@ export function petXpToNext(level: number): number {
   return Math.round(300 * Math.max(1, level));
 }
 
+/** Verifica se um pet pode ser recrutado/equipado para batalhas e aventuras. */
+export function getPetRecruitBlockReason(pet: Pet, allPets: Pet[], nowMs = Date.now()): string | null {
+  if (!pet || pet.state === 'dead' || pet.state === 'ran_away') return 'Este animal não está disponível no rancho.';
+  const life = computePetLifeState(pet, nowMs);
+  if (life.isDependentBaby) {
+    const left = Math.max(0.1, life.dependencyDays - life.ageDays).toFixed(1).replace('.', ',');
+    return `🍼 ${pet.name || pet.species_name} ainda é filhote dependente e não pode ser recrutado (fica independente em ${left}d).`;
+  }
+  const babies = getDependentBabiesForMother(pet, allPets, nowMs);
+  if (babies.length > 0) {
+    const names = babies.map(b => b.name || b.species_name || 'Filhote').join(', ');
+    return `🤱 ${pet.name || pet.species_name} está cuidando de cria(s) (${names}) e não pode ser recrutada até que fiquem independentes!`;
+  }
+  return null;
+}
+
 /** Equipa um pet para batalha (só um por vez). */
 export async function equipPet(studentId: string, petId: string): Promise<void> {
   if (!studentId) return;
+  const allPets = await fetchPets(studentId);
+  const target = allPets.find(p => String(p.id) === String(petId));
+  if (target) {
+    const block = getPetRecruitBlockReason(target, allPets);
+    if (block) throw new Error(block);
+  }
   await supabase.from('pets').update({ equipped: false, state: 'ranch' }).eq('student_id', studentId).eq('equipped', true);
   await supabase.from('pets').update({ equipped: true, state: 'equipped' }).eq('id', petId).eq('student_id', studentId);
 }
