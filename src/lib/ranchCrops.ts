@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { getRealUtcMs } from './serverTime';
 import type { SeasonId } from './ranchWeather';
 
 export type PlantVisualType = 'tree' | 'plant' | 'flower';
@@ -94,7 +95,7 @@ export function farmingSkillFromXp(xp: number): { level: number; nextLevelXp: nu
 export function computeCropProgress(
   slot: CropPlotSlot,
   farmingLevel = 1,
-  now = Date.now(),
+  now = getRealUtcMs(),
   seasonMult = 1,
   weatherMult = 1
 ): CropProgress {
@@ -149,7 +150,7 @@ export function computeCropProgress(
   };
 }
 
-export function computeLiveFoodLevel(foodLevel: number, foodUpdatedAt: string, petsCount: number, now = Date.now()): number {
+export function computeLiveFoodLevel(foodLevel: number, foodUpdatedAt: string, petsCount: number, now = getRealUtcMs()): number {
   const hrs = Math.max(0, (now - new Date(foodUpdatedAt).getTime()) / 3600000);
   const ratePerHour = (100 / 28) * Math.max(0.5, Math.min(3, petsCount * 0.7 || 0.7));
   return Math.max(0, Math.min(100, (Number(foodLevel) || 0) - ratePerHour * hrs));

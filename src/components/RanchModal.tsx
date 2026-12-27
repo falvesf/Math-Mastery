@@ -26,6 +26,9 @@ import {
   type SeasonId, type TenantWeatherState,
 } from '../lib/ranchWeather';
 import {
+  getBrasiliaAsLocalDate, getRanchDayNightState, getRealUtcMs, syncServerTime,
+} from '../lib/serverTime';
+import {
   resolveSpeciesProduction, isPeriodicProductReady, collectAnimalProduct,
   butcherAnimalForDrops, breedPetsInRanch,
 } from '../lib/ranchProduction';
@@ -125,6 +128,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const [agroInvestInput, setAgroInvestInput] = useState<Record<string, string>>({ agro_graos: '100', coop_pecuaria: '100' });
   const [petBazarPrice, setPetBazarPrice] = useState('500');
   const [breedPartnerId, setBreedPartnerId] = useState('');
+  const [timeSyncTick, setTimeSyncTick] = useState(0);
 
   const uid = userData?.uid;
   const tenantId = userData?.tenantId || null;
@@ -192,11 +196,14 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         tenantId
           ? supabase.from('store_items').select('*').eq('tenant_id', tenantId)
           : supabase.from('store_items').select('*'),
-        loadOrSyncTenantWeather(tenantId).catch(() => null),
+        syncServerTime(true).then(() => { setTimeSyncTick(x => x + 1); return loadOrSyncTenantWeather(tenantId); }).catch(() => null),
       ]);
+      const realNow = getRealUtcMs();
+      setNowTick(realNow);
+      setTimeSyncTick(x => x + 1);
       if (weatherRes) setTenantWeather(weatherRes);
-      const curSeason = getCurrentSeasonInfo();
-      const curWeatherDesc = weatherRes ? describeWeather(weatherRes, curSeason) : null;
+      const curSeason = getCurrentSeasonInfo(getBrasiliaAsLocalDate(realNow));
+      const curWeatherDesc = weatherRes ? describeWeather(weatherRes, curSeason, realNow) : null;
       if (tenantId && !visitorMode) {
         loadBankAccount(uid, tenantId).then(setBankAcc).catch(() => {});
       }
@@ -207,7 +214,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       const cleanedSlots = fState.slots.map(s => {
         if (s.state === 'planted') {
           const effSlot = curWeatherDesc?.autoWaters ? { ...s, watered: true } : s;
-          const prog = computeCropProgress(effSlot, fSkill.level, Date.now(), curSeason.growthMult, curWeatherDesc?.growthMult ?? 1);
+          const prog = computeCropProgress(effSlot, fSkill.level, realNow, curSeason.growthMult, curWeatherDesc?.growthMult ?? 1);
           if (prog.isSpoiled) {
             spoiledNow += 1;
             return { index: s.index, state: 'tilled' as const, soilQuality: s.soilQuality, watered: false, fertilized: false };
@@ -302,7 +309,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
 
   useEffect(() => { if (isOpen) load(); /* eslint-disable-next-line */ }, [isOpen, uid]);
 
-  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [nowTick, setNowTick] = useState(() => getRealUtcMs());
   const [liveExtra, setLiveExtra] = useState<Record<string, { energy: number; hygiene: number; bladder: number; hungerDrop: number; thirstDrop: number; interDrop: number }>>(() => getAdvancedLiveExtra(uid));
 
   useEffect(() => {
@@ -318,9 +325,16 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
 
   useEffect(() => {
     if (!isOpen) return;
-    setNowTick(Date.now());
+    syncServerTime(false).then(() => { setNowTick(getRealUtcMs()); setTimeSyncTick(x => x + 1); }).catch(() => {});
+    setNowTick(getRealUtcMs());
     const id = setInterval(() => {
-      setNowTick(Date.now());
+      const realNow = getRealUtcMs();
+      setNowTick(realNow);
+      const curDayNight = getRanchDayNightState(
+        pets.some(x => x.state !== 'ran_away' && x.state !== 'dead' && /galo|rooster/i.test(`${x.species_name || ''} ${x.name || ''}`)),
+        realNow
+      );
+      const sleepSlow = curDayNight.isSleepingHours ? 0.35 : 1.0;
       setLiveExtra(prev => {
         const next = { ...prev };
         for (const p of pets) {
@@ -334,12 +348,12 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             interDrop: 0,
           };
           next[p.id] = {
-            energy: Math.max(5, cur.energy - 0.35),
-            hygiene: Math.max(5, cur.hygiene - 0.25),
-            bladder: Math.max(5, cur.bladder - 0.75),
-            hungerDrop: cur.hungerDrop + 0.08,
-            thirstDrop: cur.thirstDrop + 0.1,
-            interDrop: cur.interDrop + 0.07,
+            energy: curDayNight.isSleepingHours ? cur.energy : Math.max(5, cur.energy - 0.045),
+            hygiene: Math.max(5, cur.hygiene - 0.03 * sleepSlow),
+            bladder: Math.max(5, cur.bladder - 0.055 * sleepSlow),
+            hungerDrop: cur.hungerDrop + 0.012 * sleepSlow,
+            thirstDrop: cur.thirstDrop + 0.015 * sleepSlow,
+            interDrop: cur.interDrop + 0.010 * sleepSlow,
           };
         }
         return next;
@@ -349,7 +363,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       if (!visitorMode) {
         for (const p of pets) {
           if (p.equipped || p.state === 'dead' || p.state === 'ran_away') continue;
-          const c = computePet(p, Date.now());
+          const c = computePet(p, realNow);
           const ex = liveExtra[p.id];
           const curH = Math.max(0, c.hunger - (ex?.hungerDrop || 0));
           const curT = Math.max(0, c.thirst - (ex?.thirstDrop || 0));
@@ -434,7 +448,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         if (target) {
           const nowIso = new Date().toISOString();
           const curThirst = computed.get(petId)?.thirst ?? target.thirst;
-          const nextThirst = Math.min(100, curThirst + 24);
+          const nextThirst = Math.min(100, curThirst + 35);
           const updated = { ...target, thirst: nextThirst, thirst_updated_at: nowIso };
           setPets(prev => prev.map(p => (p.id === petId ? updated : p)));
           savePet(updated).catch(() => {});
@@ -442,7 +456,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       }
     }
     if (visitorMode || !uid || !ranch) return;
-    const cur = Math.max(0, waterLevel - 2.0);
+    const cur = Math.max(0, waterLevel - 1.0);
     const nowIso = new Date().toISOString();
     setRanch({ water_level: cur, water_updated_at: nowIso });
     await upsertRanch(uid, tenantId, { water_level: cur, water_updated_at: nowIso }).catch(() => {});
@@ -451,19 +465,19 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const handleAutonomousEat = (petId: string) => {
     setLiveExtra(prev => {
       const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
-      return { ...prev, [petId]: { ...cur, hungerDrop: 0, bladder: Math.max(5, cur.bladder - 12) } };
+      return { ...prev, [petId]: { ...cur, hungerDrop: 0, bladder: Math.max(5, cur.bladder - 3) } };
     });
     if (!visitorMode) {
       const target = pets.find(p => p.id === petId);
       if (target) {
         const nowIso = new Date().toISOString();
         const curHunger = computed.get(petId)?.hunger ?? target.hunger;
-        const nextHunger = Math.min(100, curHunger + 24);
+        const nextHunger = Math.min(100, curHunger + 35);
         const updated = { ...target, hunger: nextHunger, hunger_updated_at: nowIso };
         setPets(prev => prev.map(p => (p.id === petId ? updated : p)));
         savePet(updated).catch(() => {});
       }
-      const nextFood = Math.max(0, foodLevel - 2.5);
+      const nextFood = Math.max(0, foodLevel - 1.2);
       const nextFarm = { ...farmState, foodLevel: nextFood, foodUpdatedAt: new Date().toISOString() };
       setFarmState(nextFarm);
       saveRanchFarmState(uid, tenantId, nextFarm).catch(() => {});
@@ -488,10 +502,20 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   };
 
   const handlePetSleepTick = (petId: string, delta: number) => {
+    let finalEnergy = 100;
     setLiveExtra(prev => {
       const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
-      return { ...prev, [petId]: { ...cur, energy: Math.min(100, cur.energy + delta) } };
+      finalEnergy = Math.min(100, cur.energy + delta);
+      return { ...prev, [petId]: { ...cur, energy: finalEnergy } };
     });
+    if (!visitorMode && finalEnergy >= 98) {
+      const target = pets.find(p => p.id === petId);
+      if (target && ((target.stats as any)?.energy ?? 0) < 98) {
+        const updated = persistExtraToStats(target, { energy: 100 });
+        setPets(prev => prev.map(p => (p.id === petId ? updated : p)));
+        savePet(updated).catch(() => {});
+      }
+    }
   };
 
   const handlePetSocialTick = (petId: string, delta: number) => {
@@ -517,7 +541,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const handleAutonomousPoop = (petId: string) => {
     setLiveExtra(prev => {
       const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
-      return { ...prev, [petId]: { ...cur, bladder: 100, hygiene: Math.max(5, cur.hygiene - 14) } };
+      return { ...prev, [petId]: { ...cur, bladder: 100, hygiene: Math.max(5, cur.hygiene - 5) } };
     });
   };
 
@@ -688,10 +712,18 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   };
 
   const seasonMinute = Math.floor(nowTick / 60000);
-  const seasonInfo = useMemo(() => getCurrentSeasonInfo(new Date(nowTick)), [seasonMinute]);
+  const seasonInfo = useMemo(() => getCurrentSeasonInfo(getBrasiliaAsLocalDate(nowTick)), [seasonMinute, timeSyncTick]);
   const weatherDesc = useMemo(
     () => (tenantWeather ? describeWeather(tenantWeather, seasonInfo, nowTick) : null),
     [tenantWeather, seasonInfo, nowTick]
+  );
+  const hasRooster = useMemo(
+    () => pets.some(p => p.state !== 'ran_away' && p.state !== 'dead' && /galo|rooster/i.test(`${p.species_name || ''} ${p.name || ''}`)),
+    [pets]
+  );
+  const dayNight = useMemo(
+    () => getRanchDayNightState(hasRooster, nowTick),
+    [hasRooster, seasonMinute, timeSyncTick]
   );
   const agroMarket = useMemo<MarketFundSnapshot[]>(
     () => getAgroMarketSnapshot(seasonInfo.id, tenantWeather?.condition || 'clear', nowTick),
@@ -1280,6 +1312,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     const c = computed.get(p.id);
     return {
       id: p.id, name: p.name || p.species_name || 'Pet',
+      speciesName: p.species_name || '',
       modelUrl, skinUrl, slim: cfg.gender === 'female', faceOffset,
       state: p.state, angry: c?.suggested === 'angry', sad: c?.suggested === 'sad', selected: p.id === selectedId,
       hunger: c?.hunger, thirst: c?.thirst, interaction: c?.interaction, training: p.training,
@@ -1629,6 +1662,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             hasBreeding={hasBreeding}
             seasonId={seasonInfo.id}
             weatherCondition={tenantWeather?.condition || 'clear'}
+            dayNight={dayNight}
             playerAvatarConfig={userData?.avatarConfig}
             workOutfit={workOutfit}
             visitorName={visitorMode ? visitorName : null}
@@ -1673,6 +1707,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                         {p.name || p.species_name} ({Math.round(computed.get(p.id)?.hunger ?? 100)}%)
                       </button>
                     ))}
+                    <span style={{ fontSize: '0.72rem', color: dayNight.isNight ? '#c7d2fe' : '#fde68a', fontWeight: 700 }}>{dayNight.emoji} {dayNight.brasiliaTimeStr}</span>
                     <span style={{ fontSize: '0.72rem', color: '#fbbf24' }}>🍽️ Cocho: {Math.round(foodLevel)}%</span>
                     <span style={{ fontSize: '0.72rem', color: '#38bdf8' }}>💧 Água: {Math.round(waterLevel)}%</span>
                     {!visitorMode && feedItems[0] && (
@@ -1714,6 +1749,12 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             {/* Faixa de Estação Real & Clima Sincronizado do Tenant + Estruturas Desbloqueadas */}
             <div style={{ marginTop: 8, background: 'rgba(0,0,0,0.22)', borderRadius: 10, padding: '6px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: '0.75rem', color: 'var(--text-secondary)', alignItems: 'center' }}>
+                <span
+                  title={dayNight.syncedFromInternet ? 'Relógio oficial de Brasília sincronizado via internet (anti-fraude)' : 'Sincronizando horário oficial de Brasília...'}
+                  style={{ padding: '0.16rem 0.5rem', borderRadius: 999, background: dayNight.isNight ? 'rgba(30,41,59,0.9)' : 'rgba(251,191,36,0.16)', border: dayNight.isNight ? '1px solid rgba(129,140,248,0.45)' : '1px solid rgba(251,191,36,0.45)', color: dayNight.isNight ? '#c7d2fe' : '#fde68a', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  {dayNight.emoji} {dayNight.brasiliaTimeStr} BRT · {dayNight.label}
+                </span>
                 <span style={{ padding: '0.16rem 0.5rem', borderRadius: 999, background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.35)', color: '#e0f2fe', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <Sun size={12} /> {seasonInfo.emoji} {seasonInfo.name} (x{seasonInfo.growthMult})
                 </span>

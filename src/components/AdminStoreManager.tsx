@@ -1937,7 +1937,22 @@ Responda APENAS com a frase curta em português brasileiro.`;
                           fuseRequiredQty: eff === 'fuse_item' ? (formData.fuseRequiredQty ?? 50) : formData.fuseRequiredQty,
                           fuseResultQty: eff === 'fuse_item' ? (formData.fuseResultQty ?? 1) : formData.fuseResultQty,
                           fuseCost: eff === 'fuse_item' ? (formData.fuseCost ?? 50) : formData.fuseCost,
-                          fuseSuccessChance: eff === 'fuse_item' ? (formData.fuseSuccessChance ?? 75) : formData.fuseSuccessChance
+                          fuseSuccessChance: eff === 'fuse_item' ? (formData.fuseSuccessChance ?? 75) : formData.fuseSuccessChance,
+                          ranchKind: eff === 'ranch_item'
+                            ? ((formData as any).ranchKind || (() => {
+                                const t = (formData.title || '').toLowerCase();
+                                if (t.includes('cerc') || t.includes('curral')) return 'pen_fence';
+                                if (t.includes('banh') || t.includes('mangueira')) return 'bath_station';
+                                if (t.includes('horta') || t.includes('lavoura') || t.includes('plant') || t.includes('terreno') || t.includes('canteiro')) return 'horta_plot';
+                                if (t.includes('armaz') || t.includes('estoq') || t.includes('silo')) return 'harvest_stock';
+                                if (t.includes('compost')) return 'composter';
+                                if (t.includes('matern') || t.includes('ninho') || t.includes('reprod')) return 'breeding_nest';
+                                if (t.includes('bomba')) return 'water_pump';
+                                if (t.includes('palha') || t.includes('feno')) return 'hay';
+                                if (t.includes('água') || t.includes('agua') || t.includes('bebed')) return 'water_trough';
+                                return 'food_trough';
+                              })())
+                            : (formData as any).ranchKind
                         });
                       }}
                       style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
@@ -1966,7 +1981,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
                       <option value="fuse_item">🔥 Fundir / Agrupar no Ferreiro (Fragmentos ➔ Lingote/Item)</option>
                       <option value="pet_feed">🍖 Ração / Comida de Pet (alimenta e enche a fome do pet)</option>
                       <option value="ranch_seed">🌱 Semente de Plantio no Rancho (plantar na horta)</option>
-                      <option value="ranch_item">🏠 Equipamento de Rancho (cocho de comida / bebedouro / palha / bomba d'água)</option>
+                      <option value="ranch_item">🏠 Estrutura / Equipamento de Rancho (Cercado, Cocho, Bebedouro, Banho, Horta, Silo, Composteira, Ninho...)</option>
                       <option value="ranch_license">🔑 Licença do Rancho (desbloqueia o rancho na conta — libera criação de animais e itens de rancho)</option>
                       <option value="inventory_space">🎒 Aumento de Mochila (+espaços por X dias ou permanente)</option>
                     </select>

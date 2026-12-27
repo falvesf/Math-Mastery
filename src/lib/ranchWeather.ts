@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { getBrasiliaAsLocalDate, getRealUtcMs } from './serverTime';
 
 export type SeasonId = 'autumn' | 'winter' | 'spring' | 'summer';
 export type WeatherCondition = 'clear' | 'drizzle' | 'rain' | 'storm' | 'drought';
@@ -26,9 +27,10 @@ export interface TenantWeatherState {
  * - Primavera: 23 de setembro às 03h02
  * - Verão: 21 de dezembro às 23h42
  */
-export function getCurrentSeasonInfo(now = new Date()): SeasonInfo {
-  const y = now.getFullYear();
-  const t = now.getTime();
+export function getCurrentSeasonInfo(now?: Date): SeasonInfo {
+  const effectiveNow = now ?? getBrasiliaAsLocalDate();
+  const y = effectiveNow.getFullYear();
+  const t = effectiveNow.getTime();
 
   const autumnStart = new Date(y, 2, 20, 17, 25, 0).getTime();  // 20/03 17:25
   const winterStart = new Date(y, 5, 21, 11, 11, 0).getTime();  // 21/06 11:11
@@ -149,7 +151,7 @@ function pickNextWeather(season: SeasonId, prev: TenantWeatherState | null, nowM
  * Carrega e sincroniza o clima do TENANT inteiro em `system_collections`
  * para que todos os jogadores da mesma escola vivenciem a mesma chuva, trovoada ou seca.
  */
-export async function loadOrSyncTenantWeather(tenantId?: string | null, nowMs = Date.now()): Promise<TenantWeatherState> {
+export async function loadOrSyncTenantWeather(tenantId?: string | null, nowMs = getRealUtcMs()): Promise<TenantWeatherState> {
   const docId = tenantId || 'global';
   const season = getCurrentSeasonInfo(new Date(nowMs)).id;
   try {
