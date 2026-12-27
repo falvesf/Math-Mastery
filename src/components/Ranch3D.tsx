@@ -24,6 +24,10 @@ export interface RanchPetView {
   slim?: boolean;
   faceOffset?: number;
   renderScale?: number;
+  visualScale?: number; // tamanho genético * crescimento por idade
+  paceMult?: number; // multiplicador de disposição/velocidade (idade + patas)
+  isElder?: boolean;
+  hasMissingLeg?: boolean;
   sounds?: { grunt?: string; attack?: string; hurt?: string };
   state: 'ranch' | 'equipped' | 'ran_away' | 'dead';
   angry?: boolean;
@@ -1169,6 +1173,9 @@ export default function Ranch3D({
       modelUrl?: string;
       skinUrl?: string;
       appearanceKey?: string;
+      paceMult?: number;
+      isElder?: boolean;
+      hasMissingLeg?: boolean;
       mode: PetMode;
       modeTimer: number;
       tx: number;
@@ -1260,7 +1267,7 @@ export default function Ranch3D({
           const sz = new THREE.Vector3(); box.getSize(sz);
           const ctr = new THREE.Vector3(); box.getCenter(ctr);
           const maxDim = Math.max(0.001, sz.x, sz.y, sz.z);
-          const sc = (1.25 / maxDim) * Math.max(0.25, Math.min(2.8, Number(p.renderScale) || 1));
+          const sc = (1.25 / maxDim) * Math.max(0.20, Math.min(3.2, (Number(p.renderScale) || 1) * (Number(p.visualScale) || 1)));
           m.scale.setScalar(sc);
           m.position.set(-ctr.x * sc, -box.min.y * sc, -ctr.z * sc);
           m.traverse((ch: any) => { if (ch.isMesh) ch.castShadow = true; });
@@ -1290,7 +1297,7 @@ export default function Ranch3D({
         }
         const box = new THREE.Box3().setFromObject(po);
         const sz = new THREE.Vector3(); box.getSize(sz);
-        const sc = 1.3 / Math.max(0.001, sz.y);
+        const sc = (1.3 / Math.max(0.001, sz.y)) * Math.max(0.32, Math.min(1.6, Number(p.visualScale) || 1));
         po.scale.setScalar(sc); po.position.y = -box.min.y * sc;
         actor.base.add(po);
         actor.legs = po;
@@ -1370,9 +1377,12 @@ export default function Ranch3D({
         const isRooster = /galo|rooster/i.test(`${p.speciesName || ''} ${p.name || ''}`);
         const actor: PetActor = {
           id: p.id, name: p.name || 'Pet', isRooster, g, base, ring, modelUrl: p.modelUrl, skinUrl: p.skinUrl,
-          appearanceKey: JSON.stringify(p.appearance || null),
+          appearanceKey: `${JSON.stringify(p.appearance || null)}|${(p.visualScale ?? 1).toFixed(3)}`,
+          paceMult: p.paceMult ?? 1,
+          isElder: !!p.isElder,
+          hasMissingLeg: !!p.hasMissingLeg,
           mode: initMode, modeTimer: initTimer,
-          tx: initTarget.x, tz: initTarget.z, speed: initMode === 'graze' ? 2.1 : 2.6, curSpeed: 0, yaw: initYaw,
+          tx: initTarget.x, tz: initTarget.z, speed: (initMode === 'graze' ? 2.1 : 2.6) * (p.paceMult ?? 1), curSpeed: 0, yaw: initYaw,
           angry: !!p.angry, sad: !!p.sad, dead: p.state === 'dead',
           sounds: p.sounds,
           nextSoundAt: performance.now() + 2000 + Math.random() * 5000,
@@ -1682,6 +1692,9 @@ export default function Ranch3D({
       const pLive = petsRef.current.find(x => x.id === pg.id);
       if (pLive) {
         pg.angry = !!pLive.angry; pg.sad = !!pLive.sad; pg.dead = pLive.state === 'dead';
+        pg.paceMult = pLive.paceMult ?? pg.paceMult ?? 1;
+        pg.isElder = !!pLive.isElder;
+        pg.hasMissingLeg = !!pLive.hasMissingLeg;
         pg.hunger = pLive.hunger ?? pg.hunger; pg.thirst = pLive.thirst ?? pg.thirst;
         pg.interaction = pLive.interaction ?? pg.interaction; pg.training = pLive.training ?? pg.training;
         pg.energy = pLive.energy ?? pg.energy; pg.hygiene = pLive.hygiene ?? pg.hygiene; pg.bladder = pLive.bladder ?? pg.bladder;
@@ -1734,9 +1747,9 @@ export default function Ranch3D({
         return;
       }
 
-      if (pg.energy < 35 && hasHay) {
+      if (pg.energy < (pg.isElder ? 48 : 35) && hasHay) {
         const sp = sleepSpot(selfIdx);
-        pg.mode = 'sleep'; pg.tx = sp.x; pg.tz = sp.z; pg.speed = 2.4; pg.modeTimer = 6.0 + Math.random() * 2.5;
+        pg.mode = 'sleep'; pg.tx = sp.x; pg.tz = sp.z; pg.speed = 2.4 * (pg.paceMult || 1); pg.modeTimer = (pg.isElder ? 8.5 : 6.0) + Math.random() * 2.5;
         hayMessy = true; return;
       }
 
@@ -2084,7 +2097,10 @@ export default function Ranch3D({
           pg.energy = pLive.energy ?? pg.energy;
           pg.hygiene = pLive.hygiene ?? pg.hygiene;
           pg.bladder = pLive.bladder ?? pg.bladder;
-          const nextAppKey = JSON.stringify(pLive.appearance || null);
+          pg.paceMult = pLive.paceMult ?? pg.paceMult ?? 1;
+          pg.isElder = !!pLive.isElder;
+          pg.hasMissingLeg = !!pLive.hasMissingLeg;
+          const nextAppKey = `${JSON.stringify(pLive.appearance || null)}|${(pLive.visualScale ?? 1).toFixed(3)}`;
           if (pg.appearanceKey !== nextAppKey) {
             pg.appearanceKey = nextAppKey;
             buildPetVisual(pg, pLive);
@@ -2118,7 +2134,8 @@ export default function Ranch3D({
         const moving = dist > 0.24 && pg.speed > 0;
 
         if (moving) {
-          pg.curSpeed = THREE.MathUtils.lerp(pg.curSpeed, pg.speed, 0.16);
+          const effSpeed = pg.speed * (pg.paceMult ?? 1);
+          pg.curSpeed = THREE.MathUtils.lerp(pg.curSpeed, effSpeed, 0.16);
           let vx = dx / dist;
           let vz = dz / dist;
           const isCloseMode = pg.mode === 'play' || pg.mode === 'fight' || pg.mode === 'mentor';
@@ -2191,6 +2208,7 @@ export default function Ranch3D({
           pg.yaw = lerpAngle(pg.yaw, wantYaw, 0.16);
           pg.g.rotation.y = pg.yaw;
           pg.base.rotation.x = THREE.MathUtils.lerp(pg.base.rotation.x, 0, 0.18);
+          pg.base.rotation.z = pg.hasMissingLeg ? Math.sin(t * 7.5) * 0.14 : THREE.MathUtils.lerp(pg.base.rotation.z, 0, 0.18);
           pg.base.position.y = THREE.MathUtils.lerp(pg.base.position.y, 0, 0.18);
           if (!pg.legs) pg.g.position.y = Math.abs(Math.sin(t * (pg.mode === 'run' || pg.mode === 'play' ? 18 : 14))) * (pg.mode === 'run' ? 0.09 : 0.05);
 

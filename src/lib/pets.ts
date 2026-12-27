@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import type { PetAppearance } from './petCustomization';
+import type { PetGenetics, PetInjury } from './petGenetics';
 
 export interface PetBazarListing {
   forSale: boolean;
@@ -26,6 +27,8 @@ export interface PetStats {
   lastBredAt?: string;
   bazarListing?: PetBazarListing | null;
   appearance?: PetAppearance;
+  genetics?: PetGenetics;
+  injuries?: PetInjury[];
 }
 
 export interface PetHistoryEntry {

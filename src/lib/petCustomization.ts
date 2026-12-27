@@ -1,11 +1,14 @@
 // @ts-ignore - Three do skinview3d (mesma instância usada pelos modelos 3D do projeto)
 import * as THREE from 'skinview3d/node_modules/three';
 
+import type { PetInjury } from './petGenetics';
+
 export interface PetAppearance {
   gender?: 'male' | 'female';
   coatColor?: string | null;
   accessory?: 'none' | 'collar' | 'saddle' | 'cape' | 'bow' | 'crown' | 'bandana' | 'hat';
   accessoryColor?: string;
+  injuries?: PetInjury[];
 }
 
 export const PET_COAT_PRESETS: { label: string; color: string | null }[] = [
@@ -149,9 +152,18 @@ export function attachPetAccessories(modelRoot: THREE.Object3D, appearance?: Pet
   const old = host.getObjectByName('__pet_accessory__');
   if (old) host.remove(old);
 
+  // Restaura eventuais membros ocultados anteriormente antes de recalcular
+  modelRoot.traverse((ch: any) => {
+    if (ch?.userData?.__petHiddenByInjury) {
+      ch.visible = true;
+      delete ch.userData.__petHiddenByInjury;
+    }
+  });
+
   if (!appearance) return;
   const acc = appearance.accessory || 'none';
-  if (acc === 'none') return;
+  const injuries: PetInjury[] = Array.isArray(appearance.injuries) ? appearance.injuries : [];
+  if (acc === 'none' && injuries.length === 0) return;
 
   modelRoot.updateMatrixWorld(true);
   // Mede no espaço do host (1:1 com a escala final do animal) para nunca encolher/deslocar o acessório!
@@ -313,6 +325,90 @@ export function attachPetAccessories(modelRoot: THREE.Object3D, appearance?: Pet
       addBox(px * 0.85, px * 1.1, px * 0.85, headCx + ox, hy + px * 0.95, hz + cw * 0.36, goldMat);
     });
     addBox(px * 0.8, px * 0.8, px * 0.9, headCx, hy + px * 0.15, hz + cw * 0.52, mainMat);
+  }
+
+  // ---- CICATRIZES E PARTES AUSENTES (RimWorld) ----
+  if (injuries.length > 0) {
+    const scarMat = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.82 });
+    const paleScarMat = new THREE.MeshStandardMaterial({ color: '#fda4af', roughness: 0.78 });
+    const darkSocketMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.95 });
+    const bandageMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.9 });
+    const hornStumpMat = new THREE.MeshStandardMaterial({ color: '#d6d3d1', roughness: 0.85 });
+
+    // Detecta meshes/grupos nomeados de patas ou chifres no GLB para ocultar o membro perdido quando separado
+    const legNodes: THREE.Object3D[] = [];
+    const hornNodes: THREE.Object3D[] = [];
+    modelRoot.traverse((ch: any) => {
+      const n = String(ch?.name || '').toLowerCase();
+      if (!n || ch === modelRoot) return;
+      if (/(leg|pata|foot|paw|hoof|fl_limb|fr_limb|bl_limb|br_limb|limb)/i.test(n) && (ch.isMesh || ch.children?.length)) {
+        legNodes.push(ch);
+      }
+      if (/(horn|antler|chifre|galhada)/i.test(n) && (ch.isMesh || ch.children?.length)) {
+        hornNodes.push(ch);
+      }
+    });
+
+    for (const inj of injuries) {
+      if (inj.kind === 'missing_eye_left' || inj.kind === 'missing_eye_right') {
+        const side = inj.kind === 'missing_eye_left' ? -1 : 1;
+        const ex = headCx + side * headW * 0.30;
+        const ey = headBotY + (headTopY - headBotY) * 0.58;
+        const ez = headFrontZ - px * 0.15;
+        addBox(px * 1.4, px * 1.3, px * 0.7, ex, ey, ez, darkSocketMat);
+        const slash1 = addBox(px * 2.2, px * 0.42, px * 0.55, ex, ey, ez + px * 0.25, scarMat);
+        slash1.rotation.z = side * 0.65;
+        const slash2 = addBox(px * 1.8, px * 0.32, px * 0.55, ex, ey - px * 0.35, ez + px * 0.28, paleScarMat);
+        slash2.rotation.z = -side * 0.55;
+      } else if (inj.kind === 'missing_leg') {
+        const lIdx = Math.abs(Number(inj.legIndex) || 0) % 4;
+        const isLeft = lIdx % 2 === 0;
+        const isFront = lIdx < 2;
+        if (legNodes.length >= 2) {
+          // Oculta uma pata específica do GLB se o modelo tiver malhas separadas
+          const targetLeg = legNodes[lIdx % legNodes.length];
+          targetLeg.visible = false;
+          targetLeg.userData.__petHiddenByInjury = true;
+        }
+        const lx = torsoCx + (isLeft ? -1 : 1) * (torsoW * 0.38);
+        const lz = torsoCz + (isFront ? 1 : -1) * (torsoLenZ * 0.32);
+        const ly = Math.max(box.min.y + px * 1.2, torsoBotY - px * 0.6);
+        // Coto enfaixado + cicatriz bem visível no quadril/ombro da pata perdida
+        addBox(px * 2.0, px * 1.6, px * 2.0, lx, ly + px * 0.5, lz, bandageMat);
+        addBox(px * 1.7, px * 0.7, px * 1.7, lx, ly - px * 0.45, lz, scarMat);
+      } else if (inj.kind === 'broken_horn') {
+        if (hornNodes.length >= 2) {
+          const hNode = hornNodes[0];
+          hNode.visible = false;
+          hNode.userData.__petHiddenByInjury = true;
+        }
+        const hx = headCx + headW * 0.36;
+        const hy = headTopY + px * 0.25;
+        const hz = headFrontZ - headW * 0.36;
+        addBox(px * 1.35, px * 1.2, px * 1.35, hx, hy, hz, hornStumpMat);
+        addBox(px * 1.45, px * 0.45, px * 1.45, hx, hy - px * 0.45, hz, scarMat);
+      } else if (inj.kind === 'torn_ear') {
+        const hx = headCx - headW * 0.48;
+        const hy = headTopY - px * 0.6;
+        const hz = headFrontZ - headW * 0.42;
+        addBox(px * 1.1, px * 1.4, px * 1.0, hx, hy, hz, bandageMat);
+        addBox(px * 1.2, px * 0.5, px * 1.1, hx, hy + px * 0.15, hz, scarMat);
+      } else if (inj.kind === 'bite_scar') {
+        const bx = torsoCx + torsoW * 0.48;
+        const by = torsoBotY + torsoH * 0.66;
+        const bz = torsoCz + torsoLenZ * 0.24;
+        addBox(px * 0.65, px * 1.6, px * 2.2, bx, by, bz, scarMat);
+        addBox(px * 0.72, px * 0.6, px * 1.4, bx + px * 0.1, by + px * 0.2, bz, paleScarMat);
+      } else if (inj.kind === 'scratch_flank') {
+        const sx = torsoCx - torsoW * 0.50;
+        const sy = torsoBotY + torsoH * 0.55;
+        const sz = torsoCz;
+        [-1, 0, 1].forEach(k => {
+          const strip = addBox(px * 0.55, px * 0.45, torsoLenZ * 0.44, sx, sy + k * px * 1.05, sz + k * px * 0.4, k === 0 ? scarMat : paleScarMat);
+          strip.rotation.x = 0.35;
+        });
+      }
+    }
   }
 
   host.add(group);

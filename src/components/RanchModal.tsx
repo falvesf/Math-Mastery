@@ -14,6 +14,9 @@ import {
   equipPet, releasePet, listPetOnBazar, unlistPetFromBazar, type Pet,
 } from '../lib/pets';
 import { PET_COAT_PRESETS, PET_ACCESSORY_OPTIONS, resolvePetGender, type PetAppearance } from '../lib/petCustomization';
+import {
+  computePetLifeState, formatPetAgeShort, lineageLabel, resolvePetVisualAppearance,
+} from '../lib/petGenetics';
 import { getAdvancedLiveExtra, getRanchSession, saveRanchSession } from '../lib/ranchSession';
 import {
   computeCropProgress, computeLiveFoodLevel, consumeSeedFromInventory, convertCompostToFertilizer,
@@ -376,6 +379,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         const next = { ...prev };
         for (const p of pets) {
           if (p.state === 'dead' || p.state === 'ran_away') continue;
+          const life = computePetLifeState(p, realNow);
           const cur = next[p.id] || {
             energy: (p.stats as any)?.energy ?? 92,
             hygiene: (p.stats as any)?.hygiene ?? 95,
@@ -385,7 +389,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             interDrop: 0,
           };
           next[p.id] = {
-            energy: curDayNight.isSleepingHours ? cur.energy : Math.max(5, cur.energy - 0.045),
+            energy: curDayNight.isSleepingHours ? cur.energy : Math.max(5, cur.energy - 0.045 * life.energyDrainMult),
             hygiene: Math.max(5, cur.hygiene - 0.03 * sleepSlow),
             bladder: Math.max(5, cur.bladder - 0.055 * sleepSlow),
             hungerDrop: cur.hungerDrop + 0.012 * sleepSlow,
@@ -395,6 +399,24 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         }
         return next;
       });
+
+      // Morte natural por idade avançada (somente após cumprir toda a expectativa de vida no Rancho)
+      if (!visitorMode) {
+        for (const p of pets) {
+          if (p.equipped || p.state !== 'ranch') continue;
+          const life = computePetLifeState(p, realNow);
+          if (life.shouldDieOfOldAge) {
+            const agedOut = withHistory(
+              { ...p, state: 'dead', equipped: false },
+              'achievement',
+              `Faleceu pacificamente de velhice aos ${Math.floor(life.ageDays)} dias de vida no Rancho.`
+            );
+            setPets(prev => prev.map(x => x.id === p.id ? agedOut : x));
+            savePet(agedOut).catch(() => {});
+            setMsg(`🕯️ ${p.name || p.species_name} partiu em paz de velhice aos ${Math.floor(life.ageDays)} dias.`);
+          }
+        }
+      }
 
       // Negligência prolongada (sem comida, água ou socialização) reduz relacionamento e pode causar fuga
       if (!visitorMode) {
@@ -1410,15 +1432,20 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       hurt: cfg?.damageSound || cfg?.gruntSound || m?.soundUrl || '',
     };
     const c = computed.get(p.id);
+    const life = computePetLifeState(p, nowTick);
     return {
       id: p.id, name: p.name || p.species_name || 'Pet',
       speciesName: p.species_name || '',
       modelUrl, skinUrl, slim: cfg.gender === 'female', faceOffset, renderScale,
+      visualScale: life.visualScale,
+      paceMult: life.paceMult,
+      isElder: life.stage === 'elder',
+      hasMissingLeg: life.hasMissingLeg,
       sounds: petSounds,
       state: p.state, angry: c?.suggested === 'angry', sad: c?.suggested === 'sad', selected: p.id === selectedId,
       hunger: c?.hunger, thirst: c?.thirst, interaction: c?.interaction, training: p.training,
       energy: c?.energy, hygiene: c?.hygiene, bladder: c?.bladder,
-      appearance: p.stats?.appearance || null,
+      appearance: resolvePetVisualAppearance(p),
     };
   });
 
@@ -1980,11 +2007,13 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                     : pets.length === 0 ? <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Nenhum animal domesticado ainda.</div>
                     : pets.map(p => {
                       const c = computed.get(p.id);
+                      const life = computePetLifeState(p, nowTick);
                       const on = p.id === selectedId;
                       return (
-                        <button key={p.id} onClick={() => setSelectedId(p.id)} style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, padding: '0.5rem', borderRadius: 8, marginBottom: 6, cursor: 'pointer', border: on ? '1px solid var(--accent-primary)' : '1px solid var(--border-glass)', background: on ? 'rgba(59,130,246,0.15)' : 'transparent', color: 'var(--text-primary)' }}>
-                          <span style={{ fontSize: '0.9rem', fontWeight: 600, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name || p.species_name || 'Pet'}</span>
-                          <span style={{ fontSize: '0.66rem', color: 'var(--text-secondary)' }}>Nv.{p.level}</span>
+                        <button key={p.id} onClick={() => setSelectedId(p.id)} style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 6, padding: '0.5rem', borderRadius: 8, marginBottom: 6, cursor: 'pointer', border: on ? '1px solid var(--accent-primary)' : '1px solid var(--border-glass)', background: on ? 'rgba(59,130,246,0.15)' : 'transparent', color: 'var(--text-primary)' }}>
+                          <span style={{ fontSize: '0.86rem', fontWeight: 600, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{life.stageEmoji} {p.name || p.species_name || 'Pet'}</span>
+                          <span style={{ fontSize: '0.64rem', color: 'var(--text-secondary)' }}>Nv.{p.level} · {formatPetAgeShort(life.ageDays)}</span>
+                          {life.injuries.length > 0 && <span title={`${life.injuries.length} cicatriz(es)`}>🩹</span>}
                           {p.state === 'dead' && <span title="Morto">💀</span>}
                           {c?.suggested === 'angry' && <span title="Irritado">😠</span>}
                           {c?.suggested === 'sad' && <span title="Triste">😢</span>}
@@ -2080,6 +2109,70 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                           <div>⭐ Nível: <b style={{ color: 'var(--text-primary)' }}>{selected.level}</b></div>
                         </div>
 
+                        {(() => {
+                          const life = computePetLifeState(selected, nowTick);
+                          const tier = lineageLabel(life.genetics.lineageTier);
+                          return (
+                            <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 10, background: 'rgba(15,23,42,0.55)', border: '1px solid var(--border-glass)', display: 'flex', flexDirection: 'column', gap: 5, fontSize: '0.73rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                                <span style={{ fontWeight: 700, color: '#e2e8f0' }}>
+                                  {life.stageEmoji} Idade: {formatPetAgeShort(life.ageDays)} ({life.stageLabel})
+                                </span>
+                                <span style={{ fontWeight: 700, color: life.vigorPct >= 85 ? '#86efac' : life.vigorPct >= 65 ? '#fde047' : '#fca5a5' }}>
+                                  ⚡ Vigor {life.vigorPct}%
+                                </span>
+                              </div>
+                              {life.growthFactor < 0.999 && (
+                                <div style={{ color: '#93c5fd', fontSize: '0.7rem' }}>
+                                  📈 Crescimento diário: <b>{Math.round(life.growthFactor * 100)}%</b> da estatura adulta ({Math.round(life.visualScale * 100)}% atual · adulto em {Math.max(0.1, life.genetics.maturityDays - life.ageDays).toFixed(1).replace('.', ',')}d)
+                                </div>
+                              )}
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                                <span style={{ padding: '0.1rem 0.45rem', borderRadius: 999, background: `${tier.color}22`, border: `1px solid ${tier.color}66`, color: tier.color, fontWeight: 700, fontSize: '0.67rem' }}>
+                                  🧬 {tier.label} ({life.genetics.qualityPct}%)
+                                </span>
+                                <span style={{ padding: '0.1rem 0.45rem', borderRadius: 999, background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-glass)', color: '#cbd5e1', fontSize: '0.67rem' }}>
+                                  📏 Porte {Math.round(life.sizeScale * 100)}% · G{life.genetics.generation || 1}
+                                </span>
+                                <span style={{ padding: '0.1rem 0.45rem', borderRadius: 999, background: life.canBreed ? 'rgba(236,72,153,0.14)' : 'rgba(148,163,184,0.15)', border: life.canBreed ? '1px solid rgba(236,72,153,0.4)' : '1px solid rgba(148,163,184,0.35)', color: life.canBreed ? '#f9a8d4' : '#cbd5e1', fontSize: '0.67rem' }}>
+                                  {life.canBreed ? '❤️ Fértil' : `🚫 ${life.stage === 'elder' || life.genetics.infertile ? 'Infértil' : 'Imaturo'}`}
+                                </span>
+                              </div>
+                              {life.genetics.traitTags.length > 0 && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                  {life.genetics.traitTags.map((tag, ti) => (
+                                    <span key={ti} style={{ fontSize: '0.65rem', padding: '1px 6px', borderRadius: 6, background: 'rgba(56,189,248,0.12)', color: '#7dd3fc' }}>✦ {tag}</span>
+                                  ))}
+                                  {life.genetics.parents && (
+                                    <span style={{ fontSize: '0.65rem', color: 'var(--text-secondary)' }}>
+                                      · Pais: {life.genetics.parents.fatherName} × {life.genetics.parents.motherName}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              {life.nearEndOfLife && selected.state !== 'dead' && (
+                                <div style={{ fontSize: '0.69rem', color: '#fca5a5' }}>
+                                  🕯️ Idade muito avançada ({Math.floor(life.ageDays)}/{life.genetics.lifespanDays} dias) — vigor reduzido.
+                                </div>
+                              )}
+                              {life.injuries.length > 0 && (
+                                <div style={{ marginTop: 3, display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 5 }}>
+                                  <div style={{ fontSize: '0.69rem', fontWeight: 700, color: '#fda4af' }}>🩹 Cicatrizes & Marcas de Vida Selvagem:</div>
+                                  {life.injuries.map(inj => (
+                                    <div key={inj.id} style={{ padding: '4px 6px', borderRadius: 6, background: inj.outcome === 'hardened' ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)', border: inj.outcome === 'hardened' ? '1px solid rgba(34,197,94,0.3)' : '1px solid rgba(239,68,68,0.3)' }}>
+                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 700, fontSize: '0.69rem', color: inj.outcome === 'hardened' ? '#86efac' : '#fca5a5' }}>
+                                        <span>{inj.label}</span>
+                                        <span>{inj.outcome === 'hardened' ? `💪 Superação (+${inj.levelBonus || 1} Nv)` : '🩹 Debilitado'}</span>
+                                      </div>
+                                      <div style={{ fontSize: '0.65rem', color: 'var(--text-secondary)' }}>{inj.cause}</div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+
                         {quiz && (
                           <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.35)' }}>
                             <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#86efac', marginBottom: 6 }}>🎯 Desafio de treino — {quiz.idx + 1}/{quiz.questions.length}: {quiz.questions[quiz.idx].text} = ?</div>
@@ -2140,22 +2233,35 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                               </div>
 
                               {/* Reprodução */}
-                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.72rem' }}>
-                                {!hasBreeding ? (
-                                  <span style={{ color: 'var(--text-secondary)' }}>🔒 Reprodução: instale um <b>Ninho / Maternidade</b> (Loja → Rancho).</span>
-                                ) : compatibleMates.length === 0 ? (
-                                  <span style={{ color: 'var(--text-secondary)' }}>🐣 Sem par compatível ({selected.species_name} {myGender === 'male' ? 'Fêmea' : 'Macho'}) no rancho.</span>
-                                ) : (
-                                  <>
-                                    <select value={breedPartnerId || compatibleMates[0].id} onChange={e => setBreedPartnerId(e.target.value)} style={{ padding: '0.24rem 0.45rem', borderRadius: 6, background: '#1e293b', border: '1px solid var(--border-glass)', color: '#fff', fontSize: '0.72rem' }}>
-                                      {compatibleMates.map(m => <option key={m.id} value={m.id}>{m.name || m.species_name} ({resolvePetGender(m.id, m.stats?.appearance) === 'female' ? '♀️' : '♂️'})</option>)}
-                                    </select>
-                                    <button onClick={() => doBreedPet(breedPartnerId || compatibleMates[0]?.id)} style={{ padding: '0.26rem 0.58rem', borderRadius: 8, background: 'rgba(236,72,153,0.2)', border: '1px solid rgba(236,72,153,0.45)', color: '#f9a8d4', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                      <HeartHandshake size={12} /> Cruzar Pets
-                                    </button>
-                                  </>
-                                )}
-                              </div>
+                              {(() => {
+                                const selLife = computePetLifeState(selected, nowTick);
+                                const fertileMates = compatibleMates.filter(m => computePetLifeState(m, nowTick).canBreed);
+                                return (
+                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.72rem' }}>
+                                    {!hasBreeding ? (
+                                      <span style={{ color: 'var(--text-secondary)' }}>🔒 Reprodução: instale um <b>Ninho / Maternidade</b> (Loja → Rancho).</span>
+                                    ) : !selLife.canBreed ? (
+                                      <span style={{ color: '#fca5a5' }}>🚫 {selected.name || selected.species_name} não pode cruzar: {selLife.infertileReason}.</span>
+                                    ) : compatibleMates.length === 0 ? (
+                                      <span style={{ color: 'var(--text-secondary)' }}>🐣 Sem par compatível ({selected.species_name} {myGender === 'male' ? 'Fêmea' : 'Macho'}) no rancho.</span>
+                                    ) : fertileMates.length === 0 ? (
+                                      <span style={{ color: '#fde68a' }}>🐣 Há par da espécie, mas ainda está imaturo ou infértil pela idade.</span>
+                                    ) : (
+                                      <>
+                                        <select value={breedPartnerId || fertileMates[0].id} onChange={e => setBreedPartnerId(e.target.value)} style={{ padding: '0.24rem 0.45rem', borderRadius: 6, background: '#1e293b', border: '1px solid var(--border-glass)', color: '#fff', fontSize: '0.72rem' }}>
+                                          {fertileMates.map(m => {
+                                            const ml = computePetLifeState(m, nowTick);
+                                            return <option key={m.id} value={m.id}>{m.name || m.species_name} ({resolvePetGender(m.id, m.stats?.appearance) === 'female' ? '♀️' : '♂️'} · {ml.genetics.qualityPct}% · Porte {Math.round(ml.sizeScale * 100)}%)</option>;
+                                          })}
+                                        </select>
+                                        <button onClick={() => doBreedPet(breedPartnerId || fertileMates[0]?.id)} style={{ padding: '0.26rem 0.58rem', borderRadius: 8, background: 'rgba(236,72,153,0.2)', border: '1px solid rgba(236,72,153,0.45)', color: '#f9a8d4', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                          <HeartHandshake size={12} /> Cruzar Pets
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                );
+                              })()}
 
                               {/* Vender Pet vivo no Bazar */}
                               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.72rem' }}>

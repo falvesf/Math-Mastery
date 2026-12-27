@@ -15,6 +15,7 @@ import { addFriend, removeFriend } from '../lib/chat';
 import MonsterThumb from './MonsterThumb';
 import RanchModal from './RanchModal';
 import { fetchAnimalModels } from '../lib/model3d';
+import { resolvePetVisualAppearance } from '../lib/petGenetics';
 import { getSafeUrl } from '../lib/utils';
 
 class ProfileContentErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; errorText: string }> {
@@ -83,7 +84,7 @@ export default function PublicProfileModal({ isOpen, onClose, user, equippedItem
         const mm = models.find((m: any) => eq.animal_model_id && String(m.id) === String(eq.animal_model_id))
           || models.find((m: any) => eq.species_name && m.name?.toLowerCase() === String(eq.species_name).toLowerCase())
           || null;
-        setEquippedCompanion({ name: eq.name || eq.species_name || 'Pet', level: eq.level || 1, model: mm, appearance: eq.stats?.appearance || null });
+        setEquippedCompanion({ name: eq.name || eq.species_name || 'Pet', level: eq.level || 1, model: mm, appearance: resolvePetVisualAppearance(eq) });
       } catch { /* noop */ }
     })();
     return () => { active = false; };

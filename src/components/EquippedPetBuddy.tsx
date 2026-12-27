@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { fetchAnimalModels } from '../lib/model3d';
 import { getSafeUrl } from '../lib/utils';
 import MonsterThumb from './MonsterThumb';
+import { resolvePetVisualAppearance } from '../lib/petGenetics';
 
 interface EquippedPetBuddyProps {
   studentId?: string | null;
@@ -14,7 +15,7 @@ interface EquippedPetBuddyProps {
  * Companheiro flutuante discreto para exibir o pet equipado nos modos Arcade, Cubo, Xadrez, Banco Imobiliário, PVP e LiveQuest.
  */
 export default function EquippedPetBuddy({ studentId, tenantId, contextLabel }: EquippedPetBuddyProps) {
-  const [pet, setPet] = useState<{ name: string; level: number; model?: any } | null>(null);
+  const [pet, setPet] = useState<{ name: string; level: number; model?: any; appearance?: any } | null>(null);
   const [hop, setHop] = useState(false);
 
   useEffect(() => {
@@ -23,7 +24,7 @@ export default function EquippedPetBuddy({ studentId, tenantId, contextLabel }: 
     const load = async () => {
       try {
         const [{ data: row }, models] = await Promise.all([
-          supabase.from('pets').select('id, name, species_name, level, animal_model_id').eq('student_id', studentId).eq('equipped', true).maybeSingle(),
+          supabase.from('pets').select('id, name, species_name, level, animal_model_id, stats').eq('student_id', studentId).eq('equipped', true).maybeSingle(),
           fetchAnimalModels(tenantId).catch(() => []),
         ]);
         if (!active) return;
@@ -31,7 +32,7 @@ export default function EquippedPetBuddy({ studentId, tenantId, contextLabel }: 
         const mm = models.find((m: any) => row.animal_model_id && String(m.id) === String(row.animal_model_id))
           || models.find((m: any) => row.species_name && m.name?.toLowerCase() === String(row.species_name).toLowerCase())
           || null;
-        setPet({ name: row.name || row.species_name || 'Pet', level: row.level || 1, model: mm });
+        setPet({ name: row.name || row.species_name || 'Pet', level: row.level || 1, model: mm, appearance: resolvePetVisualAppearance(row) });
       } catch {
         if (active) setPet(null);
       }
@@ -81,11 +82,12 @@ export default function EquippedPetBuddy({ studentId, tenantId, contextLabel }: 
       <div style={{ width: 38, height: 38, borderRadius: '50%', background: 'rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
         {pet.model?.url && /\.(glb|gltf)/i.test(pet.model.url) ? (
           <MonsterThumb
-            thumbKey={`buddy_v1_${pet.model.id}_${pet.model.url}`}
+            thumbKey={`buddy_v2_${pet.model.id}_${pet.model.url}_${JSON.stringify(pet.appearance || null)}`}
             modelUrl={getSafeUrl(pet.model.url) || pet.model.url}
             rotY={rotY}
             zoom={Number(cfg?.customZoom ?? 1)}
             size={36}
+            petAppearance={pet.appearance}
             fallbackIcon={<span style={{ fontSize: '1.2rem' }}>🐾</span>}
           />
         ) : (

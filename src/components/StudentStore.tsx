@@ -19,6 +19,7 @@ import { fetchActiveCoin, fetchAnimalModels } from '../lib/model3d';
 import { DROPPED_STUDENT_ID, getSafeUrl } from '../lib/utils';
 import { fetchBazarPets, buyBazarPet, unlistPetFromBazar, type Pet } from '../lib/pets';
 import { resolvePetGender } from '../lib/petCustomization';
+import { computePetLifeState, formatPetAgeShort, lineageLabel, resolvePetVisualAppearance } from '../lib/petGenetics';
 import MonsterThumb from './MonsterThumb';
 import { getGlobalModelTransforms, loadGlobalItemTransforms } from '../lib/itemTransforms';
 import type { StoreItem } from './AdminStoreManager';
@@ -1905,17 +1906,20 @@ gameEffect: item.gameEffect || 'none',
                     ? Number(cfg.customRotY) + 180
                     : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
                   const gender = resolvePetGender(pet.id, pet.stats?.appearance);
+                  const petApp = resolvePetVisualAppearance(pet);
+                  const petLife = computePetLifeState(pet);
+                  const tier = lineageLabel(petLife.genetics.lineageTier);
                   return (
                     <div key={pet.id} className="glass-panel" style={{ padding: '0.65rem', borderRadius: '10px', border: '1px solid rgba(16,185,129,0.35)', display: 'flex', gap: '0.65rem', alignItems: 'center' }}>
                       <div style={{ width: 62, height: 62, borderRadius: 10, background: 'rgba(0,0,0,0.45)', border: '1px solid var(--border-glass)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                         {modelMatch?.url ? (
                           <MonsterThumb
-                            thumbKey={`bazar_pet_${pet.id}_${JSON.stringify(pet.stats?.appearance || {})}`}
+                            thumbKey={`bazar_pet_v2_${pet.id}_${JSON.stringify(petApp || {})}`}
                             modelUrl={getSafeUrl(modelMatch.url) || modelMatch.url}
                             rotY={rotY}
                             zoom={Number(cfg?.customZoom ?? 1)}
                             size={58}
-                            petAppearance={pet.stats?.appearance || null}
+                            petAppearance={petApp}
                             fallbackIcon={<span>🐾</span>}
                           />
                         ) : <span>🐾</span>}
@@ -1925,7 +1929,7 @@ gameEffect: item.gameEffect || 'none',
                           {pet.name || pet.species_name} <span style={{ fontSize: '0.72rem', opacity: 0.75 }}>{gender === 'female' ? '♀️' : '♂️'}</span>
                         </div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                          {pet.species_name} · Nv.{pet.level} · Treino {pet.training || 0}%
+                          {pet.species_name} · Nv.{pet.level} · {petLife.stageEmoji} {formatPetAgeShort(petLife.ageDays)} · <span style={{ color: tier.color }}>{tier.label}</span>
                         </div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
                           Dono: <b style={{ color: 'var(--gold-primary)' }}>{listing?.sellerName || 'Jogador'}</b>

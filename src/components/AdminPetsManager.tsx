@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { useTenant } from '../contexts/TenantContext';
 import { useDialog } from '../contexts/DialogContext';
 import { computePet, relationshipName, type Pet } from '../lib/pets';
+import { computePetLifeState, formatPetAgeShort, lineageLabel, resolvePetVisualAppearance } from '../lib/petGenetics';
 import { fetchAnimalModels } from '../lib/model3d';
 import Admin3DModelsManager from './Admin3DModelsManager';
 import AudioBankPicker from './AudioBankPicker';
@@ -232,6 +233,8 @@ export default function AdminPetsManager({ onGoToMonsters: _onGoToMonsters }: { 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '0.75rem' }}>
             {pets.map(pet => {
               const c = computePet(pet);
+              const life = computePetLifeState(pet);
+              const tier = lineageLabel(life.genetics.lineageTier);
               const modelMatch =
                 (pet.animal_model_id && animalModelsMap.get(String(pet.animal_model_id))) ||
                 (pet.species_name && animalModelsMap.get(String(pet.species_name).toLowerCase()));
@@ -249,7 +252,7 @@ export default function AdminPetsManager({ onGoToMonsters: _onGoToMonsters }: { 
                         const rotY = cfg?.customRotY != null
                           ? Number(cfg.customRotY) + 180
                           : (fwd === '-z' ? 0 : fwd === 'x' ? 90 : fwd === '-x' ? -90 : 180);
-                        const petApp = pet.stats?.appearance || null;
+                        const petApp = resolvePetVisualAppearance(pet);
                         const appKey = JSON.stringify(petApp);
                         return (
                           <MonsterThumb
@@ -285,7 +288,8 @@ export default function AdminPetsManager({ onGoToMonsters: _onGoToMonsters }: { 
                         </span>
                       </div>
                       <div style={{ color: 'var(--text-secondary)', fontSize: '0.73rem', marginTop: '0.15rem' }}>
-                        Nv {pet.level} • {relationshipName(pet.relationship)}
+                        Nv {pet.level} • {relationshipName(pet.relationship)} • {life.stageEmoji} {formatPetAgeShort(life.ageDays)} • <span style={{ color: tier.color }}>{tier.label}</span>
+                        {life.injuries.length > 0 && ` • 🩹 ${life.injuries.length}`}
                       </div>
                     </div>
                   </div>

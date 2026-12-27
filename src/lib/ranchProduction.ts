@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
-import { pickWildAppearance } from './petCustomization';
 import { addPetRelationshipPoints, savePet, withHistory, type Pet } from './pets';
+import { breedPetGenetics, computePetLifeState } from './petGenetics';
 
 export interface AnimalPeriodicProduct {
   itemId?: string;
@@ -245,21 +245,20 @@ export async function breedPetsInRanch(params: {
   const now = Date.now();
   const cdHrs = 24;
   for (const pr of [parentA, parentB]) {
+    const life = computePetLifeState(pr, now);
+    if (!life.canBreed) {
+      return { error: `${pr.name || pr.species_name} não pode reproduzir agora: ${life.infertileReason}.` };
+    }
     const lb = (pr.stats as any)?.lastBredAt;
     if (lb && (now - new Date(lb).getTime()) / 3600000 < cdHrs) {
       return { error: `${pr.name || pr.species_name} ainda está descansando da última reprodução.` };
     }
   }
 
-  const pickCoat = Math.random() < 0.45
-    ? (parentA.stats?.appearance?.coatColor ?? null)
-    : Math.random() < 0.85
-      ? (parentB.stats?.appearance?.coatColor ?? null)
-      : pickWildAppearance().coatColor;
-
+  const bred = breedPetGenetics({ parentA, parentB, nowMs: now });
   const babyAppearance = {
     gender: (Math.random() < 0.5 ? 'male' : 'female') as 'male' | 'female',
-    coatColor: pickCoat,
+    coatColor: bred.coatColor,
     accessory: 'none' as const,
   };
   const nowIso = new Date(now).toISOString();
@@ -285,19 +284,15 @@ export async function breedPetsInRanch(params: {
       state: 'ranch',
       equipped: false,
       stats: {
-        hp: Math.round(((parentA.stats?.hp || 60) + (parentB.stats?.hp || 60)) / 2),
-        attack: Math.round(((parentA.stats?.attack || 10) + (parentB.stats?.attack || 10)) / 2),
-        defense: Math.round(((parentA.stats?.defense || 5) + (parentB.stats?.defense || 5)) / 2),
-        evasion: Math.round(((parentA.stats?.evasion || 2) + (parentB.stats?.evasion || 2)) / 2),
-        critChance: Math.round(((parentA.stats?.critChance || 5) + (parentB.stats?.critChance || 5)) / 2),
-        speed: parentA.stats?.speed || 1,
-        attackSpeed: parentA.stats?.attackSpeed || 1,
+        ...bred.stats,
         appearance: babyAppearance,
+        genetics: bred.genetics,
+        injuries: [],
       },
       history: [{
         at: nowIso,
         type: 'achievement',
-        text: `Nasceu no Rancho! Filho(a) de ${parentA.name || baseName} e ${parentB.name || baseName}.`,
+        text: `Nasceu no Rancho! Filho(a) de ${parentA.name || baseName} e ${parentB.name || baseName} (${bred.summary}). Vai crescer aos poucos a cada dia até atingir a estatura adulta.`,
       }],
     })
     .select()

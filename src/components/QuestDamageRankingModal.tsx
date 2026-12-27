@@ -4,6 +4,7 @@ import LazyAnimatedAvatar from './LazyAnimatedAvatar';
 import CachedImage from './CachedImage';
 import MonsterThumb from './MonsterThumb';
 import { fetchAnimalModels } from '../lib/model3d';
+import { resolvePetVisualAppearance } from '../lib/petGenetics';
 import { getSafeUrl } from '../lib/utils';
 import { type EquippedItem } from './AvatarCharacter';
 import { getRankForXp } from '../lib/ranks';
@@ -87,7 +88,7 @@ export const QuestDamageRankingModal: React.FC<QuestDamageRankingModalProps> = (
           const mm = aModels.find((m: any) => pr.animal_model_id && String(m.id) === String(pr.animal_model_id))
             || aModels.find((m: any) => pr.species_name && m.name?.toLowerCase() === String(pr.species_name).toLowerCase())
             || null;
-          pMap[pr.student_id] = { name: pr.name || pr.species_name || 'Pet', level: pr.level || 1, model: mm, appearance: pr.stats?.appearance || null };
+          pMap[pr.student_id] = { name: pr.name || pr.species_name || 'Pet', level: pr.level || 1, model: mm, appearance: resolvePetVisualAppearance(pr) };
         });
         setEquippedPetByStudent(pMap);
 

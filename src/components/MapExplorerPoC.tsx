@@ -8,7 +8,11 @@ import * as THREE from 'skinview3d/node_modules/three';
 // @ts-ignore
 import { GLTFLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import { generateMinecraftSkinUrl } from '../lib/SkinGenerator';
-import { applyPetCoatColor, attachPetAccessories, pickWildAppearance } from '../lib/petCustomization';
+import { applyPetCoatColor, attachPetAccessories } from '../lib/petCustomization';
+import {
+  computePetLifeState, formatPetAgeShort, lineageLabel, maybeInflictScenarioInjury,
+  resolvePetVisualAppearance, rollWildAnimalGenome, type WildAnimalGenome,
+} from '../lib/petGenetics';
 import { fetchStrayRunawayPets, rescueRunawayPet, type Pet } from '../lib/pets';
 import { generateSeedDesignUrl } from '../lib/seedDesigner';
 import { generateVoxelItemFromImage } from '../lib/VoxelItemGenerator';
@@ -1757,7 +1761,7 @@ const randSize = sc0.randomizeSize === true && !layout;
     };
 
     // ---- Itens aleatórios ----
-type Slime = { x: number; z: number; root: THREE.Group; mesh: THREE.Mesh; tx: number; tz: number; t: number; hp: number; maxHp: number; vision: number; defense: number; evasion: number; bar: THREE.Group; fg: THREE.Mesh; attackCd: number; pathT: number; pnx: number; pnz: number; lunge: number; lungeHit: boolean; kb: number; kbx: number; kbz: number; stagger?: number; hurtTimer?: number; drownTimer?: number; drownHurtT?: number; canSwim?: boolean; survivesUnderwater?: boolean; name?: string; monsterId?: string; isKeyHolder?: boolean; isChestKeyHolder?: boolean; chestKeyId?: string; dodgeTimer?: number; dodgeTotal?: number; dodgeDirX?: number; dodgeDirZ?: number; dodgeBackX?: number; dodgeBackZ?: number; dodgeSideSign?: number; isBoss?: boolean; gruntUrl?: string; grunting?: boolean; attackSound?: string; damageSound?: string; hasGruntted?: boolean; visual?: THREE.Object3D; visualRestY?: number; level?: number; drops?: any[]; isAnimal?: boolean; hostile?: boolean; hostileChance?: number; damageEffect?: string; label?: THREE.Sprite; labelY?: number; xp?: number; atkPower?: number; rewardXp?: number; lines?: string[]; quotes?: any; nextVoice?: number; fleeTable?: any[]; fleeMode?: boolean; fleeTimer?: number; fleeSoundAt?: number; status?: { type: 'poison' | 'bleed' | 'burn' | 'electric' | 'freeze'; until: number; total: number }; statusBar?: { g: THREE.Group; fg: THREE.Mesh }; tintedType?: string; bubble?: THREE.Sprite; bubbleUntil?: number; bubbleY?: number; aggression?: string; aggressionByLevel?: any[]; provoked?: boolean; mixer?: any; clips?: { walk?: any; attack?: any; idle?: any; death?: any; dodge?: any }; animAction?: any; anim?: { current?: string; t: number }; hasAnim?: boolean; moveSpeed?: number; attackInterval?: number; damageEffectByLevel?: any[]; faceOffset?: number; barY?: number; critChance?: number; block?: any; blockPunch?: number; legPhase?: number; attacks?: any; rangedCd?: number; specialCd?: number; supportUsed?: boolean; buffUntil?: number; buffMult?: number; favoriteFoodIds?: string[]; giveUpDist?: number; following?: boolean; followFedAt?: number; initX?: number; initZ?: number; tameBalloon?: THREE.Sprite; tameTarget?: { x: number; z: number } | null; tameRing?: THREE.Object3D; strayPetRecord?: Pet; dead?: boolean; defeatAnimation?: string; dying?: { type: string; start: number; duration: number; origScale?: { x: number; y: number; z: number }; origY?: number; origRotZ?: number; origRotX?: number } };
+type Slime = { x: number; z: number; root: THREE.Group; mesh: THREE.Mesh; tx: number; tz: number; t: number; hp: number; maxHp: number; vision: number; defense: number; evasion: number; bar: THREE.Group; fg: THREE.Mesh; attackCd: number; pathT: number; pnx: number; pnz: number; lunge: number; lungeHit: boolean; kb: number; kbx: number; kbz: number; stagger?: number; hurtTimer?: number; drownTimer?: number; drownHurtT?: number; canSwim?: boolean; survivesUnderwater?: boolean; name?: string; monsterId?: string; isKeyHolder?: boolean; isChestKeyHolder?: boolean; chestKeyId?: string; dodgeTimer?: number; dodgeTotal?: number; dodgeDirX?: number; dodgeDirZ?: number; dodgeBackX?: number; dodgeBackZ?: number; dodgeSideSign?: number; isBoss?: boolean; gruntUrl?: string; grunting?: boolean; attackSound?: string; damageSound?: string; hasGruntted?: boolean; visual?: THREE.Object3D; visualRestY?: number; level?: number; drops?: any[]; isAnimal?: boolean; hostile?: boolean; hostileChance?: number; damageEffect?: string; label?: THREE.Sprite; labelY?: number; xp?: number; atkPower?: number; rewardXp?: number; lines?: string[]; quotes?: any; nextVoice?: number; fleeTable?: any[]; fleeMode?: boolean; fleeTimer?: number; fleeSoundAt?: number; status?: { type: 'poison' | 'bleed' | 'burn' | 'electric' | 'freeze'; until: number; total: number }; statusBar?: { g: THREE.Group; fg: THREE.Mesh }; tintedType?: string; bubble?: THREE.Sprite; bubbleUntil?: number; bubbleY?: number; aggression?: string; aggressionByLevel?: any[]; provoked?: boolean; mixer?: any; clips?: { walk?: any; attack?: any; idle?: any; death?: any; dodge?: any }; animAction?: any; anim?: { current?: string; t: number }; hasAnim?: boolean; moveSpeed?: number; attackInterval?: number; damageEffectByLevel?: any[]; faceOffset?: number; barY?: number; critChance?: number; block?: any; blockPunch?: number; legPhase?: number; attacks?: any; rangedCd?: number; specialCd?: number; supportUsed?: boolean; buffUntil?: number; buffMult?: number; favoriteFoodIds?: string[]; giveUpDist?: number; following?: boolean; followFedAt?: number; initX?: number; initZ?: number; tameBalloon?: THREE.Sprite; tameTarget?: { x: number; z: number } | null; tameRing?: THREE.Object3D; strayPetRecord?: Pet; wildGenome?: WildAnimalGenome; hasMissingLeg?: boolean; dead?: boolean; defeatAnimation?: string; dying?: { type: string; start: number; duration: number; origScale?: { x: number; y: number; z: number }; origY?: number; origRotZ?: number; origRotX?: number } };
     const slimes: Slime[] = [];
     // Projéteis de golpes À DISTÂNCIA dos monstros (guia Golpes → ranged).
     const projectiles: { mesh: THREE.Object3D; vx: number; vz: number; life: number; dmg: number; effect: string }[] = [];
@@ -2202,12 +2206,13 @@ const barBgGeo = new THREE.PlaneGeometry(1.0, 0.16);
           }
         }
       }
+      const wg = (monster as any)?.config?.wildGenome as WildAnimalGenome | undefined;
       const st = monster?.config?.stats || {};
-      const level = Number(st.level) || 1;
+      const level = wg ? wg.level : (Number(st.level) || 1);
       // HP configurado no monstro; vazio → automático pelo nível.
-      const hp = (Number(st.hp) > 0) ? Math.round(Number(st.hp)) : Math.max(40, Math.round(40 + level * 35));
-      const defense = Number(st.defense) || (5 + Math.floor(Math.random() * 16));
-      const evasion = Number(st.evasion) || Math.floor(Math.random() * 8);
+      const hp = wg ? wg.hp : ((Number(st.hp) > 0) ? Math.round(Number(st.hp)) : Math.max(40, Math.round(40 + level * 35)));
+      const defense = wg ? wg.defense : (Number(st.defense) || (5 + Math.floor(Math.random() * 16)));
+      const evasion = wg ? wg.evasion : (Number(st.evasion) || Math.floor(Math.random() * 8));
       const root = new THREE.Group(); root.position.set(wx(gx), 0, wz(gz));
       const m = new THREE.Mesh(slimeGeo, new THREE.MeshStandardMaterial({ color: 0x7ee06f }));
       m.position.set(0, 0.4, 0); m.castShadow = true; root.add(m); scene.add(root);
@@ -2221,7 +2226,8 @@ const barBgGeo = new THREE.PlaneGeometry(1.0, 0.16);
           const h = Math.max(0.001, box.max.y - box.min.y);
           // Escala: usa o TAMANHO definido na edição de monstros (customZoom), padrão 1.
           const zoom = Math.max(0.6, Math.min(1.5, Number(monster?.config?.customZoom) || 1));
-          const scale = (1.25 / h) * zoom;
+          const wildVisScale = Math.max(0.32, Math.min(1.35, Number((monster as any)?.config?.wildVisualScale) || 1));
+          const scale = (1.25 / h) * zoom * wildVisScale;
           model.scale.setScalar(scale);
           model.position.y = 0;
           // Garante que materiais unlit (MeshBasicMaterial) nunca carreguem emissive órfão
@@ -2262,10 +2268,10 @@ const barBgGeo = new THREE.PlaneGeometry(1.0, 0.16);
           root.add(model);
           // O modelo passa a ser o VISUAL que recebe o bote (lunge) na IA.
           slime.visual = model;
-          if ((monster as any)?.config?.strayAppearance) {
-            const app = (monster as any).config.strayAppearance;
-            if (app?.coatColor) applyPetCoatColor(model, app.coatColor);
-            attachPetAccessories(model, app);
+          const wildApp = (monster as any)?.config?.wildAppearance || (monster as any)?.config?.strayAppearance;
+          if (wildApp) {
+            if (wildApp?.coatColor) applyPetCoatColor(model, wildApp.coatColor);
+            attachPetAccessories(model, wildApp);
           }
           // Assenta os PÉS no chão (cada GLB tem origem própria: pés/centro/etc.). O loop de
           // animação controla a posição Y do visual via visualRestY, então compensamos aqui.
@@ -2335,7 +2341,7 @@ const barBgGeo = new THREE.PlaneGeometry(1.0, 0.16);
         : (typeof rawMonsterLines === 'string' && rawMonsterLines.trim())
           ? rawMonsterLines.split(';').map((str: string) => str.trim()).filter(Boolean)
           : [];
-const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0, hp, maxHp: hp, vision: visionOverride ?? 8, defense, evasion, bar, fg, attackCd: 0, pathT: 0, pnx: NaN, pnz: NaN, lunge: 0, lungeHit: false, kb: 0, kbx: 0, kbz: 0, name: monster?.name, monsterId: monster?.id, isKeyHolder: false, gruntUrl: monster?.config?.gruntSound || (monster as any)?.soundUrl || '', attackSound: monster?.config?.attackSound || monster?.config?.gruntSound || (monster as any)?.soundUrl || '', damageSound: monster?.config?.damageSound || monster?.config?.gruntSound || (monster as any)?.soundUrl || '', hasGruntted: false, level: Number((monster as any)?.config?.stats?.level ?? (monster as any)?.config?.level ?? 1) || 1, drops: monster?.config?.drops || [], statusBar: { g: stBar, fg: stFg }, bubble, bubbleUntil: 0, bubbleY, isAnimal: !!isAnimal, hostile: !isAnimal, hostileChance: Number((monster as any)?.config?.stats?.hostileChance) || 0, damageEffect: (monster as any)?.config?.stats?.damageEffect || 'none', damageEffectByLevel: (monster as any)?.config?.stats?.damageEffectByLevel || [], label, labelY, xp: 0, atkPower: Number(st.attack) || (8 + level * 4), rewardXp: Number(st.xp) || Math.round(40 * level), lines: monsterLines, quotes: monsterQuotes, nextVoice: 0, fleeTable: (monster as any)?.config?.stats?.fleeChanceTable || [], fleeMode: false, fleeTimer: 0, aggression: (monster as any)?.config?.stats?.aggression || (isAnimal ? 'peaceful' : 'aggressive'), aggressionByLevel: (monster as any)?.config?.stats?.aggressionByLevel || [], provoked: false, moveSpeed: Number(st.speed) > 0 ? Math.max(0.1, Number(st.speed)) : 1, attackInterval: Number(st.attackSpeed) > 0 ? (1 / Number(st.attackSpeed)) : 1.8, faceOffset: (monster as any)?.config?.modelForward === '-z' ? Math.PI : (monster as any)?.config?.modelForward === 'x' ? -Math.PI / 2 : (monster as any)?.config?.modelForward === '-x' ? Math.PI / 2 : 0, barY: 1.15, critChance: Number(st.critChance) > 0 ? Math.min(50, Number(st.critChance)) : 5, attacks: (monster as any)?.config?.attacks || null, favoriteFoodIds: (monster as any)?.config?.stats?.favoriteFoodIds || [], giveUpDist: Number((monster as any)?.config?.stats?.followGiveUpDistance) || 2, defeatAnimation: (monster as any)?.config?.defeatAnimation || (monster as any)?.config?.stats?.defeatAnimation || 'auto', canSwim: (monster as any)?.config?.stats?.canSwim !== undefined ? !!(monster as any)?.config?.stats?.canSwim : ((monster as any)?.config?.canSwim !== undefined ? !!(monster as any)?.config?.canSwim : undefined), survivesUnderwater: (monster as any)?.config?.stats?.survivesUnderwater !== undefined ? !!(monster as any)?.config?.stats?.survivesUnderwater : ((monster as any)?.config?.survivesUnderwater !== undefined ? !!(monster as any)?.config?.survivesUnderwater : undefined) };
+const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0, hp, maxHp: hp, vision: visionOverride ?? 8, defense, evasion, bar, fg, attackCd: 0, pathT: 0, pnx: NaN, pnz: NaN, lunge: 0, lungeHit: false, kb: 0, kbx: 0, kbz: 0, name: monster?.name, monsterId: monster?.id, isKeyHolder: false, gruntUrl: monster?.config?.gruntSound || (monster as any)?.soundUrl || '', attackSound: monster?.config?.attackSound || monster?.config?.gruntSound || (monster as any)?.soundUrl || '', damageSound: monster?.config?.damageSound || monster?.config?.gruntSound || (monster as any)?.soundUrl || '', hasGruntted: false, level, drops: monster?.config?.drops || [], statusBar: { g: stBar, fg: stFg }, bubble, bubbleUntil: 0, bubbleY, isAnimal: !!isAnimal, hostile: !isAnimal, hostileChance: Number((monster as any)?.config?.stats?.hostileChance) || 0, damageEffect: (monster as any)?.config?.stats?.damageEffect || 'none', damageEffectByLevel: (monster as any)?.config?.stats?.damageEffectByLevel || [], label, labelY, xp: 0, atkPower: wg ? wg.attack : (Number(st.attack) || (8 + level * 4)), rewardXp: Number(st.xp) || Math.round(40 * level), lines: monsterLines, quotes: monsterQuotes, nextVoice: 0, fleeTable: (monster as any)?.config?.stats?.fleeChanceTable || [], fleeMode: false, fleeTimer: 0, aggression: (monster as any)?.config?.stats?.aggression || (isAnimal ? 'peaceful' : 'aggressive'), aggressionByLevel: (monster as any)?.config?.stats?.aggressionByLevel || [], provoked: false, moveSpeed: wg ? wg.speed : (Number(st.speed) > 0 ? Math.max(0.1, Number(st.speed)) : 1), attackInterval: Number(st.attackSpeed) > 0 ? (1 / Number(st.attackSpeed)) : 1.8, faceOffset: (monster as any)?.config?.modelForward === '-z' ? Math.PI : (monster as any)?.config?.modelForward === 'x' ? -Math.PI / 2 : (monster as any)?.config?.modelForward === '-x' ? Math.PI / 2 : 0, barY: 1.15, critChance: wg ? wg.critChance : (Number(st.critChance) > 0 ? Math.min(50, Number(st.critChance)) : 5), attacks: (monster as any)?.config?.attacks || null, favoriteFoodIds: (monster as any)?.config?.stats?.favoriteFoodIds || [], giveUpDist: Number((monster as any)?.config?.stats?.followGiveUpDistance) || 2, defeatAnimation: (monster as any)?.config?.defeatAnimation || (monster as any)?.config?.stats?.defeatAnimation || 'auto', canSwim: (monster as any)?.config?.stats?.canSwim !== undefined ? !!(monster as any)?.config?.stats?.canSwim : ((monster as any)?.config?.canSwim !== undefined ? !!(monster as any)?.config?.canSwim : undefined), survivesUnderwater: (monster as any)?.config?.stats?.survivesUnderwater !== undefined ? !!(monster as any)?.config?.stats?.survivesUnderwater : ((monster as any)?.config?.survivesUnderwater !== undefined ? !!(monster as any)?.config?.survivesUnderwater : undefined), wildGenome: wg, hasMissingLeg: !!wg?.injuries?.some(i => i.kind === 'missing_leg') };
       slimes.push(slime);
       // ---- Tipos de MONSTRO/BOSS ----
       // .glb COM animação: caminha com a própria animação (mixer acima).
@@ -2727,6 +2733,33 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
       }
       if (resolveDamageEffect(attacker) !== 'none' && Math.random() < 0.4) applyStatus(victim, resolveDamageEffect(attacker) as any);
       spawnPop(new THREE.Vector3(victim.root.position.x, victim.root.position.y + 1.5, victim.root.position.z), `-${real}`, false);
+      // Trauma selvagem (RimWorld): se animal sobreviver a ferimento grave, pode ganhar cicatriz ou perder parte do corpo (debilitado ou superação!)
+      if (victim.isAnimal && victim.hp > 0 && victim.hp < victim.maxHp * 0.45 && victim.wildGenome) {
+        const curInj = victim.wildGenome.injuries || [];
+        const newInj = maybeInflictScenarioInjury(victim.name, curInj.length, `Ferido por ${attacker.name || 'um monstro'} no cenário`);
+        if (newInj) {
+          curInj.push(newInj);
+          victim.wildGenome.injuries = curInj;
+          victim.wildGenome.appearance = { ...(victim.wildGenome.appearance || {}), injuries: [...curInj] };
+          if (newInj.kind === 'missing_leg') victim.hasMissingLeg = true;
+          if (newInj.outcome === 'hardened') {
+            victim.level = (victim.level || 1) + (newInj.levelBonus || 1);
+            victim.atkPower = Math.max(4, Math.round((victim.atkPower || 10) * (1 + (newInj.statDelta?.attackPct || 0))));
+            victim.defense = Math.max(0, Math.round((victim.defense || 5) * (1 + (newInj.statDelta?.defensePct || 0))));
+            victim.wildGenome.isHardened = true;
+            relabelSlime(victim);
+            callbacks.current.setMsg(`💪 ${victim.name || 'Animal'} sofreu "${newInj.label}", mas se superou (+${newInj.levelBonus || 1} Nv)!`);
+          } else {
+            victim.moveSpeed = Math.max(0.45, (victim.moveSpeed || 1) * (1 + (newInj.statDelta?.speedPct || 0)));
+            victim.evasion = Math.max(0, (victim.evasion || 0) + (newInj.statDelta?.evasionDelta || 0));
+            victim.wildGenome.isDebilitated = true;
+            callbacks.current.setMsg(`🩹 ${victim.name || 'Animal'} sofreu "${newInj.label}" e ficou debilitado — precisa ser resgatado!`);
+          }
+          if (victim.visual) {
+            attachPetAccessories(victim.visual, victim.wildGenome.appearance);
+          }
+        }
+      }
       if (victim.hp <= 0) {
         const whoAttacker = attacker.isBoss ? 'O chefe' : (attacker.isAnimal ? 'O animal' : 'O monstro');
         const whoVictim = victim.isAnimal ? 'um animal' : 'um monstro';
@@ -3656,6 +3689,7 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
     const critters: any[] = []; // (legado visual — agora os animais são entidades com IA)
     const spawnOneAnimal = (x: number, z: number) => {
       const a = animalPool.length ? animalPool[Math.floor(Math.random() * animalPool.length)] : null;
+      const wg = rollWildAnimalGenome({ speciesName: a?.name, speciesCfg: a?.config });
       const pseudo = {
         id: a?.id,
         name: a?.name || 'Animal',
@@ -3664,16 +3698,30 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
           ...(a?.config || {}),
           customModelUrl: a?.url || '',
           customZoom: a?.scale || 1,
+          wildVisualScale: wg.visualScale,
+          wildAppearance: wg.appearance,
+          wildGenome: wg,
           lines: a?.lines || [],
           quotes: (a?.lines && a.lines.length) ? { hp100_80: a.lines[0], defeat: a.lines[a.lines.length - 1] } : undefined,
         },
       };
       const s = addMonster(x, z, 6, undefined, pseudo);
+      if (wg.isDebilitated || wg.isHardened || wg.initialAgeDays < 6) {
+        try {
+          const tag = wg.initialAgeDays < 6 ? 'Jovem' : wg.isHardened ? 'Veterano' : 'Debilitado';
+          if (s.label) scene.remove(s.label);
+          const lbl = makeLabelSprite(`Nv.${s.level || 1} ${s.name || 'Animal'} (${tag})`);
+          lbl.position.set(s.root.position.x, s.labelY || 1.5, s.root.position.z);
+          scene.add(lbl);
+          s.label = lbl;
+        } catch { /* noop */ }
+      }
       // Animal com modelo de IMAGEM (2.5D/sprite): usa o template como visual (barra/rótulo ficam).
       if (a && a.url && isImageUrl(a.url) && a.template) {
         try {
           const c = a.template.clone(true) as any;
-          if ((c as any).isSprite) c.scale.setScalar(a.scale || 1); else c.scale.setScalar(a.scale || 1);
+          const sc = (a.scale || 1) * wg.visualScale;
+          c.scale.setScalar(sc);
           c.position.set(0, 0, 0);
           try { s.root.remove(s.mesh); } catch { /* noop */ }
           s.root.add(c);
@@ -3716,6 +3764,8 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
               }
             }
             if (sx < 0) return;
+            const strayLife = computePetLifeState(rp);
+            const strayApp = resolvePetVisualAppearance(rp);
             const pseudo = {
               id: rp.animal_model_id || tmpl?.id,
               name: `🐾 ${rp.name || rp.species_name || 'Pet'} (Perdido)`,
@@ -3724,17 +3774,18 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
                 ...(tmpl?.config || {}),
                 customModelUrl: tmpl?.url || '',
                 customZoom: tmpl?.scale || 1,
+                wildVisualScale: strayLife.visualScale,
                 aggression: 'peaceful',
-                strayAppearance: rp.stats?.appearance || null,
+                strayAppearance: strayApp,
               },
             };
             const sp = addMonster(sx, sz, 1, undefined, pseudo);
             sp.strayPetRecord = rp;
             sp.hostile = false;
-            const app = rp.stats?.appearance;
-            if (sp.visual && app) {
-              if (app.coatColor) applyPetCoatColor(sp.visual, app.coatColor);
-              attachPetAccessories(sp.visual, app);
+            sp.hasMissingLeg = strayLife.hasMissingLeg;
+            if (sp.visual && strayApp) {
+              if (strayApp.coatColor) applyPetCoatColor(sp.visual, strayApp.coatColor);
+              attachPetAccessories(sp.visual, strayApp);
             }
             const ring = new THREE.Mesh(
               new THREE.RingGeometry(0.6, 0.85, 24),
@@ -3797,11 +3848,14 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
         const clips: { idle?: THREE.AnimationClip; walk?: THREE.AnimationClip } = {};
         let faceOffset = 0;
 
+        const eqLife = computePetLifeState(eqPet);
+        const eqApp = resolvePetVisualAppearance(eqPet);
         if (isImageUrl(modelUrl)) {
           const tex = await new THREE.TextureLoader().loadAsync(modelUrl);
           const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
-          spr.scale.set(0.95, 0.95, 1);
-          spr.position.set(0, 0.48, 0);
+          const spSize = 0.95 * eqLife.visualScale;
+          spr.scale.set(spSize, spSize, 1);
+          spr.position.set(0, spSize * 0.5, 0);
           visualObj = spr;
         } else {
           const gltf: any = await new GLTFLoader().loadAsync(modelUrl);
@@ -3812,13 +3866,12 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
           const sz = new THREE.Vector3(); box.getSize(sz);
           const ctr = new THREE.Vector3(); box.getCenter(ctr);
           const maxDim = Math.max(0.001, Math.max(sz.x, sz.y, sz.z));
-          const targetH = 0.85;
+          const targetH = 0.85 * eqLife.visualScale;
           const sc = targetH / maxDim;
           m.scale.setScalar(sc);
           m.position.set(-ctr.x * sc, -box.min.y * sc, -ctr.z * sc);
-          const app = (eqPet as any)?.stats?.appearance;
-          if (app?.coatColor) applyPetCoatColor(m, app.coatColor);
-          if (app) attachPetAccessories(m, app);
+          if (eqApp?.coatColor) applyPetCoatColor(m, eqApp.coatColor);
+          if (eqApp) attachPetAccessories(m, eqApp);
           const fwd = modelCfg?.modelForward || 'z';
           faceOffset = modelCfg?.customRotY != null
             ? (Number(modelCfg.customRotY) * Math.PI) / 180
@@ -5182,6 +5235,7 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
     };
     const domesticate = async (s: Slime): Promise<boolean> => {
       if (!hasBasics()) { callbacks.current.setMsg('🏠 O rancho precisa de 1 cocho de comida, 1 bebedouro e palha para domesticar!'); return false; }
+      const wg = s.wildGenome || rollWildAnimalGenome({ speciesName: s.name });
       const stats = {
         hp: Math.round(s.maxHp),
         attack: Math.round(s.atkPower || 10),
@@ -5190,17 +5244,27 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
         critChance: Math.round(s.critChance || 5),
         speed: s.moveSpeed || 1,
         attackSpeed: s.attackInterval ? Math.round((1 / s.attackInterval) * 100) / 100 : 1,
-        appearance: pickWildAppearance(),
+        appearance: wg.appearance,
+        genetics: wg.genetics,
+        injuries: wg.injuries,
       };
-      const hist = [{ at: new Date().toISOString(), type: 'record', text: `Foi encontrado e domesticado em um mapa (${s.name || 'animal'}).` }];
+      const tier = lineageLabel(wg.genetics.lineageTier);
+      const injSummary = wg.injuries.length > 0
+        ? ` Cicatrizes: ${wg.injuries.map(i => `${i.label} (${i.outcome === 'hardened' ? 'Superação' : 'Debilitado'})`).join('; ')}.`
+        : '';
+      const hist = [{
+        at: new Date().toISOString(),
+        type: 'record',
+        text: `Domesticado na natureza com ${formatPetAgeShort(wg.initialAgeDays)} de idade · ${tier.label} (${wg.genetics.qualityPct}%) · Porte ${(wg.genetics.sizeScale * 100).toFixed(0)}%.${injSummary}`,
+      }];
       try {
         await supabase.from('pets').insert({
           student_id: userData?.uid, tenant_id: userData?.tenantId || null,
           animal_model_id: s.monsterId || null, species_name: s.name || 'Animal', name: s.name || 'Animal',
-          level: 1, xp: 0, relationship: 1, hunger: 12.5, thirst: 12.5, interaction: 12.5, training: 0,
+          level: Math.max(1, Number(s.level) || 1), xp: 0, relationship: 1, hunger: 12.5, thirst: 12.5, interaction: 12.5, training: 0,
           state: 'ranch', equipped: false, stats, history: hist,
         });
-        callbacks.current.setMsg(`🎉 Você domesticou ${s.name || 'o animal'}! Ele foi para o seu rancho.`);
+        callbacks.current.setMsg(`🎉 Você domesticou ${s.name || 'o animal'} (${tier.label}, ${formatPetAgeShort(wg.initialAgeDays)})! Ele foi para o seu rancho.`);
         return true;
       } catch {
         callbacks.current.setMsg('❌ Não foi possível enviar ao rancho (rode a migration_pets.sql no Supabase).');
@@ -5219,7 +5283,9 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
       if (!baitable(s)) return false;
       if (!hasBasics()) { callbacks.current.setMsg('🏠 Sem as condições básicas do rancho (cocho de comida, bebedouro e palha) você não consegue domesticar.'); return true; }
       const bait = baitForAnimal(s);
-      if (Math.random() < 0.45) { startFollowing(s); if (bait) consumeBait(bait); }
+      // Animais debilitados na selva buscam proteção mais facilmente!
+      const acceptRate = s.wildGenome?.isDebilitated ? 0.65 : 0.45;
+      if (Math.random() < acceptRate) { startFollowing(s); if (bait) consumeBait(bait); }
       else {
         callbacks.current.setMsg(`💭 ${s.name || 'O animal'} não se interessou...`);
         // Neutro/agressivo pode atacar; senão foge para longe.
@@ -6429,6 +6495,10 @@ let adversarial = (!s.isAnimal && !!o.isAnimal) || (!!s.isAnimal && !o.isAnimal)
         const mvx = s.root.position.x - pX, mvz = s.root.position.z - pZ;
         if (s.lunge > 0) { s.root.rotation.y = Math.atan2(dxp, dzp) + (s.faceOffset || 0); }
         else if (Math.abs(mvx) + Math.abs(mvz) > 0.001) { s.root.rotation.y = Math.atan2(mvx, mvz) + (s.faceOffset || 0); }
+        if (s.hasMissingLeg && s.visual) {
+          const isMoving = Math.abs(mvx) + Math.abs(mvz) > 0.015;
+          s.visual.rotation.z = isMoving ? Math.sin(nowMs * 0.011) * 0.14 : 0;
+        }
         if (s.mixer) {
           const moving = Math.abs(mvx) + Math.abs(mvz) > 0.02;
           const attacking = s.lunge > 0;
