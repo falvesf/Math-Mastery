@@ -406,7 +406,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>(
     () => (localStorage.getItem('storeSortOrder') as any) || 'asc'
   );
-  const [catalogCategoryTab, setCatalogCategoryTab] = useState<'all' | 'consumable' | 'attack' | 'defense' | 'other'>('all');
+  const [catalogCategoryTab, setCatalogCategoryTab] = useState<'all' | 'consumable' | 'attack' | 'defense' | 'ranch' | 'other'>('all');
 
   useEffect(() => {
     localStorage.setItem('storeLayoutMode', layoutMode);
@@ -1561,6 +1561,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
                 { key: 'consumable', label: 'Consumíveis' },
                 { key: 'attack', label: 'Ataque' },
                 { key: 'defense', label: 'Defesa' },
+                { key: 'ranch', label: '🐾 Rancho' },
                 { key: 'other', label: 'Outros' },
               ] as const).map(tab => (
                 <button
@@ -1612,8 +1613,20 @@ Responda APENAS com a frase curta em português brasileiro.`;
                 filtered = filtered.filter(i => i.type === 'equippable' && i.itemCategory === 'attack');
               } else if (catalogCategoryTab === 'defense') {
                 filtered = filtered.filter(i => i.type === 'equippable' && i.itemCategory === 'defense');
+              } else if (catalogCategoryTab === 'ranch') {
+                filtered = filtered.filter(i =>
+                  i.type === 'ranch' ||
+                  i.gameEffect === 'ranch_item' ||
+                  i.gameEffect === 'ranch_license' ||
+                  i.gameEffect === 'pet_feed'
+                );
               } else if (catalogCategoryTab === 'other') {
-                filtered = filtered.filter(i => i.type === 'other' || (i.type === 'equippable' && i.itemCategory !== 'attack' && i.itemCategory !== 'defense'));
+                filtered = filtered.filter(i =>
+                  (i.type === 'other' || (i.type === 'equippable' && i.itemCategory !== 'attack' && i.itemCategory !== 'defense')) &&
+                  i.gameEffect !== 'ranch_item' &&
+                  i.gameEffect !== 'ranch_license' &&
+                  i.gameEffect !== 'pet_feed'
+                );
               }
               const sortedItems = filtered.sort((a, b) => {
                 let comparison = 0;
@@ -1745,7 +1758,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
                 {/* Atalhos Rápidos de Porcentagem (% do Custo) */}
                 <div style={{ marginTop: '0.5rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-                    <span style={{ fontSize: '0.72rem', color: '#fbbf24', fontWeight: 600 }}>
+                    <span style={{ fontSize: '0.72rem', color: 'var(--gold-primary)', fontWeight: 700 }}>
                       ⚡ Atalhos (% do Custo):
                     </span>
                     <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
@@ -1767,9 +1780,9 @@ Responda APENAS com a frase curta em português brasileiro.`;
                           style={{
                             padding: '0.25rem 0.5rem',
                             borderRadius: '6px',
-                            border: isCurrent ? '1px solid #fbbf24' : '1px solid rgba(255, 255, 255, 0.12)',
-                            background: isCurrent ? 'rgba(251, 191, 36, 0.25)' : 'rgba(255, 255, 255, 0.05)',
-                            color: isCurrent ? '#fbbf24' : '#d1d5db',
+                            border: isCurrent ? '1px solid var(--gold-primary)' : '1px solid var(--border-glass)',
+                            background: isCurrent ? 'var(--gold-primary)' : 'var(--bg-card)',
+                            color: isCurrent ? 'var(--text-on-gold, #000)' : 'var(--text-primary)',
                             fontSize: '0.72rem',
                             fontWeight: isCurrent ? 700 : 500,
                             cursor: 'pointer',
@@ -1786,11 +1799,11 @@ Responda APENAS com a frase curta em português brasileiro.`;
                     <div style={{
                       display: 'flex',
                       alignItems: 'center',
-                      background: 'rgba(255, 255, 255, 0.05)',
+                      background: 'var(--bg-card)',
                       borderRadius: '6px',
                       border: ((Number(formData.cost) || 0) > 0 && formData.minSalePrice === Math.round((Number(formData.cost) || 0) * (customSalePct / 100)))
-                        ? '1px solid #fbbf24'
-                        : '1px solid rgba(255, 255, 255, 0.15)',
+                        ? '1px solid var(--gold-primary)'
+                        : '1px solid var(--border-glass)',
                       overflow: 'hidden'
                     }}>
                       <input
@@ -1808,14 +1821,14 @@ Responda APENAS com a frase curta em português brasileiro.`;
                           padding: '0.25rem 0.2rem',
                           background: 'transparent',
                           border: 'none',
-                          color: '#fff',
+                          color: 'var(--text-primary)',
                           fontSize: '0.72rem',
                           textAlign: 'center',
                           outline: 'none'
                         }}
                         title="Digite uma porcentagem personalizada (fica gravada)"
                       />
-                      <span style={{ fontSize: '0.7rem', color: '#9ca3af', paddingRight: '2px' }}>%</span>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', paddingRight: '2px' }}>%</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -1825,11 +1838,11 @@ Responda APENAS com a frase curta em português brasileiro.`;
                         }}
                         title={`Aplicar ${customSalePct}% (${Math.round((Number(formData.cost) || 0) * (customSalePct / 100))} ${economyType === 'coins' ? 'moedas' : 'XP'})`}
                         style={{
-                          padding: '0.25rem 0.5rem',
-                          background: 'rgba(59, 130, 246, 0.25)',
+                          padding: '0.25rem 0.55rem',
+                          background: '#2563eb',
                           border: 'none',
-                          borderLeft: '1px solid rgba(255, 255, 255, 0.1)',
-                          color: '#93c5fd',
+                          borderLeft: '1px solid var(--border-glass)',
+                          color: '#ffffff',
                           fontSize: '0.72rem',
                           fontWeight: 600,
                           cursor: 'pointer'
@@ -2260,16 +2273,16 @@ Responda APENAS com a frase curta em português brasileiro.`;
                       </div>
                     </div>
                   )}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(255,255,255,0.03)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-card)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-glass)' }}>
                     <input type="checkbox" checked={formData.usableInQuest || false} onChange={e => setFormData({...formData, usableInQuest: e.target.checked})} style={{ width: '20px', height: '20px', cursor: 'pointer' }} />
-                    <label style={{ color: 'white', cursor: 'pointer', margin: 0 }}>Pode usar DENTRO dos desafios?</label>
+                    <label style={{ color: 'var(--text-primary)', cursor: 'pointer', margin: 0 }}>Pode usar DENTRO dos desafios?</label>
                   </div>
 
                   {/* Seção de Animação e Som do Consumível (Estilo RPG Maker) */}
-                  <div style={{ background: 'rgba(236, 72, 153, 0.08)', padding: '1rem', borderRadius: '10px', border: '1px solid rgba(236, 72, 153, 0.25)', marginTop: '1rem' }}>
+                  <div style={{ background: 'rgba(236, 72, 153, 0.08)', padding: '1rem', borderRadius: '10px', border: '1px solid rgba(236, 72, 153, 0.25)', marginTop: '1rem', overflow: 'hidden' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
                       <span style={{ fontSize: '1.2rem' }}>✨</span>
-                      <strong style={{ color: '#f472b6', fontSize: '0.95rem' }}>Animação e Efeitos Visuais/Sonoros (RPG Maker)</strong>
+                      <strong style={{ color: '#db2777', fontSize: '0.95rem' }}>Animação e Efeitos Visuais/Sonoros (RPG Maker)</strong>
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
@@ -2313,7 +2326,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
                             value={formData.consumableEffectColor || ''}
                             onChange={e => setFormData({ ...formData, consumableEffectColor: e.target.value })}
                             placeholder="Padrão (#hex)"
-                            style={{ flex: 1, padding: '0.65rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }}
+                            style={{ flex: 1, minWidth: 0, padding: '0.65rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontFamily: 'monospace' }}
                           />
                           {formData.consumableEffectColor && (
                             <button
@@ -2334,13 +2347,13 @@ Responda APENAS com a frase curta em português brasileiro.`;
                       <label style={{ display: 'block', marginBottom: '0.4rem', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
                         Som ao Consumir o Item (opcional)
                       </label>
-                      <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
                         <input
                           type="text"
                           value={formData.useSoundUrl || ''}
                           onChange={e => setFormData({ ...formData, useSoundUrl: e.target.value })}
                           placeholder="Som nativo sintetizado (ou selecione URL personalizada)..."
-                          style={{ flex: 1, padding: '0.6rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
+                          style={{ flex: '1 1 150px', minWidth: 0, padding: '0.6rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
                         />
                         <button
                           type="button"
@@ -2362,7 +2375,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
                         <button
                           type="button"
                           onClick={() => setUseSoundPickerOpen(true)}
-                          style={{ padding: '0.5rem 0.8rem', background: 'rgba(236,72,153,0.2)', color: '#f472b6', border: '1px solid rgba(236,72,153,0.4)', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 'bold', whiteSpace: 'nowrap' }}
+                          style={{ padding: '0.5rem 0.8rem', background: 'rgba(236,72,153,0.18)', color: '#db2777', border: '1px solid rgba(236,72,153,0.45)', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 'bold', whiteSpace: 'nowrap', flexShrink: 0 }}
                         >
                           Banco de Áudio
                         </button>
@@ -2687,7 +2700,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
                 {formData.type === 'equippable' && (
                   <div style={{ clear: 'both', marginBottom: '1.5rem', border: '1px solid rgba(139,92,246,0.4)', borderRadius: '10px', padding: '1rem', background: 'rgba(139,92,246,0.05)' }}>
                     <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 'bold', color: '#8b5cf6' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 'bold', color: '#7c3aed' }}>
                         <input
                           type="checkbox"
                           checked={!!formData.isTransmutable}
@@ -2702,7 +2715,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
                         />
                         ✨ Item Transmutável (requer +9)
                       </label>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 'bold', color: '#c084fc' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 'bold', color: '#7c3aed' }}>
                         <input
                           type="checkbox"
                           checked={!!formData.isTransmuted}
@@ -2837,16 +2850,16 @@ Responda APENAS com a frase curta em português brasileiro.`;
                 </div>
                 
                 <div style={{ marginTop: '1rem' }}>
-                  <label style={{ display: 'block', fontSize: '0.9rem', color: '#9ca3af', marginBottom: '0.25rem' }}>Skin (Textura) para o Modelo 3D</label>
+                  <label style={{ display: 'block', fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>Skin (Textura) para o Modelo 3D</label>
                   <select value={formData.modelTextureUrl || ''} onChange={e => setFormData({...formData, modelTextureUrl: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
                     <option value="">Nenhuma (Usar cor/textura original do .glb)</option>
                     {presetSkins.filter(s => s.type === 'equipment').map(s => (
                       <option key={s.id} value={s.url}>{s.name}</option>
                     ))}
                   </select>
-                  <p style={{ fontSize: '0.8rem', color: '#9ca3af', marginBottom: '1.5rem', marginTop: '-0.25rem' }}>Selecione uma skin previamente enviada na tela de Gerenciar Skins para colorir o modelo .glb.</p>
+                  <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '1.5rem', marginTop: '-0.25rem' }}>Selecione uma skin previamente enviada na tela de Gerenciar Skins para colorir o modelo .glb.</p>
 
-                  <label style={{ display: 'block', fontSize: '0.9rem', color: '#9ca3af', marginBottom: '0.25rem' }}>Textura Minecraft (Base64 ou URL)</label>
+                  <label style={{ display: 'block', fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>Textura Minecraft (Base64 ou URL)</label>
                   <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>Aplica a textura na "Parte do Avatar" selecionada acima (cabeça, torso, braços, pernas...). Não se aplica a armas. Cole a Base64 ou a Minecraft URL.</div>
                   <input type="text" value={formData.minecraftHeadValue || ''} onChange={e => setFormData({...formData, minecraftHeadValue: e.target.value})} placeholder="eyJ0ZXh0dXJlcyI..." style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', marginBottom: '0.5rem' }} />
                   {formData.minecraftHeadValue && formData.minecraftHeadValue.trim() !== '' && (
@@ -2882,9 +2895,9 @@ Responda APENAS com a frase curta em português brasileiro.`;
                     gap: '0.4rem',
                     padding: '0.3rem 0.65rem',
                     borderRadius: '6px',
-                    border: '1px solid rgba(168, 85, 247, 0.4)',
-                    background: isGeneratingDescription ? 'rgba(168, 85, 247, 0.1)' : 'rgba(168, 85, 247, 0.2)',
-                    color: !formData.title?.trim() ? '#6b7280' : '#d8b4fe',
+                    border: '1px solid rgba(168, 85, 247, 0.45)',
+                    background: isGeneratingDescription ? 'rgba(168, 85, 247, 0.1)' : 'rgba(168, 85, 247, 0.16)',
+                    color: !formData.title?.trim() ? 'var(--text-secondary)' : '#7c3aed',
                     fontSize: '0.75rem',
                     fontWeight: 600,
                     cursor: (!formData.title?.trim() || isGeneratingDescription) ? 'not-allowed' : 'pointer',
