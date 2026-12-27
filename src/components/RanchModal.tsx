@@ -14,7 +14,7 @@ import {
   equipPet, releasePet, listPetOnBazar, unlistPetFromBazar, type Pet,
 } from '../lib/pets';
 import { PET_COAT_PRESETS, PET_ACCESSORY_OPTIONS, resolvePetGender, type PetAppearance } from '../lib/petCustomization';
-import { getAdvancedLiveExtra, saveRanchSession } from '../lib/ranchSession';
+import { getAdvancedLiveExtra, getRanchSession, saveRanchSession } from '../lib/ranchSession';
 import {
   computeCropProgress, computeLiveFoodLevel, consumeSeedFromInventory, convertCompostToFertilizer,
   createDefaultSlots, farmingSkillFromXp, harvestCropSlotToStock, listStockOnBazar, loadRanchFarmState,
@@ -26,7 +26,8 @@ import {
   type SeasonId, type TenantWeatherState,
 } from '../lib/ranchWeather';
 import {
-  getBrasiliaAsLocalDate, getRanchDayNightState, getRealUtcMs, syncServerTime,
+  formatMinutesHHMM, getBrasiliaAsLocalDate, getFarmerRoutineState,
+  getRanchDayNightState, getRealUtcMs, syncServerTime,
 } from '../lib/serverTime';
 import {
   resolveSpeciesProduction, isPeriodicProductReady, collectAnimalProduct,
@@ -116,6 +117,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const [cameraFocus, setCameraFocus] = useState<'ranch' | 'crops' | 'overview'>('ranch');
   const [showFarmDrawer, setShowFarmDrawer] = useState(false);
   const [careCommand, setCareCommand] = useState<RanchCareCommand | null>(null);
+  const [taskQueue, setTaskQueue] = useState<RanchCareCommand[]>(() => getRanchSession(userData?.uid)?.taskQueue || []);
   const insistCountRef = useRef<Record<string, number>>({});
   const neglectAccRef = useRef<Record<string, number>>({});
   const [renaming, setRenaming] = useState(false);
@@ -133,13 +135,19 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const uid = userData?.uid;
   const tenantId = userData?.tenantId || null;
   const bgAudioRef = useRef<HTMLAudioElement | null>(null);
+  const targetAudioMoodRef = useRef<{ vol: number; rate: number }>({ vol: 0.35, rate: 1.0 });
 
-  // Música de fundo do rancho (2 faixas em loop alternado + fade-out suave ao sair)
+  useEffect(() => {
+    if (uid) saveRanchSession(uid, { taskQueue });
+  }, [uid, taskQueue]);
+
+  // Música de fundo do rancho (2 faixas em loop alternado + redução gradual de volume/ritmo à noite até iniciar o expediente + fade-out ao sair)
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
     let tracks: string[] = [];
     let trackIdx = 0;
+    let moodTimer = 0;
 
     const fadeOutAudio = (audio: HTMLAudioElement) => {
       const startVol = audio.volume;
@@ -164,19 +172,48 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       if (cancelled || list.length === 0) return;
       tracks = list;
       const audio = new Audio(tracks[0]);
-      audio.volume = 0.35;
+      audio.volume = targetAudioMoodRef.current.vol;
+      try {
+        audio.playbackRate = targetAudioMoodRef.current.rate;
+        (audio as any).preservesPitch = true;
+      } catch {}
       audio.onended = () => {
         if (cancelled || tracks.length === 0) return;
         trackIdx = (trackIdx + 1) % tracks.length;
         audio.src = tracks[trackIdx];
+        try {
+          audio.volume = targetAudioMoodRef.current.vol;
+          audio.playbackRate = targetAudioMoodRef.current.rate;
+          (audio as any).preservesPitch = true;
+        } catch {}
         audio.play().catch(() => {});
       };
       bgAudioRef.current = audio;
       audio.play().catch(() => {});
+
+      // Interpolação gradual de volume e ritmo (playbackRate) conforme entrada em casa / início do expediente
+      moodTimer = window.setInterval(() => {
+        const a = bgAudioRef.current;
+        if (!a || cancelled) return;
+        const tgt = targetAudioMoodRef.current;
+        const dv = tgt.vol - a.volume;
+        if (Math.abs(dv) > 0.004) {
+          a.volume = Math.max(0, Math.min(1, a.volume + Math.sign(dv) * Math.min(Math.abs(dv), 0.008)));
+        } else {
+          a.volume = tgt.vol;
+        }
+        const dr = tgt.rate - a.playbackRate;
+        if (Math.abs(dr) > 0.004) {
+          try { a.playbackRate = Math.max(0.5, Math.min(1.5, a.playbackRate + Math.sign(dr) * Math.min(Math.abs(dr), 0.006))); } catch {}
+        } else {
+          try { a.playbackRate = tgt.rate; } catch {}
+        }
+      }, 100);
     });
 
     return () => {
       cancelled = true;
+      if (moodTimer) window.clearInterval(moodTimer);
       const active = bgAudioRef.current;
       bgAudioRef.current = null;
       if (active) fadeOutAudio(active);
@@ -690,15 +727,42 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     return true;
   };
 
+  const enqueueOrRunCommand = (cmd: RanchCareCommand, immediateMsg: string) => {
+    if (farmerRoutine.isWorkingHours) {
+      setMsg(immediateMsg);
+      setCareCommand(cmd);
+      return;
+    }
+    setTaskQueue(prev => {
+      const exists = prev.some(q =>
+        q.kind === cmd.kind &&
+        (cmd.kind === 'farm'
+          ? (q.kind === 'farm' && q.slotIndex === cmd.slotIndex && q.farmAction === cmd.farmAction)
+          : ('petId' in q && 'petId' in cmd && q.petId === cmd.petId))
+      );
+      if (exists) {
+        setMsg(`📋 Essa tarefa já está na fila para quando o expediente começar (${prev.length} na fila).`);
+        return prev;
+      }
+      const next = [...prev, cmd];
+      const reasonTxt = farmerRoutine.offDutyReason === 'lunch'
+        ? `🍽️ Horário de almoço (retorna às ${formatMinutesHHMM(farmerRoutine.lunchEndMinute)})`
+        : farmerRoutine.offDutyReason === 'morning_chill'
+          ? `☕ Café/descanso matinal (expediente às ${formatMinutesHHMM(farmerRoutine.workStartMinute)})`
+          : `😴 Fazendeiro dormindo (expediente às ${formatMinutesHHMM(farmerRoutine.workStartMinute)})`;
+      setMsg(`${reasonTxt}. Ação adicionada na fila (${next.length})!`);
+      return next;
+    });
+  };
+
   const doFeed = (feed: any, fromStock = false) => {
-    if (!selected || careCommand) return;
+    if (!selected || (farmerRoutine.isWorkingHours && careCommand)) return;
     const curHunger = computed.get(selected.id)?.hunger ?? selected.hunger;
-    if (handleRefuseIfFull('feed', curHunger, 'Estou sem fome agora! 🍽️')) return;
+    if (farmerRoutine.isWorkingHours && handleRefuseIfFull('feed', curHunger, 'Estou sem fome agora! 🍽️')) return;
     const animalCfg = models.find((m: any) => String(m.id) === String(selected.animal_model_id))?.config || {};
     const favIds: string[] = animalCfg?.stats?.favoriteFoodIds || [];
     const isFavorite = favIds.includes(String(feed.itemId));
-    setMsg(`🚶 Levando ${feed.title} até ${selected.name || selected.species_name}...`);
-    setCareCommand({
+    enqueueOrRunCommand({
       id: `cmd_${Date.now()}`,
       kind: 'feed',
       petId: selected.id,
@@ -708,7 +772,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       isFavorite,
       userItemId: feed.userItemId,
       fromStock,
-    });
+    }, `🚶 Levando ${feed.title} até ${selected.name || selected.species_name}...`);
   };
 
   const seasonMinute = Math.floor(nowTick / 60000);
@@ -725,6 +789,30 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     () => getRanchDayNightState(hasRooster, nowTick),
     [hasRooster, seasonMinute, timeSyncTick]
   );
+  const farmerRoutine = useMemo(
+    () => getFarmerRoutineState(hasRooster, uid, dayNight.roosterCrowing ? 3 : 0, nowTick),
+    [hasRooster, uid, dayNight.roosterCrowing, seasonMinute, timeSyncTick]
+  );
+
+  // Ajusta o alvo da música de fundo gradualmente: baixa & mais lenta ao dormir, volta ao normal ao iniciar expediente
+  useEffect(() => {
+    const quietNightMusic = farmerRoutine.shouldBeInHouse || farmerRoutine.isMorningChill;
+    targetAudioMoodRef.current = quietNightMusic
+      ? { vol: 0.1, rate: 0.78 }
+      : { vol: 0.35, rate: 1.0 };
+  }, [farmerRoutine.shouldBeInHouse, farmerRoutine.isMorningChill]);
+
+  // Executa automaticamente a fila de tarefas assim que entrar em horário de expediente
+  useEffect(() => {
+    if (!isOpen || visitorMode || !farmerRoutine.isWorkingHours || careCommand || taskQueue.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const [head, ...rest] = taskQueue;
+      setTaskQueue(rest);
+      setMsg(`👨‍🌾 Iniciando tarefa da fila (${rest.length} restante${rest.length === 1 ? '' : 's'})...`);
+      setCareCommand({ ...head, id: `qexec_${Date.now()}` });
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, visitorMode, farmerRoutine.isWorkingHours, careCommand, taskQueue]);
   const agroMarket = useMemo<MarketFundSnapshot[]>(
     () => getAgroMarketSnapshot(seasonInfo.id, tenantWeather?.condition || 'clear', nowTick),
     [seasonInfo.id, tenantWeather?.condition, nowTick]
@@ -744,7 +832,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const hasBreeding = equipLevel('breeding_nest') > 0;
 
   const doWater = () => {
-    if (!selected || careCommand) return;
+    if (!selected || (farmerRoutine.isWorkingHours && careCommand)) return;
     if (!hasWater) {
       setMsg('⚠️ Instale primeiro um Bebedouro no Rancho (Loja > Rancho).');
       return;
@@ -754,28 +842,34 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       return;
     }
     const curThirst = computed.get(selected.id)?.thirst ?? selected.thirst;
-    if (handleRefuseIfFull('water', curThirst, 'Já estou sem sede! 💧')) return;
-    setMsg(`💧 Guiando ${selected.name || selected.species_name} até o bebedouro...`);
-    setCareCommand({ id: `cmd_${Date.now()}`, kind: 'water', petId: selected.id });
+    if (farmerRoutine.isWorkingHours && handleRefuseIfFull('water', curThirst, 'Já estou sem sede! 💧')) return;
+    enqueueOrRunCommand(
+      { id: `cmd_${Date.now()}`, kind: 'water', petId: selected.id },
+      `💧 Guiando ${selected.name || selected.species_name} até o bebedouro...`
+    );
   };
 
   const doInteract = () => {
-    if (!selected || careCommand) return;
+    if (!selected || (farmerRoutine.isWorkingHours && careCommand)) return;
     insistCountRef.current[`${selected.id}_interact`] = 0;
-    setMsg(`💬 Indo conversar e brincar com ${selected.name || selected.species_name}...`);
-    setCareCommand({ id: `cmd_${Date.now()}`, kind: 'interact', petId: selected.id });
+    enqueueOrRunCommand(
+      { id: `cmd_${Date.now()}`, kind: 'interact', petId: selected.id },
+      `💬 Indo conversar e brincar com ${selected.name || selected.species_name}...`
+    );
   };
 
   const doBath = () => {
-    if (!selected || careCommand) return;
+    if (!selected || (farmerRoutine.isWorkingHours && careCommand)) return;
     if (!hasBath) {
       setMsg('⚠️ Instale uma Estação de Banho (Loja > Rancho) para dar banho nos pets.');
       return;
     }
     const curHyg = computed.get(selected.id)?.hygiene ?? 95;
-    if (handleRefuseIfFull('bath', curHyg, 'Já estou limpinho! 🛁')) return;
-    setMsg(`🛁 Levando ${selected.name || selected.species_name} para a área de banho...`);
-    setCareCommand({ id: `cmd_${Date.now()}`, kind: 'bath', petId: selected.id });
+    if (farmerRoutine.isWorkingHours && handleRefuseIfFull('bath', curHyg, 'Já estou limpinho! 🛁')) return;
+    enqueueOrRunCommand(
+      { id: `cmd_${Date.now()}`, kind: 'bath', petId: selected.id },
+      `🛁 Levando ${selected.name || selected.species_name} para a área de banho...`
+    );
   };
 
   // Abastecer o Cocho de Comida usando 1 ração/alimento da mochila ou do estoque
@@ -801,7 +895,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
 
   // HORTA EXTERNA (lógica RimWorld individual por lote, sementes reais, estação do ano, composteira e estoque!)
   const triggerFarmSlotAction = (slotIndex: number, action: 'till' | 'plant' | 'water' | 'fertilize' | 'harvest') => {
-    if (visitorMode || careCommand) return;
+    if (visitorMode || (farmerRoutine.isWorkingHours && careCommand)) return;
     if (!hasHorta || slotIndex >= hortaSlotsCount) {
       setMsg('⚠️ Adquira e instale uma Horta / Canteiro (Loja > Rancho) para desbloquear este lote!');
       return;
@@ -838,7 +932,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     }
     setCameraFocus('crops');
     setShowFarmDrawer(true);
-    setCareCommand({
+    enqueueOrRunCommand({
       id: `farm_${Date.now()}`,
       kind: 'farm',
       slotIndex,
@@ -846,7 +940,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       seedTitle: seed?.seedName || seed?.title,
       seedImageUrl: action === 'harvest' ? farmState.slots[slotIndex]?.imageUrl : seed?.imageUrl,
       plantVisualType: seed?.plantVisualType,
-    });
+    }, `🌱 Executando tarefa na Horta (Lote #${slotIndex + 1})...`);
   };
 
   const finishFarmSlotAction = async (slotIndex: number, action: 'till' | 'plant' | 'water' | 'fertilize' | 'harvest') => {
@@ -1708,6 +1802,20 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                       </button>
                     ))}
                     <span style={{ fontSize: '0.72rem', color: dayNight.isNight ? '#c7d2fe' : '#fde68a', fontWeight: 700 }}>{dayNight.emoji} {dayNight.brasiliaTimeStr}</span>
+                    {!farmerRoutine.isWorkingHours && (
+                      <span style={{ fontSize: '0.68rem', padding: '0.1rem 0.45rem', borderRadius: 999, background: 'rgba(129,140,248,0.2)', border: '1px solid rgba(129,140,248,0.45)', color: '#c7d2fe', fontWeight: 700 }}>
+                        {farmerRoutine.offDutyReason === 'lunch'
+                          ? `🍽️ Almoço até ${formatMinutesHHMM(farmerRoutine.lunchEndMinute)}`
+                          : farmerRoutine.offDutyReason === 'morning_chill'
+                            ? `☕ Descanso até ${formatMinutesHHMM(farmerRoutine.workStartMinute)}`
+                            : `😴 Dormindo até ${formatMinutesHHMM(farmerRoutine.wakeMinute)}`}
+                      </span>
+                    )}
+                    {taskQueue.length > 0 && (
+                      <span style={{ fontSize: '0.68rem', padding: '0.1rem 0.45rem', borderRadius: 999, background: 'rgba(250,204,21,0.2)', border: '1px solid rgba(250,204,21,0.45)', color: '#fde047', fontWeight: 700 }}>
+                        📋 Fila: {taskQueue.length}
+                      </span>
+                    )}
                     <span style={{ fontSize: '0.72rem', color: '#fbbf24' }}>🍽️ Cocho: {Math.round(foodLevel)}%</span>
                     <span style={{ fontSize: '0.72rem', color: '#38bdf8' }}>💧 Água: {Math.round(waterLevel)}%</span>
                     {!visitorMode && feedItems[0] && (
@@ -1755,6 +1863,21 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                 >
                   {dayNight.emoji} {dayNight.brasiliaTimeStr} BRT · {dayNight.label}
                 </span>
+                <span style={{ padding: '0.16rem 0.5rem', borderRadius: 999, background: farmerRoutine.isWorkingHours ? 'rgba(34,197,94,0.14)' : 'rgba(168,85,247,0.18)', border: farmerRoutine.isWorkingHours ? '1px solid rgba(34,197,94,0.4)' : '1px solid rgba(168,85,247,0.45)', color: farmerRoutine.isWorkingHours ? '#86efac' : '#e9d5ff', fontWeight: 700 }}>
+                  {farmerRoutine.isWorkingHours
+                    ? '👨‍🌾 Em expediente'
+                    : farmerRoutine.offDutyReason === 'lunch'
+                      ? `🍽️ Almoço (volta ${formatMinutesHHMM(farmerRoutine.lunchEndMinute)})`
+                      : farmerRoutine.offDutyReason === 'morning_chill'
+                        ? `☕ Café/Descanso (expediente ${formatMinutesHHMM(farmerRoutine.workStartMinute)})`
+                        : `😴 Dormindo (expediente ${formatMinutesHHMM(farmerRoutine.workStartMinute)})`}
+                </span>
+                {taskQueue.length > 0 && (
+                  <span style={{ padding: '0.16rem 0.5rem', borderRadius: 999, background: 'rgba(250,204,21,0.18)', border: '1px solid rgba(250,204,21,0.45)', color: '#fde047', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    📋 Fila do expediente ({taskQueue.length})
+                    <button onClick={() => setTaskQueue([])} style={{ background: 'transparent', border: 'none', color: '#fca5a5', cursor: 'pointer', fontSize: '0.68rem', fontWeight: 700, padding: 0 }}>Limpar</button>
+                  </span>
+                )}
                 <span style={{ padding: '0.16rem 0.5rem', borderRadius: 999, background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.35)', color: '#e0f2fe', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <Sun size={12} /> {seasonInfo.emoji} {seasonInfo.name} (x{seasonInfo.growthMult})
                 </span>

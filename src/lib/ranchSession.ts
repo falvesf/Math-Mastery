@@ -35,6 +35,7 @@ export interface RanchSessionSnapshot {
   poops: { x: number; z: number }[];
   hayMessy: boolean;
   liveExtra: Record<string, SavedLiveExtra>;
+  taskQueue?: any[];
 }
 
 const sessionStore = new Map<string, RanchSessionSnapshot>();

@@ -1378,6 +1378,8 @@ export default function Ranch3D({
       | 'morning_coffee'
       | 'morning_reading'
       | 'morning_exercise'
+      | 'lunch_eat'
+      | 'lunch_relax'
       | 'going_home'
       | 'inside_house'
       | 'exiting_home';
@@ -1526,7 +1528,7 @@ export default function Ranch3D({
         const startAlreadySleeping = initRoutine.shouldBeInHouse && initRoutine.minuteOfDay > 20 * 60 + 2 || (initRoutine.shouldBeInHouse && initRoutine.minuteOfDay < 12 * 60);
         const startPos = startAlreadySleeping
           ? { x: 0, z: barnZ + 0.4 }
-          : initRoutine.isMorningChill
+          : (initRoutine.isMorningChill || initRoutine.isLunchBreak)
             ? { x: 0, z: barnZ + 2.15 }
             : (sfUsable ? { x: sf.x, z: sf.z } : placeAt());
         const fg = new THREE.Group();
@@ -1550,10 +1552,12 @@ export default function Ranch3D({
               ? 'going_home'
               : initRoutine.isMorningChill
                 ? 'morning_coffee'
-                : (sfUsable && sf.mode !== 'care_script' ? sf.mode as FarmerMode : 'stroll'),
+                : initRoutine.isLunchBreak
+                  ? 'lunch_eat'
+                  : (sfUsable && sf.mode !== 'care_script' ? sf.mode as FarmerMode : 'stroll'),
           timer: startAlreadySleeping ? 2 : (sfUsable ? Math.max(0.4, sf.timer) : (1.5 + Math.random() * 2)),
-          tx: startAlreadySleeping ? 0 : initRoutine.isMorningChill ? 0.5 : (sfUsable ? sf.tx : placeAt().x),
-          tz: startAlreadySleeping ? barnZ + 0.4 : initRoutine.isMorningChill ? barnZ + 2.3 : (sfUsable ? sf.tz : placeAt().z),
+          tx: startAlreadySleeping ? 0 : (initRoutine.isMorningChill || initRoutine.isLunchBreak) ? 0.5 : (sfUsable ? sf.tx : placeAt().x),
+          tz: startAlreadySleeping ? barnZ + 0.4 : (initRoutine.isMorningChill || initRoutine.isLunchBreak) ? barnZ + 2.3 : (sfUsable ? sf.tz : placeAt().z),
           yaw: sfUsable ? sf.yaw : (Math.random() * Math.PI * 2),
           curSpeed: 0, phase: 0, stuckTime: 0, stuckSide: 1, actionElapsed: 0, careStuckTime: 0,
           houseState: startAlreadySleeping ? 'inside' : initRoutine.shouldBeInHouse ? 'walking_to_door' : 'outside',
@@ -1975,15 +1979,10 @@ export default function Ranch3D({
         syncCropTileVisuals(realNowMs);
       }
 
-      // Inicia cena interativa se houver comando pendente
-      if (!activeCare && pendingCareRef.current && farmerActor) {
+      // Inicia cena interativa apenas durante o horário de expediente (fora do expediente entra em fila no RanchModal)
+      if (!activeCare && pendingCareRef.current && farmerActor && farmerRoutine.isWorkingHours) {
         const cmd = pendingCareRef.current;
         pendingCareRef.current = null;
-        if (farmerActor.houseState === 'inside') {
-          farmerActor.houseState = 'outside';
-          farmerActor.g.visible = true;
-          farmerActor.g.position.set(0, 0, barnZ + 1.9);
-        }
         while (farmerActor.heldItemGroup.children.length > 0) {
           farmerActor.heldItemGroup.remove(farmerActor.heldItemGroup.children[0]);
         }
@@ -2287,10 +2286,10 @@ export default function Ranch3D({
               let targetX = gx;
               let targetZ = gz;
 
-              // Roteamento em 2 etapas pelo centro do portão (-half, 0) para nunca prender na cerca!
+              // Roteamento em 2 etapas pelo portão ou contornando a cerca do fundo quando sai da casinha
               if (hasPen) {
-                const insidePen = curX > gateX + 0.1;
-                const destInsidePen = gx > gateX + 0.1;
+                const insidePen = curX > gateX + 0.08 && curZ > -half + 0.08 && curZ < half - 0.08 && curX < half - 0.08;
+                const destInsidePen = gx > gateX + 0.08 && gz > -half + 0.08 && gz < half - 0.08 && gx < half - 0.08;
                 if (insidePen && !destInsidePen) {
                   if (Math.abs(curZ) > 0.75) {
                     targetX = gateX + 1.05;
@@ -2300,13 +2299,19 @@ export default function Ranch3D({
                     targetZ = 0;
                   }
                 } else if (!insidePen && destInsidePen) {
-                  if (Math.abs(curZ) > 0.75) {
+                  if (curZ < -half + 0.25 && curX > -half - 0.5) {
+                    targetX = gateX - 1.05;
+                    targetZ = curZ;
+                  } else if (Math.abs(curZ) > 0.75) {
                     targetX = gateX - 0.95;
                     targetZ = 0;
                   } else {
                     targetX = gateX + 1.05;
                     targetZ = 0;
                   }
+                } else if (!insidePen && !destInsidePen && curZ < -half + 0.25 && gz > -half && curX > -half - 0.45) {
+                  targetX = gateX - 1.05;
+                  targetZ = curZ;
                 }
               }
 
@@ -2397,6 +2402,32 @@ export default function Ranch3D({
               const walkFarmerTo = (gx: number, gz: number, spd = 3.8, ignoreTag?: string) => {
                 const curX = farmerActor!.g.position.x;
                 const curZ = farmerActor!.g.position.z;
+                // Se o fazendeiro ainda estiver fora do cercado (ex.: na varanda após café/almoço), entra pelo portão sem atravessar a cerca!
+                if (hasPen && (curZ < -half + 0.08 || curX < -half + 0.08)) {
+                  const wpX = (curZ < -half + 0.25 && curX > -half - 0.5)
+                    ? -half - 1.05
+                    : Math.abs(curZ) > 0.75
+                      ? -half - 0.95
+                      : -half + 0.95;
+                  const wpZ = (curZ < -half + 0.25 && curX > -half - 0.5) ? curZ : 0;
+                  const wdx = wpX - curX;
+                  const wdz = wpZ - curZ;
+                  const wdist = Math.hypot(wdx, wdz);
+                  if (wdist > 0.04) {
+                    const step = Math.min(wdist, spd * dt);
+                    farmerActor!.g.position.x += (wdx / wdist) * step;
+                    farmerActor!.g.position.z += (wdz / wdist) * step;
+                    farmerActor!.yaw = lerpAngle(farmerActor!.yaw, Math.atan2(wdx, wdz), 0.18);
+                    farmerActor!.g.rotation.y = farmerActor!.yaw;
+                    farmerActor!.phase += dt * 11;
+                    const a = Math.sin(farmerActor!.phase) * 0.68;
+                    farmerActor!.po.skin.leftLeg.rotation.x = a;
+                    farmerActor!.po.skin.rightLeg.rotation.x = -a;
+                    farmerActor!.po.skin.leftArm.rotation.x = -a * 0.8;
+                    farmerActor!.po.skin.rightArm.rotation.x = a * 0.8;
+                  }
+                  return false;
+                }
                 const dx = gx - curX;
                 const dz = gz - curZ;
                 const dist = Math.hypot(dx, dz);
@@ -2842,6 +2873,40 @@ export default function Ranch3D({
                 farmerActor.po.skin.leftArm.rotation.z = 0.6 + Math.abs(ex) * 1.8;
                 farmerActor.g.position.y = Math.abs(ex) * 0.14;
                 setActorBubble(farmerActor, 'Exercícios matinais! 💪🏃', 'speech');
+              }
+            }
+          } else if (farmerRoutine.isLunchBreak) {
+            // Pausa de almoço de 1h (aleatória entre 11h00 e 13h00): come algo e descansa longe do trabalho pesado
+            farmerActor.timer -= dt;
+            if (farmerActor.timer <= 0 || !['lunch_eat', 'lunch_relax'].includes(farmerActor.mode)) {
+              clearHeldProps();
+              const nextL: FarmerMode = farmerActor.mode === 'lunch_eat' ? 'lunch_relax' : 'lunch_eat';
+              farmerActor.mode = nextL;
+              farmerActor.timer = 8.0 + Math.random() * 4.0;
+              farmerActor.tx = (Math.random() - 0.5) * 3.2;
+              farmerActor.tz = porchZ + 0.45 + Math.random() * 0.9;
+              if (nextL === 'lunch_eat') {
+                const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.24), new THREE.MeshStandardMaterial({ color: 0xfef3c7 }));
+                const food = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.14), new THREE.MeshStandardMaterial({ color: 0xd97706 }));
+                food.position.y = 0.07;
+                plate.add(food);
+                farmerActor.heldItemGroup.add(plate);
+                farmerActor.morningProp = 'lunch';
+              }
+            }
+            const arrivedLunch = walkAlongBarnRoute(farmerActor.tx, farmerActor.tz, 2.5);
+            if (!arrivedLunch) {
+              setActorBubble(farmerActor, farmerActor.mode === 'lunch_eat' ? '🍽️' : '😌', 'thought');
+            } else {
+              farmerActor.yaw = lerpAngle(farmerActor.yaw, 0, 0.12);
+              farmerActor.g.rotation.y = farmerActor.yaw;
+              farmerActor.g.position.y = 0;
+              if (farmerActor.mode === 'lunch_eat') {
+                farmerActor.po.skin.rightArm.rotation.x = -0.85 + Math.sin(t * 3.4) * 0.35;
+                setActorBubble(farmerActor, 'Hora do almoço! 🍽️😋', 'speech');
+              } else {
+                farmerActor.po.skin.head.rotation.y = Math.sin(t * 1.4) * 0.15;
+                setActorBubble(farmerActor, 'Descansando após o almoço 😌🌳', 'speech');
               }
             }
           } else {

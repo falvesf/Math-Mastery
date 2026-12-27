@@ -39,10 +39,15 @@ export interface FarmerRoutineState {
   lightsOn: boolean;
   showZzzBubble: boolean;
   isMorningChill: boolean;
+  isLunchBreak: boolean;
+  isWorkingHours: boolean;
+  offDutyReason: 'sleeping' | 'morning_chill' | 'lunch' | null;
   wakeMinute: number;
   lightsOffMinute: number;
   sleepBubbleMinute: number;
   workStartMinute: number;
+  lunchStartMinute: number;
+  lunchEndMinute: number;
 }
 
 interface TimeAnchor {
@@ -309,6 +314,13 @@ function hashFraction(seed: string): number {
   return ((h >>> 0) % 10000) / 10000;
 }
 
+export function formatMinutesHHMM(mins: number): string {
+  const norm = ((Math.floor(mins) % 1440) + 1440) % 1440;
+  const h = Math.floor(norm / 60);
+  const m = norm % 60;
+  return `${String(h).padStart(2, '0')}h${String(m).padStart(2, '0')}`;
+}
+
 /**
  * Rotina diária do avatar do jogador (Brasília):
  * - Dorme a partir das 20h00 (entra na casinha)
@@ -316,6 +328,7 @@ function hashFraction(seed: string): number {
  * - Balão ZzzzZzz aparece alguns minutos depois de apagar a luz
  * - Acorda após o galo cantar 3x (04h30+) ou aleatoriamente entre 05h00 e 06h00
  * - Só começa o trabalho pesado 30 minutos depois de acordar (nesse intervalo toma café, lê e se exercita)
+ * - Almoço aleatório de 1h entre 11h00 e 13h00 (início entre 11h00 e 12h00, duração de 60 min)
  */
 export function getFarmerRoutineState(
   hasRooster: boolean,
@@ -335,10 +348,22 @@ export function getFarmerRoutineState(
     wakeMinute = roosterCrowsHeard >= 3 || m >= 4 * 60 + 34 ? 4 * 60 + 30 : 4 * 60 + 35;
   }
   const workStartMinute = wakeMinute + 30;
+  const lunchStartMinute = 11 * 60 + Math.floor(hashFraction(`${dateSeed}|lunch`) * 61); // 11:00..12:00
+  const lunchEndMinute = lunchStartMinute + 60; // termina entre 12:00..13:00
+
   const shouldBeInHouse = m >= 20 * 60 || m < wakeMinute;
   const lightsOn = shouldBeInHouse ? (m >= 20 * 60 && m < lightsOffMinute) : (m >= wakeMinute && m < 6 * 60);
   const showZzzBubble = shouldBeInHouse && (m >= sleepBubbleMinute || m < wakeMinute);
   const isMorningChill = !shouldBeInHouse && m < workStartMinute;
+  const isLunchBreak = !shouldBeInHouse && !isMorningChill && m >= lunchStartMinute && m < lunchEndMinute;
+  const isWorkingHours = !shouldBeInHouse && !isMorningChill && !isLunchBreak;
+  const offDutyReason = shouldBeInHouse
+    ? 'sleeping'
+    : isMorningChill
+      ? 'morning_chill'
+      : isLunchBreak
+        ? 'lunch'
+        : null;
 
   return {
     minuteOfDay: m,
@@ -346,9 +371,14 @@ export function getFarmerRoutineState(
     lightsOn,
     showZzzBubble,
     isMorningChill,
+    isLunchBreak,
+    isWorkingHours,
+    offDutyReason,
     wakeMinute,
     lightsOffMinute,
     sleepBubbleMinute,
     workStartMinute,
+    lunchStartMinute,
+    lunchEndMinute,
   };
 }
