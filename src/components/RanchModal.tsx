@@ -289,11 +289,38 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           .then(ct => setActiveCaretaker(ct))
           .catch(() => {});
       }
-      setPets(p); setModels(m); setRanch(r); setRanchItems(ri);
+      const normIso = new Date(realNow).toISOString();
+      const normTs = (iso?: string | null) => {
+        if (!iso) return normIso;
+        const ms = Date.parse(iso);
+        return !Number.isFinite(ms) || ms > realNow + 60000 ? normIso : iso;
+      };
+      const fixedPets = p.map(pet => {
+        const hu = normTs(pet.hunger_updated_at);
+        const tu = normTs(pet.thirst_updated_at);
+        const iu = normTs(pet.interaction_updated_at);
+        if (hu !== pet.hunger_updated_at || tu !== pet.thirst_updated_at || iu !== pet.interaction_updated_at) {
+          const np = { ...pet, hunger_updated_at: hu, thirst_updated_at: tu, interaction_updated_at: iu };
+          if (!visitorMode) savePet(np).catch(() => {});
+          return np;
+        }
+        return pet;
+      });
+      let fixedRanch = r;
+      if (r && normTs(r.water_updated_at) !== r.water_updated_at) {
+        fixedRanch = { ...r, water_updated_at: normIso };
+        if (!visitorMode) upsertRanch(uid, tenantId, { water_updated_at: normIso }).catch(() => {});
+      }
+      const fixedFState: RanchFarmState = {
+        ...fState,
+        foodUpdatedAt: normTs(fState.foodUpdatedAt),
+        hayUpdatedAt: normTs(fState.hayUpdatedAt),
+      };
+      setPets(fixedPets); setModels(m); setRanch(fixedRanch); setRanchItems(ri);
       // Limpa plantações que já apodreceram por completo e converte em restos para composteira
-      const fSkill = farmingSkillFromXp(fState.farmingXp);
+      const fSkill = farmingSkillFromXp(fixedFState.farmingXp);
       let spoiledNow = 0;
-      const cleanedSlots = fState.slots.map(s => {
+      const cleanedSlots = fixedFState.slots.map(s => {
         if (s.state === 'planted') {
           const effSlot = curWeatherDesc?.autoWaters ? { ...s, watered: true } : s;
           const prog = computeCropProgress(effSlot, fSkill.level, realNow, curSeason.growthMult, curWeatherDesc?.growthMult ?? 1);
@@ -306,12 +333,12 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         return s;
       });
       const updatedFarmState: RanchFarmState = {
-        ...fState,
+        ...fixedFState,
         slots: cleanedSlots,
-        spoiledCount: (fState.spoiledCount || 0) + spoiledNow,
+        spoiledCount: (fixedFState.spoiledCount || 0) + spoiledNow,
       };
       setFarmState(updatedFarmState);
-      if (spoiledNow > 0 && !visitorMode) {
+      if ((spoiledNow > 0 || fixedFState.foodUpdatedAt !== fState.foodUpdatedAt) && !visitorMode) {
         saveRanchFarmState(uid, tenantId, updatedFarmState).catch(() => {});
       }
 
@@ -657,6 +684,9 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
 
   const [nowTick, setNowTick] = useState(() => getRealUtcMs());
   const [liveExtra, setLiveExtra] = useState<Record<string, { energy: number; hygiene: number; bladder: number; hungerDrop: number; thirstDrop: number; interDrop: number; stress?: number }>>(() => getAdvancedLiveExtra(uid));
+  const petsRef = useRef(pets); petsRef.current = pets;
+  const liveExtraRef = useRef(liveExtra); liveExtraRef.current = liveExtra;
+  const farmStateRef = useRef(farmState); farmStateRef.current = farmState;
 
   useEffect(() => {
     if (!isOpen || !uid) return;
@@ -675,16 +705,21 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     setNowTick(getRealUtcMs());
     const id = setInterval(() => {
       const realNow = getRealUtcMs();
+      const curPets = petsRef.current;
+      const curFarm = farmStateRef.current;
+      const curExtra = liveExtraRef.current;
+      const curHasHay = ranchItems.some(r => r.kind === 'hay' && (r.level || 1) > 0);
       setNowTick(realNow);
+      const activePetsCount = curPets.filter(x => x.state !== 'ran_away' && x.state !== 'dead').length;
       const curDayNight = getRanchDayNightState(
-        pets.some(x => x.state !== 'ran_away' && x.state !== 'dead' && /galo|rooster/i.test(`${x.species_name || ''} ${x.name || ''}`)),
+        curPets.some(x => x.state !== 'ran_away' && x.state !== 'dead' && /galo|rooster/i.test(`${x.species_name || ''} ${x.name || ''}`)),
         realNow
       );
       const sleepSlow = curDayNight.isSleepingHours ? 0.35 : 1.0;
-      const curHayPct = hasHay ? computeLiveHayFreshness(farmState.hayFreshness ?? 100, farmState.hayUpdatedAt, pets.length, realNow) : 0;
+      const curHayPct = curHasHay ? computeLiveHayFreshness(curFarm.hayFreshness ?? 100, curFarm.hayUpdatedAt, activePetsCount, realNow) : 0;
       setLiveExtra(prev => {
         const next = { ...prev };
-        for (const p of pets) {
+        for (const p of curPets) {
           if (p.state === 'dead' || p.state === 'ran_away') continue;
           const life = computePetLifeState(p, realNow);
           const cur = next[p.id] || {
@@ -696,11 +731,11 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             interDrop: 0,
             stress: (p.stats as any)?.stress ?? 0,
           };
-          const uncomfortable = (cur.energy < 45 && (!hasHay || curHayPct < 35)) || cur.hygiene < 25;
+          const uncomfortable = (cur.energy < 45 && (!curHasHay || curHayPct < 35)) || cur.hygiene < 25;
           const prevStress = cur.stress ?? (p.stats as any)?.stress ?? 0;
           const nextStress = uncomfortable
-            ? Math.min(100, prevStress + (curHayPct < 20 ? 1.8 : 1.0))
-            : Math.max(0, prevStress - (curHayPct >= 60 ? 1.1 : 0.4));
+            ? Math.min(100, prevStress + (curHayPct < 20 ? 1.5 : 0.8))
+            : Math.max(0, prevStress - (curHayPct >= 50 ? 1.2 : 0.5));
           next[p.id] = {
             energy: curDayNight.isSleepingHours ? cur.energy : Math.max(5, cur.energy - 0.045 * life.energyDrainMult),
             hygiene: Math.max(5, cur.hygiene - 0.03 * sleepSlow),
@@ -716,7 +751,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
 
       // Morte natural por idade avançada (somente após cumprir toda a expectativa de vida no Rancho)
       if (!visitorMode) {
-        for (const p of pets) {
+        for (const p of curPets) {
           if (p.equipped || p.state !== 'ranch') continue;
           const life = computePetLifeState(p, realNow);
           if (life.shouldDieOfOldAge) {
@@ -732,27 +767,29 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         }
       }
 
-      // Negligência prolongada (sem comida, água, socialização ou estresse por palha velha/falta de descanso) reduz relacionamento
+      // Negligência prolongada (apenas quando há fome/sede/solidão reais ou estresse grave com energia baixa)
       if (!visitorMode) {
-        for (const p of pets) {
+        for (const p of curPets) {
           if (p.equipped || p.state === 'dead' || p.state === 'ran_away') continue;
           const c = computePet(p, realNow);
-          const ex = liveExtra[p.id];
+          const ex = curExtra[p.id];
           const curH = Math.max(0, c.hunger - (ex?.hungerDrop || 0));
           const curT = Math.max(0, c.thirst - (ex?.thirstDrop || 0));
           const curI = Math.max(0, c.interaction - (ex?.interDrop || 0));
+          const curE = ex?.energy ?? (p.stats as any)?.energy ?? 92;
           const curStress = ex?.stress ?? (p.stats as any)?.stress ?? 0;
-          const neglectedCount = (curH <= 2 ? 1 : 0) + (curT <= 2 ? 1 : 0) + (curI <= 2 ? 1 : 0) + (curStress >= 62 ? 1 : 0);
+          const seriousStress = curStress >= 75 && curE < 45;
+          const neglectedCount = (curH <= 12 ? 1 : 0) + (curT <= 12 ? 1 : 0) + (curI <= 10 ? 1 : 0) + (seriousStress ? 1 : 0);
           if (neglectedCount > 0) {
             neglectAccRef.current[p.id] = (neglectAccRef.current[p.id] || 0) + neglectedCount;
             if (neglectAccRef.current[p.id] >= 20) {
               neglectAccRef.current[p.id] = 0;
               let nextP = addPetRelationshipPoints(p, -1);
-              if (nextP.relationship <= -1 || c.suggested === 'flee') {
-                nextP = withHistory({ ...nextP, state: 'ran_away', equipped: false }, 'achievement', 'Fugiu do rancho por falta de cuidados/conforto e relacionamento muito baixo.');
-                setMsg(`🏃 ${p.name || p.species_name} fugiu do rancho por estresse e falta de cuidados!`);
+              if (nextP.relationship <= -1 || (c.suggested === 'flee' && (curH <= 12 || curT <= 12 || curI <= 10))) {
+                nextP = withHistory({ ...nextP, state: 'ran_away', equipped: false }, 'achievement', 'Fugiu do rancho por falta de cuidados/comida/água e relacionamento muito baixo.');
+                setMsg(`🏃 ${p.name || p.species_name} fugiu do rancho por falta de cuidados!`);
               } else {
-                nextP = withHistory(nextP, 'record', curStress >= 62 ? 'Perdeu relacionamento devido ao estresse (energia baixa e palha velha/desconforto).' : 'Perdeu pontos de relacionamento por ficar sem comida, água ou atenção.');
+                nextP = withHistory(nextP, 'record', seriousStress ? 'Perdeu relacionamento devido ao estresse (energia baixa e palha velha/desconforto).' : 'Perdeu pontos de relacionamento por ficar sem comida, água ou atenção.');
               }
               setPets(prev => prev.map(x => x.id === p.id ? nextP : x));
               savePet(nextP).catch(() => {});
@@ -763,7 +800,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     }, 3000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, pets.length]);
+  }, [isOpen, pets.length, ranchItems.length]);
 
   const computed = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computePet> & { energy: number; hygiene: number; bladder: number; stress: number }>();
@@ -821,7 +858,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const handleHayTidied = () => {
     if (visitorMode || !uid) return;
     const nextFresh = Math.max(0, Number((hayFreshness - 1.8).toFixed(1)));
-    const nextState: RanchFarmState = { ...farmState, hayFreshness: nextFresh, hayUpdatedAt: new Date().toISOString() };
+    const nextState: RanchFarmState = { ...farmState, hayFreshness: nextFresh, hayUpdatedAt: new Date(getRealUtcMs()).toISOString() };
     setFarmState(nextState);
     saveRanchFarmState(uid, tenantId, nextState).catch(() => {});
   };
@@ -844,7 +881,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     const nextState: RanchFarmState = {
       ...farmState,
       hayFreshness: 100,
-      hayUpdatedAt: new Date().toISOString(),
+      hayUpdatedAt: new Date(getRealUtcMs()).toISOString(),
     };
     setFarmState(nextState);
     await saveRanchFarmState(uid, tenantId, nextState);
@@ -873,7 +910,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         })
         .catch(() => {});
     }
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(getRealUtcMs()).toISOString();
     const mult = action.bonusMult || 1;
     if (action.kind === 'clean_poop' && hasCompost) {
       handleCompostDeposit('poop', 1);
@@ -1004,6 +1041,8 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   });
 
   const handleAutonomousDrink = async (petId?: string) => {
+    if (waterLevel <= 1) return;
+    const nowIso = new Date(getRealUtcMs()).toISOString();
     if (petId) {
       const targetCheck = pets.find(p => p.id === petId);
       if (targetCheck && computePetLifeState(targetCheck, nowTick).isDependentBaby) return;
@@ -1014,7 +1053,6 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       if (!visitorMode) {
         const target = pets.find(p => p.id === petId);
         if (target) {
-          const nowIso = new Date().toISOString();
           const curThirst = computed.get(petId)?.thirst ?? target.thirst;
           const nextThirst = Math.min(100, curThirst + 35);
           const updated = { ...target, thirst: nextThirst, thirst_updated_at: nowIso };
@@ -1025,14 +1063,15 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     }
     if (visitorMode || !uid || !ranch) return;
     const cur = Math.max(0, waterLevel - 1.0);
-    const nowIso = new Date().toISOString();
     setRanch({ water_level: cur, water_updated_at: nowIso });
     await upsertRanch(uid, tenantId, { water_level: cur, water_updated_at: nowIso }).catch(() => {});
   };
 
   const handleAutonomousEat = (petId: string) => {
+    if (foodLevel <= 1) return;
     const targetCheck = pets.find(p => p.id === petId);
     if (targetCheck && computePetLifeState(targetCheck, nowTick).isDependentBaby) return;
+    const nowIso = new Date(getRealUtcMs()).toISOString();
     setLiveExtra(prev => {
       const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
       return { ...prev, [petId]: { ...cur, hungerDrop: 0, bladder: Math.max(5, cur.bladder - 3) } };
@@ -1040,7 +1079,6 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     if (!visitorMode) {
       const target = pets.find(p => p.id === petId);
       if (target) {
-        const nowIso = new Date().toISOString();
         const curHunger = computed.get(petId)?.hunger ?? target.hunger;
         const nextHunger = Math.min(100, curHunger + 35);
         const updated = { ...target, hunger: nextHunger, hunger_updated_at: nowIso };
@@ -1048,7 +1086,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         savePet(updated).catch(() => {});
       }
       const nextFood = Math.max(0, foodLevel - 1.2);
-      const nextFarm = { ...farmState, foodLevel: nextFood, foodUpdatedAt: new Date().toISOString() };
+      const nextFarm = { ...farmState, foodLevel: nextFood, foodUpdatedAt: nowIso };
       setFarmState(nextFarm);
       saveRanchFarmState(uid, tenantId, nextFarm).catch(() => {});
     }
@@ -1126,7 +1164,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     if (!visitorMode) {
       const target = pets.find(p => p.id === petId);
       if (target) {
-        const nowIso = new Date().toISOString();
+        const nowIso = new Date(getRealUtcMs()).toISOString();
         const curI = computed.get(petId)?.interaction ?? target.interaction;
         if (curI < 99) {
           const nextI = Math.min(100, curI + delta);
@@ -1168,7 +1206,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
 
   // Passos graduais em tempo real durante as animações interativas do avatar + pet
   const handleCareStep = (petId: string, stat: 'hunger' | 'thirst' | 'interaction' | 'hygiene', delta: number) => {
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(getRealUtcMs()).toISOString();
     if (stat === 'hygiene') {
       setLiveExtra(prev => {
         const cur = prev[petId] || { energy: 92, hygiene: 95, bladder: 88, hungerDrop: 0, thirstDrop: 0, interDrop: 0 };
@@ -1219,11 +1257,11 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     }
     const target = pets.find(p => p.id === cmd.petId);
     if (!target) return;
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(getRealUtcMs()).toISOString();
 
     if (visitorMode) {
       if (cmd.kind === 'feed') {
-        const fed = feedPet(target, cmd.feedHours || 2, Date.now(), false);
+        const fed = feedPet(target, cmd.feedHours || 2, getRealUtcMs(), false);
         const withH = withHistory(fed, 'record', `${myPresenceName} visitou o rancho e deu comida!`);
         setPets(prev => prev.map(p => (p.id === target.id ? withH : p)));
         await savePet(withH).catch(() => {});
@@ -1282,7 +1320,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     }
 
     if (cmd.kind === 'feed') {
-      const fed = feedPet(target, cmd.feedHours, Date.now(), cmd.isFavorite);
+      const fed = feedPet(target, cmd.feedHours, getRealUtcMs(), cmd.isFavorite);
       const withH = withHistory(
         fed,
         'record',
@@ -1534,7 +1572,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     if (fromStock) {
       nextStock = nextStock.map(e => e.key === feed.userItemId ? { ...e, quantity: e.quantity - 1 } : e).filter(e => e.quantity > 0);
     }
-    const nextState: RanchFarmState = { ...farmState, harvestStock: nextStock, foodLevel: nextFood, foodUpdatedAt: new Date().toISOString() };
+    const nextState: RanchFarmState = { ...farmState, harvestStock: nextStock, foodLevel: nextFood, foodUpdatedAt: new Date(getRealUtcMs()).toISOString() };
     setFarmState(nextState);
     await saveRanchFarmState(uid, tenantId, nextState);
     if (!fromStock) await consumeOne(feed.userItemId);
@@ -2767,7 +2805,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                 {/* Pets & status dos cochos */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                    {pets.map(p => (
+                    {pets.filter(p => p.state !== 'ran_away').map(p => (
                       <button key={p.id} onClick={() => setSelectedId(p.id)} style={{ padding: '0.24rem 0.6rem', borderRadius: 8, border: p.id === selectedId ? '1px solid var(--gold-primary)' : '1px solid var(--border-glass)', background: p.id === selectedId ? 'rgba(251,191,36,0.2)' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
                         {p.name || p.species_name} ({Math.round(computed.get(p.id)?.hunger ?? 100)}%)
                       </button>
@@ -2951,8 +2989,8 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                 {/* Lista de pets */}
                 <div style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: 10, maxHeight: 360, overflowY: 'auto' }}>
                   {loading ? <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Carregando…</div>
-                    : pets.length === 0 ? <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Nenhum animal domesticado ainda.</div>
-                    : pets.map(p => {
+                    : pets.filter(p => p.state !== 'ran_away').length === 0 ? <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Nenhum animal ativo no rancho.</div>
+                    : pets.filter(p => p.state !== 'ran_away').map(p => {
                       const c = computed.get(p.id);
                       const life = computePetLifeState(p, nowTick);
                       const isOrphan = life.isDependentBaby && !getActiveMotherForBaby(p, pets, nowTick);

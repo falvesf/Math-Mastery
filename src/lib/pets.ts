@@ -3,6 +3,7 @@ import type { PetAppearance } from './petCustomization';
 import {
   computePetLifeState, getDependentBabiesForMother, type PetGenetics, type PetInjury,
 } from './petGenetics';
+import { getRealUtcMs } from './serverTime';
 
 export interface PetBazarListing {
   forSale: boolean;
@@ -117,7 +118,7 @@ export interface PetComputed {
  * Calcula o estado ATUAL do pet considerando o tempo decorrido (mesmo offline).
  * Se o pet estiver EQUIPADO (em batalha/ativo), as barras NÃO caem.
  */
-export function computePet(pet: Pet, now = Date.now()): PetComputed {
+export function computePet(pet: Pet, now = getRealUtcMs()): PetComputed {
   const lvl = RELATIONSHIP_LEVELS[Math.max(-1, Math.min(5, pet.relationship))] || RELATIONSHIP_LEVELS[1];
   if (pet.equipped || pet.state === 'dead' || pet.state === 'ran_away') {
     return {
@@ -164,12 +165,12 @@ export async function savePet(pet: Pet): Promise<void> {
 
 /** Adiciona uma entrada no histórico (conquista ou registro). */
 export function withHistory(pet: Pet, type: PetHistoryEntry['type'], text: string): Pet {
-  const history = [...(pet.history || []), { at: new Date().toISOString(), type, text }];
+  const history = [...(pet.history || []), { at: new Date(getRealUtcMs()).toISOString(), type, text }];
   return { ...pet, history };
 }
 
 /** Alimenta o pet: adiciona `feedHours` horas de saciedade e fortalece o relacionamento (especialmente com alimento predileto). */
-export function feedPet(pet: Pet, feedHours: number, now = Date.now(), isFavorite = false): Pet {
+export function feedPet(pet: Pet, feedHours: number, now = getRealUtcMs(), isFavorite = false): Pet {
   const lvl = RELATIONSHIP_LEVELS[Math.max(1, Math.min(5, pet.relationship))];
   const add = (feedHours / lvl.barHours) * 100;
   const c = computePet(pet, now);
@@ -231,7 +232,7 @@ export async function fetchStrayRunawayPets(tenantId: string | null | undefined,
  * mantendo seu nível de treinamento, XP, cor de pelagem, nome e acessórios equipados.
  */
 export async function rescueRunawayPet(pet: Pet, rescuerId: string, rescuerName: string): Promise<Pet> {
-  const nowIso = new Date().toISOString();
+  const nowIso = new Date(getRealUtcMs()).toISOString();
   const prevOwner = pet.student_id;
   const restored: Pet = withHistory(
     {
@@ -321,7 +322,7 @@ export async function fetchBazarPets(tenantId?: string | null): Promise<Pet[]> {
 /** Compra um pet no Bazar: transfere propriedade preservando nome, cor, acessórios, nível e treino. */
 export async function buyBazarPet(pet: Pet, buyerId: string, buyerName: string): Promise<Pet> {
   const prevOwnerId = pet.student_id;
-  const nowIso = new Date().toISOString();
+  const nowIso = new Date(getRealUtcMs()).toISOString();
   const nextStats = { ...(pet.stats || {}) };
   delete nextStats.bazarListing;
   const transferred = withHistory(
@@ -378,11 +379,13 @@ export async function buyBazarPet(pet: Pet, buyerId: string, buyerName: string):
   return transferred;
 }
 
-/** Verifica se algum pet no rancho está passando fome e envia aviso dos vizinhos na Caixa de Correio (máx 1x a cada 12h). */
+/** Verifica se algum pet no rancho está passando fome ou sede e envia aviso dos vizinhos na Caixa de Correio (máx 1x a cada 12h). */
 export async function checkAndSendRanchNeglectMailbox(
   studentId: string,
   tenantId?: string | null,
-  foodLevel?: number
+  foodLevel?: number,
+  waterLevel?: number,
+  nowMs?: number
 ): Promise<void> {
   if (!studentId || !tenantId) return;
   try {
@@ -390,16 +393,34 @@ export async function checkAndSendRanchNeglectMailbox(
     const ranchPets = pets.filter(p => !p.equipped && p.state !== 'dead' && p.state !== 'ran_away');
     if (ranchPets.length === 0) return;
 
-    const now = Date.now();
-    const starving = ranchPets.filter(p => {
+    const now = nowMs ?? getRealUtcMs();
+    const hungry = ranchPets.filter(p => {
       const c = computePet(p, now);
       return c.hungry || c.hunger < 25;
     });
-    if (starving.length === 0) return;
+    const thirsty = ranchPets.filter(p => {
+      const c = computePet(p, now);
+      return c.thirsty || c.thirst < 25;
+    });
+    if (hungry.length === 0 && thirsty.length === 0) return;
 
-    // Janela de 12 horas para não repetir a mensagem toda hora
+    const affected = Array.from(new Set([...hungry, ...thirsty]));
     const bucket12h = Math.floor(now / (12 * 3600000));
-    const names = starving.map(p => p.name || p.species_name || 'Pet').slice(0, 3).join(', ');
+    const names = affected.map(p => p.name || p.species_name || 'Pet').slice(0, 3).join(', ');
+    const issueLabel = hungry.length > 0 && thirsty.length > 0
+      ? 'passando fome e sede'
+      : hungry.length > 0
+        ? 'passando fome'
+        : 'passando sede';
+    const emptyFood = foodLevel !== undefined && foodLevel < 15;
+    const emptyWater = waterLevel !== undefined && waterLevel < 15;
+    const troughNote = emptyFood && emptyWater
+      ? ' e o cocho de comida e o bebedouro estão praticamente vazios'
+      : emptyFood && hungry.length > 0
+        ? ' e o cocho de comida está praticamente vazio'
+        : emptyWater && thirsty.length > 0
+          ? ' e o bebedouro está praticamente vazio'
+          : '';
     const { sendMailboxMessage } = await import('./mailbox');
     await sendMailboxMessage({
       tenantId,
@@ -407,11 +428,10 @@ export async function checkAndSendRanchNeglectMailbox(
       senderName: 'Vizinhos do Rancho',
       targetType: 'user',
       targetValue: studentId,
-      title: '🚨 Vizinhos viram seus animais passando fome no Rancho!',
+      title: `🚨 Vizinhos viram seus animais ${issueLabel} no Rancho!`,
       body:
-        `Olá! Moradores e vizinhos próximos ao seu rancho notaram que ${names} ${starving.length > 1 ? 'estão passando fome' : 'está passando fome'}` +
-        `${foodLevel !== undefined && foodLevel < 15 ? ' e o cocho de comida está praticamente vazio' : ''}.\n\n` +
-        `Visite o seu Rancho o quanto antes, abasteça o cocho ou alimente seu(s) animal(is) com ração/colheita para evitar que fujam ou adoeçam por maus-tratos!`,
+        `Olá! Moradores e vizinhos próximos ao seu rancho notaram que ${names} ${affected.length > 1 ? `estão ${issueLabel}` : `está ${issueLabel}`}${troughNote}.\n\n` +
+        `Visite o seu Rancho o quanto antes, abasteça o cocho/bebedouro ou cuide dos seus animais para evitar que fujam ou adoeçam por maus-tratos!`,
       dedupeKey: `ranch_neglect_${studentId}_${bucket12h}`,
     });
   } catch {
@@ -449,7 +469,7 @@ export function petXpToNext(level: number): number {
 }
 
 /** Verifica se um pet pode ser recrutado/equipado para batalhas e aventuras. */
-export function getPetRecruitBlockReason(pet: Pet, allPets: Pet[], nowMs = Date.now()): string | null {
+export function getPetRecruitBlockReason(pet: Pet, allPets: Pet[], nowMs = getRealUtcMs()): string | null {
   if (!pet || pet.state === 'dead' || pet.state === 'ran_away') return 'Este animal não está disponível no rancho.';
   const life = computePetLifeState(pet, nowMs);
   if (life.isDependentBaby) {

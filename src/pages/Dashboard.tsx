@@ -1199,17 +1199,27 @@ export default function Dashboard() {
     if (inventoryRefresh > 0 && userData?.uid) invalidateEquippedItems(userData.uid);
   }, [inventoryRefresh, userData?.uid]);
 
-  // Verifica se algum pet do rancho está passando fome e envia aviso dos vizinhos na Caixa de Correio
+  // Verifica se algum pet do rancho está passando fome/sede e envia aviso dos vizinhos na Caixa de Correio
   useEffect(() => {
     if (!userData?.uid || !tenantId) return;
     Promise.all([
       import('../lib/pets'),
       import('../lib/ranchCrops'),
-    ]).then(([{ checkAndSendRanchNeglectMailbox }, { loadRanchFarmState, computeLiveFoodLevel }]) => {
-      loadRanchFarmState(userData.uid).then(farm => {
-        const liveFood = computeLiveFoodLevel(farm.foodLevel, farm.foodUpdatedAt, 1);
-        checkAndSendRanchNeglectMailbox(userData.uid, tenantId, liveFood);
-      }).catch(() => {});
+      import('../lib/serverTime'),
+    ]).then(async ([{ checkAndSendRanchNeglectMailbox, fetchRanch }, { loadRanchFarmState, computeLiveFoodLevel }, { syncServerTime, getRealUtcMs }]) => {
+      await syncServerTime(false).catch(() => {});
+      const realNow = getRealUtcMs();
+      const [farm, ranchRow] = await Promise.all([
+        loadRanchFarmState(userData.uid),
+        fetchRanch(userData.uid),
+      ]);
+      const liveFood = computeLiveFoodLevel(farm.foodLevel, farm.foodUpdatedAt, 1, realNow);
+      let liveWater = 100;
+      if (ranchRow) {
+        const hrs = Math.max(0, (realNow - new Date(ranchRow.water_updated_at).getTime()) / 3600000);
+        liveWater = Math.max(0, Math.min(100, (Number(ranchRow.water_level) || 0) - (100 / 24) * hrs));
+      }
+      await checkAndSendRanchNeglectMailbox(userData.uid, tenantId, liveFood, liveWater, realNow);
     }).catch(() => {});
   }, [userData?.uid, tenantId]);
 

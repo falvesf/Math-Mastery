@@ -2626,6 +2626,12 @@ export default function Ranch3D({
         } else {
           pg.curSpeed = THREE.MathUtils.lerp(pg.curSpeed, 0, 0.2);
           if (pg.mode === 'eat') {
+            if (foodLevelRef.current <= 1) {
+              pg.mode = 'pause';
+              pg.modeTimer = 1.2;
+              setActorBubble(pg, '‼️🌾', 'thought');
+              return;
+            }
             pg.yaw = lerpAngle(pg.yaw, Math.atan2(foodPos.x - pg.g.position.x, foodPos.z - pg.g.position.z), 0.18);
             pg.g.rotation.y = pg.yaw;
             pg.base.rotation.x = 0.22 + Math.sin(t * 9) * 0.08;
@@ -2636,6 +2642,12 @@ export default function Ranch3D({
               onPetEatRef.current?.(pg.id);
             }
           } else if (pg.mode === 'drink') {
+            if (waterLevelRef.current <= 1) {
+              pg.mode = 'pause';
+              pg.modeTimer = 1.2;
+              setActorBubble(pg, '‼️💧', 'thought');
+              return;
+            }
             pg.yaw = lerpAngle(pg.yaw, Math.atan2(waterPos.x - pg.g.position.x, waterPos.z - pg.g.position.z), 0.18);
             pg.g.rotation.y = pg.yaw;
             pg.base.rotation.x = 0.25 + Math.sin(t * 8) * 0.07;
