@@ -1,5 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { X, Mail, Gift, Coins, Star, Package, CheckCircle2, Landmark, ShieldCheck, Trash2, CheckSquare, Square } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import {
+  X, Mail, Gift, Coins, Star, Package, CheckCircle2, Landmark, ShieldCheck,
+  Trash2, CheckSquare, Square, PanelLeftClose, PanelLeftOpen, ArrowLeft,
+} from 'lucide-react';
 import {
   fetchStudentMailboxMessages,
   markMailboxMessageRead,
@@ -37,7 +40,41 @@ export default function MailboxModal({
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 720 : false));
+  const [listCollapsed, setListCollapsed] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 720 : false));
+  const [sidebarWidth, setSidebarWidth] = useState(265);
+  const resizingRef = useRef(false);
   const viewedIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      const mob = window.innerWidth <= 720;
+      setIsMobile(mob);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!resizingRef.current) return;
+      const modalEl = document.getElementById('mailbox-modal-panel');
+      if (!modalEl) return;
+      const rect = modalEl.getBoundingClientRect();
+      const nextW = Math.max(180, Math.min(Math.min(420, rect.width - 220), e.clientX - rect.left));
+      setSidebarWidth(nextW);
+    };
+    const onUp = () => {
+      resizingRef.current = false;
+      document.body.style.cursor = '';
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, []);
 
   const markIdRead = async (msgId: string | null) => {
     if (!msgId) return;
@@ -60,6 +97,9 @@ export default function MailboxModal({
     } else if (list.length === 0) {
       setSelectedId(null);
       viewedIdRef.current = null;
+    }
+    if (typeof window !== 'undefined' && window.innerWidth <= 720) {
+      setListCollapsed(list.length > 0);
     }
     setLoading(false);
   };
@@ -89,6 +129,9 @@ export default function MailboxModal({
     }
     setSelectedId(m.id);
     viewedIdRef.current = m.id;
+    if (isMobile) {
+      setListCollapsed(true);
+    }
   };
 
   const toggleChecked = (id: string) => {
@@ -184,18 +227,19 @@ export default function MailboxModal({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '1rem',
+        padding: isMobile ? '0.45rem' : '1rem',
       }}
       onClick={handleClose}
     >
       <div
+        id="mailbox-modal-panel"
         className="glass-panel"
         onClick={e => e.stopPropagation()}
         style={{
           width: '860px',
-          maxWidth: '96vw',
-          height: '580px',
-          maxHeight: '88vh',
+          maxWidth: isMobile ? '98vw' : '96vw',
+          height: isMobile ? '92vh' : '580px',
+          maxHeight: isMobile ? '92vh' : '88vh',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -206,38 +250,79 @@ export default function MailboxModal({
         {/* Header */}
         <div
           style={{
-            padding: '1rem 1.25rem',
+            padding: isMobile ? '0.75rem 0.9rem' : '1rem 1.25rem',
             borderBottom: '1px solid var(--border-glass)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            gap: '0.5rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            <Mail size={22} color="var(--gold-primary)" />
-            <div>
-              <h3 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-primary)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 0 }}>
+            <Mail size={isMobile ? 20 : 22} color="var(--gold-primary)" style={{ flexShrink: 0 }} />
+            <div style={{ minWidth: 0 }}>
+              <h3 style={{ margin: 0, fontSize: isMobile ? '0.98rem' : '1.15rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 Caixa de Mensagens & Correio
               </h3>
-              <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                Comunicados da escola, professores e Banco Central Math Mastery
-              </span>
+              {!isMobile && (
+                <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                  Comunicados da escola, professores e Banco Central Math Mastery
+                </span>
+              )}
             </div>
           </div>
-          <button
-            onClick={handleClose}
-            style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}
-          >
-            <X size={22} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={() => setListCollapsed(v => !v)}
+              title={listCollapsed ? 'Mostrar lista de mensagens' : 'Recolher lista de mensagens'}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.32rem 0.6rem',
+                borderRadius: '8px',
+                background: 'rgba(255,255,255,0.06)',
+                border: '1px solid var(--border-glass)',
+                color: 'var(--text-primary)',
+                fontSize: '0.74rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {listCollapsed ? <PanelLeftOpen size={15} color="var(--gold-primary)" /> : <PanelLeftClose size={15} color="var(--gold-primary)" />}
+              <span>{listCollapsed ? `Mensagens (${messages.length})` : (isMobile ? 'Ler' : 'Recolher')}</span>
+            </button>
+            <button
+              onClick={handleClose}
+              style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '0.2rem' }}
+            >
+              <X size={22} />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
-        <div style={{ flex: 1, display: 'grid', gridTemplateColumns: 'minmax(220px, 290px) 1fr', overflow: 'hidden' }}>
-          {/* Left list */}
+        <div
+          style={{
+            flex: 1,
+            display: isMobile ? 'flex' : 'grid',
+            gridTemplateColumns: isMobile
+              ? undefined
+              : listCollapsed
+                ? '0px 0px 1fr'
+                : `${sidebarWidth}px 6px 1fr`,
+            flexDirection: isMobile ? 'column' : undefined,
+            overflow: 'hidden',
+          }}
+        >
+          {/* Left list (retrátil no mobile e desktop!) */}
+          {(!listCollapsed || (isMobile && !selected)) && (
           <div
             style={{
-              borderRight: '1px solid var(--border-glass)',
+              width: isMobile ? '100%' : undefined,
+              flex: isMobile ? 1 : undefined,
+              borderRight: isMobile ? 'none' : '1px solid var(--border-glass)',
               overflowY: 'auto',
               padding: '0.65rem',
               display: 'flex',
@@ -396,9 +481,53 @@ export default function MailboxModal({
               })
             )}
           </div>
+          )}
+
+          {/* Divisória ajustável (desktop) */}
+          {!isMobile && !listCollapsed && (
+            <div
+              onMouseDown={() => {
+                resizingRef.current = true;
+                document.body.style.cursor = 'col-resize';
+              }}
+              title="Arraste para ajustar a largura da lista"
+              style={{
+                width: '6px',
+                cursor: 'col-resize',
+                background: 'rgba(255,255,255,0.03)',
+                borderRight: '1px solid var(--border-glass)',
+                transition: 'background 0.15s',
+              }}
+              onMouseEnter={e => { e.currentTarget.style.background = 'rgba(251,191,36,0.22)'; }}
+              onMouseLeave={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.03)'; }}
+            />
+          )}
 
           {/* Right detail */}
-          <div style={{ padding: '1.25rem', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {(!isMobile || (listCollapsed && !!selected)) && (
+          <div style={{ flex: isMobile ? 1 : undefined, padding: isMobile ? '0.9rem' : '1.25rem', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.9rem', minWidth: 0 }}>
+            {isMobile && (
+              <button
+                type="button"
+                onClick={() => setListCollapsed(false)}
+                style={{
+                  alignSelf: 'flex-start',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  padding: '0.32rem 0.65rem',
+                  borderRadius: '8px',
+                  background: 'rgba(251, 191, 36, 0.12)',
+                  border: '1px solid rgba(251, 191, 36, 0.35)',
+                  color: 'var(--gold-primary)',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <ArrowLeft size={14} /> Voltar à lista ({messages.length})
+              </button>
+            )}
             {!selected ? (
               <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--text-secondary)' }}>
                 <Mail size={40} style={{ opacity: 0.35, marginBottom: '0.5rem' }} />
@@ -406,9 +535,9 @@ export default function MailboxModal({
               </div>
             ) : (
               <>
-                <div style={{ borderBottom: '1px solid var(--border-glass)', paddingBottom: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
+                <div style={{ borderBottom: '1px solid var(--border-glass)', paddingBottom: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.6rem' }}>
+                  <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.35rem' }}>
                       <span
                         style={{
                           fontSize: '0.72rem',
@@ -425,7 +554,7 @@ export default function MailboxModal({
                         {new Date(selected.createdAt).toLocaleString('pt-BR')}
                       </span>
                     </div>
-                    <h4 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-primary)' }}>{selected.title}</h4>
+                    <h4 style={{ margin: 0, fontSize: isMobile ? '1.04rem' : '1.15rem', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{selected.title}</h4>
                   </div>
                   {(() => {
                     const blockedByPrize = hasUnclaimedMailboxAttachments(selected, userId);
@@ -533,6 +662,7 @@ export default function MailboxModal({
               </>
             )}
           </div>
+          )}
         </div>
       </div>
     </div>
