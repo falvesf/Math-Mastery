@@ -310,7 +310,7 @@ export default function MailboxModal({
             gridTemplateColumns: isMobile
               ? undefined
               : listCollapsed
-                ? '0px 0px 1fr'
+                ? '1fr'
                 : `${sidebarWidth}px 6px 1fr`,
             flexDirection: isMobile ? 'column' : undefined,
             overflow: 'hidden',
