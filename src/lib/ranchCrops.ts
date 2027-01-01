@@ -58,6 +58,12 @@ export interface RanchHistoryEntry {
   petName?: string | null;
 }
 
+export interface StructureHpRecord {
+  hp: number;
+  maxHp: number;
+  updatedAt: string;
+}
+
 export interface RanchFarmState {
   foodLevel: number;
   foodUpdatedAt: string;
@@ -72,6 +78,7 @@ export interface RanchFarmState {
   spoiledCount: number;
   fertilizerCount: number;
   ranchHistory?: RanchHistoryEntry[];
+  structureHp?: Record<string, StructureHpRecord>;
 }
 
 export interface CropProgress {
@@ -744,4 +751,196 @@ export async function checkAndSendCropMailboxNotifications(params: {
   } catch { /* noop */ }
 
   return farmState;
+}
+
+export function getStructureMaxHp(structId: string, level = 1): number {
+  const lv = Math.max(1, Math.min(3, Math.floor(level || 1)));
+  if (structId === 'primary_house') return 400;
+  if (structId === 'primary_pen') return 180 + (lv - 1) * 120;
+  if (structId.startsWith('fence_')) return 100 + (lv - 1) * 70;
+  if (structId === 'primary_stock') return 160 + (lv - 1) * 90;
+  if (structId === 'primary_horta' || structId.startsWith('extra_crop_')) return 160 + (lv - 1) * 60;
+  return 120 + (lv - 1) * 80;
+}
+
+export function getStructureCatalogMeta(structId: string): {
+  title: string;
+  icon: string;
+  upgradeKind: string | null;
+  description: string;
+  indoorProtected?: boolean;
+} {
+  if (structId === 'primary_pen') {
+    return {
+      title: 'Cercado Principal',
+      icon: '🪵',
+      upgradeKind: 'pen_fence',
+      description: 'Delimita e protege o curral dos animais. Níveis maiores ampliam o espaço e reforçam as cercas (pedra no Nv.3). Clique diretamente na porteira 3D para abrir/fechar.',
+    };
+  }
+  if (structId.startsWith('fence_')) {
+    return {
+      title: 'Trecho de Cerca / Porteira',
+      icon: '🚧',
+      upgradeKind: 'pen_fence',
+      description: 'Módulo individual do cercado. Chuvas fortes e animais furiosos desgastam sua durabilidade; repare antes de chegar a 0 HP para evitar fugas.',
+    };
+  }
+  if (structId === 'primary_house') {
+    return {
+      title: 'Casa / Celeiro',
+      icon: '🏠',
+      upgradeKind: null,
+      indoorProtected: true,
+      description: 'Abrigo onde o fazendeiro descansa à noite (após 20h) e faz refeições. Clique na porta à noite para bater e chamá-lo.',
+    };
+  }
+  if (structId.includes('food_trough')) {
+    return {
+      title: structId.startsWith('extra_') ? 'Cocho de Comida Extra' : 'Cocho de Comida',
+      icon: '🍽️',
+      upgradeKind: 'food_trough',
+      description: 'Armazena ração e colheitas para alimentar os animais do rancho. Níveis maiores aumentam a capacidade e protegem da chuva.',
+    };
+  }
+  if (structId.includes('water_trough')) {
+    return {
+      title: structId.startsWith('extra_') ? 'Bebedouro Extra' : 'Bebedouro',
+      icon: '💧',
+      upgradeKind: 'water_trough',
+      description: 'Fornece água limpa para os animais hidratarem-se. Pode ser reabastecido com baldes da borda ou direto pela Bomba d\'Água.',
+    };
+  }
+  if (structId === 'primary_pump') {
+    return {
+      title: 'Bomba d\'Água',
+      icon: '🚰',
+      upgradeKind: 'water_pump',
+      description: 'Extrai água do poço diretamente no rancho sem custo de compra na Loja. Permite encher o Bebedouro manualmente ou pelo cuidador.',
+    };
+  }
+  if (structId.includes('hay')) {
+    return {
+      title: structId.startsWith('extra_') ? 'Cama de Palha Extra' : 'Palha / Abrigo',
+      icon: '🌾',
+      upgradeKind: 'hay',
+      description: 'Área de descanso dos animais. Palha fresca acelera a recuperação de energia e reduz estresse; Nv.2 cobre e Nv.3 fecha em baia térmica.',
+    };
+  }
+  if (structId.includes('bath')) {
+    return {
+      title: structId.startsWith('extra_') ? 'Estação de Banho Extra' : 'Estação de Banho',
+      icon: '🛁',
+      upgradeKind: 'bath_station',
+      description: 'Local equipado com mangueira/ducha para higienizar os animais, mantendo a saúde e evitando desconforto.',
+    };
+  }
+  if (structId.includes('breeding')) {
+    return {
+      title: structId.startsWith('extra_') ? 'Maternidade Extra' : 'Maternidade / Ninho',
+      icon: '💕',
+      upgradeKind: 'breeding_nest',
+      description: 'Ninho apropriado para reprodução entre macho e fêmea da mesma espécie com boa alimentação e espaço no curral.',
+    };
+  }
+  if (structId === 'primary_stock') {
+    return {
+      title: 'Armazém / Silo',
+      icon: '🏪',
+      upgradeKind: 'harvest_stock',
+      description: 'Guarda as colheitas, frutas e sobras de ração para abastecer o cocho, usar na horta ou negociar na Loja e no Bazar.',
+    };
+  }
+  if (structId === 'primary_compost') {
+    return {
+      title: 'Composteira Orgânica',
+      icon: '♻️',
+      upgradeKind: 'composter',
+      description: 'Transforma esterco coletado e restos podres da horta em Adubo Orgânico para acelerar o crescimento e rendimento das plantas.',
+    };
+  }
+  if (structId === 'primary_horta' || structId.startsWith('extra_crop_')) {
+    return {
+      title: structId.startsWith('extra_') ? 'Canteiro Extra' : 'Campo / Horta',
+      icon: '🌱',
+      upgradeKind: 'horta_plot',
+      description: 'Área cultivável fora do curral para arar o solo, plantar sementes compatíveis com a estação real, regar, adubar e colher alimentos.',
+    };
+  }
+  return {
+    title: 'Estrutura do Rancho',
+    icon: '🏗️',
+    upgradeKind: null,
+    description: 'Estrutura construída no Rancho.',
+  };
+}
+
+export function getStructureRepairCost(
+  structId: string,
+  hp: number,
+  maxHp: number
+): { woodLogs: number; stones: number; strawHandfuls: number; coins: number } {
+  const missingFrac = Math.max(0, Math.min(1, (maxHp - hp) / Math.max(1, maxHp)));
+  if (missingFrac <= 0.01) return { woodLogs: 0, stones: 0, strawHandfuls: 0, coins: 0 };
+  const isStraw = structId.includes('hay') || structId.includes('breeding');
+  const isStone = structId.includes('water_trough') || structId.includes('pump') || structId.includes('bath');
+  return {
+    woodLogs: isStraw ? 0 : Math.max(1, Math.ceil(missingFrac * 4)),
+    stones: isStone ? Math.max(1, Math.ceil(missingFrac * 3)) : Math.floor(missingFrac * 2),
+    strawHandfuls: isStraw ? Math.max(5, Math.ceil(missingFrac * 20)) : 0,
+    coins: Math.max(5, Math.round(missingFrac * 45)),
+  };
+}
+
+/**
+ * Aplica desgaste climático realista por exposição ao tempo (chuva, tempestade, seca ou sol).
+ * Em clima normal dura muitos meses/anos reais; tempestades e animais furiosos aceleram a degradação.
+ */
+export function applyWeatherWearToStructureHp(params: {
+  farmState: RanchFarmState;
+  activeIds: Array<{ id: string; level: number }>;
+  weatherCondition?: string;
+  nowMs?: number;
+}): { nextFarm: RanchFarmState; brokenIds: string[]; changed: boolean } {
+  const nowMs = params.nowMs ?? getRealUtcMs();
+  const nowIso = new Date(nowMs).toISOString();
+  const cond = params.weatherCondition || 'clear';
+  const hourlyBase =
+    cond === 'storm' ? 0.11
+      : cond === 'rain' ? 0.045
+        : cond === 'drizzle' ? 0.02
+          : cond === 'drought' ? 0.022
+            : 0.008;
+
+  const prevMap = { ...(params.farmState.structureHp || {}) };
+  const brokenIds: string[] = [];
+  let changed = false;
+
+  for (const item of params.activeIds) {
+    const maxHp = getStructureMaxHp(item.id, item.level);
+    const meta = getStructureCatalogMeta(item.id);
+    const cur = prevMap[item.id];
+    if (!cur) {
+      prevMap[item.id] = { hp: maxHp, maxHp, updatedAt: nowIso };
+      changed = true;
+      continue;
+    }
+    const lastMs = Date.parse(cur.updatedAt || '');
+    const elapsedHrs = Number.isFinite(lastMs) ? Math.max(0, Math.min(720, (nowMs - lastMs) / 3600000)) : 0;
+    const resist = (meta.indoorProtected ? 0.25 : 1) * (item.level >= 3 ? 0.45 : item.level === 2 ? 0.72 : 1);
+    const loss = elapsedHrs * hourlyBase * resist;
+    if (loss >= 0.05 || cur.maxHp !== maxHp) {
+      const clampedPrev = Math.min(maxHp, Math.max(0, cur.hp + Math.max(0, maxHp - cur.maxHp)));
+      const nextHp = Number(Math.max(0, clampedPrev - loss).toFixed(2));
+      prevMap[item.id] = { hp: nextHp, maxHp, updatedAt: nowIso };
+      changed = true;
+      if (nextHp <= 0) brokenIds.push(item.id);
+    }
+  }
+
+  return {
+    nextFarm: changed ? { ...params.farmState, structureHp: prevMap } : params.farmState,
+    brokenIds,
+    changed,
+  };
 }

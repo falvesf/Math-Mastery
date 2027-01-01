@@ -26,6 +26,7 @@ export interface PetStats {
   energy?: number;
   hygiene?: number;
   bladder?: number;
+  stress?: number;
   relPoints?: number;
   lastProducedAt?: string;
   lastBredAt?: string;
@@ -117,12 +118,12 @@ export interface PetComputed {
 }
 
 /**
- * Calcula o estado ATUAL do pet considerando o tempo decorrido (mesmo offline).
- * Se o pet estiver EQUIPADO (em batalha/ativo), as barras NÃO caem.
+ * Calcula o estado ATUAL do pet considerando o tempo decorrido (mesmo offline),
+ * inclusive para pets equipados que também vivem e interagem no Rancho.
  */
 export function computePet(pet: Pet, now = getRealUtcMs()): PetComputed {
   const lvl = RELATIONSHIP_LEVELS[Math.max(-1, Math.min(5, pet.relationship))] || RELATIONSHIP_LEVELS[1];
-  if (pet.equipped || pet.state === 'dead' || pet.state === 'ran_away') {
+  if (pet.state === 'dead' || pet.state === 'ran_away') {
     return {
       hunger: pet.hunger, thirst: pet.thirst, interaction: pet.interaction,
       hungerZeroH: 0, thirstZeroH: 0, interactionZeroH: 0,
@@ -141,8 +142,15 @@ export function computePet(pet: Pet, now = getRealUtcMs()): PetComputed {
   // Fome/Sede zeradas além da janela de espera → foge ou morre.
   else if (hungry && h.hoursAtZero >= lvl.waitHours) suggested = lvl.onStarve;
   else if (thirsty && t.hoursAtZero >= lvl.waitHours) suggested = lvl.onStarve;
-  // Interação zerada → foge/irritado/triste.
-  else if (lonely && i.hoursAtZero >= 0) suggested = lvl.onInteraction === 'flee' ? 'flee' : (lvl.onInteraction === 'angry' ? 'angry' : 'sad');
+  // Interação zerada isolada (com fome e sede saudáveis) não faz fugir de imediato — deixa triste/irritado;
+  // só sugere fuga se combinada com fome/sede baixas ou após abandono prolongado (2x janela).
+  else if (lonely && (h.value < 25 || t.value < 25) && i.hoursAtZero >= lvl.waitHours) {
+    suggested = lvl.onInteraction === 'flee' ? 'flee' : (lvl.onInteraction === 'angry' ? 'angry' : 'sad');
+  } else if (lonely && i.hoursAtZero >= lvl.waitHours * 2 && pet.relationship <= 1) {
+    suggested = 'flee';
+  } else if (lonely && i.hoursAtZero >= 0) {
+    suggested = lvl.onInteraction === 'angry' ? 'angry' : 'sad';
+  }
 
   return { hunger: h.value, thirst: t.value, interaction: i.value, hungerZeroH: h.hoursAtZero, thirstZeroH: t.hoursAtZero, interactionZeroH: i.hoursAtZero, hungry, thirsty, lonely, suggested };
 }
@@ -413,7 +421,7 @@ export async function checkAndSendRanchNeglectMailbox(
   if (!studentId || !tenantId) return;
   try {
     const pets = await fetchPets(studentId);
-    const ranchPets = pets.filter(p => !p.equipped && p.state !== 'dead' && p.state !== 'ran_away');
+    const ranchPets = pets.filter(p => p.state !== 'dead' && p.state !== 'ran_away');
     if (ranchPets.length === 0) return;
 
     const now = nowMs ?? getRealUtcMs();

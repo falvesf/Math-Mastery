@@ -25,8 +25,12 @@ import { getFarmerRoutineState, getRealUtcMs, type RanchDayNightState } from '..
 import { getNightSleepVisualState } from '../lib/playerMood';
 import { getCaretakerWorkStatus, isCaretakerIntroduced, resolveWorkingCaretakerNpc, type RanchCaretakerNpc } from '../lib/ranchCaretakers';
 import {
-  petGenderTerms, pickCaretakerMorningLine, pickCaretakerNightLine,
-  pickCaretakerTaskLine, pickFarmerAffectionLine, pickFarmerGreeting, pickFarmerWatchPhrase,
+  buildMorningWakeSequence, computeCaretakerBaselineFamiliarity, isCaretakerSpeechDirectedToOwner,
+  petGenderTerms, pickCaretakerBathStageLine, pickCaretakerIntroPetLine, pickCaretakerMorningLine,
+  pickCaretakerNightLine, pickCaretakerTaskLine, pickFarmerAffectionLine,
+  pickFarmerGreeting, pickFarmerWatchPhrase, pickOwnerHouseActivity,
+  pickOwnerLandSurveyLine, pickOwnerReplyToCaretaker, prefetchAiMorningSpeech,
+  prefetchAiOwnerThought, type MorningWakeStep, type OwnerGender,
 } from '../lib/ranchSpeech';
 import { playSound } from '../lib/audioBank';
 import { getSafeUrl } from '../lib/utils';
@@ -166,21 +170,205 @@ interface Ranch3DProps {
   buildMode?: boolean;
   buildTool?: BuildToolKind;
   movingStructureId?: string | null;
+  rotatePreviewNonce?: number;
   landGridRadius?: number;
   landHectares?: number;
   landTierName?: string;
   shooTriggerId?: number;
   knockTriggerId?: number;
   moodWorkSpeedMult?: number;
+  moodScore?: number;
   structureLevels?: { food: number; water: number; hay: number; bath: number; stock: number; breeding: number };
-  onGridCellClick?: (cell: { gx: number; gz: number; key: string; worldX: number; worldZ: number }) => void;
+  structureHp?: Record<string, { hp: number; maxHp: number; updatedAt: string }>;
+  onGridCellClick?: (cell: { gx: number; gz: number; key: string; worldX: number; worldZ: number; rotation?: number }) => void;
   onSelectStructureMove?: (structureId: string, label: string) => void;
+  onSelectStructure?: (structId: string, label: string) => void;
+  onSelectFarmer?: () => void;
+  onSelectCaretaker?: () => void;
+  onClearFocus?: () => void;
+  onStructureDamaged?: (structId: string, label: string, dmg: number, petId: string, petName: string) => void;
+  onCancelMove?: () => void;
   onBlockedEdit?: (reason: string) => void;
   onHouseDoorKnock?: (isDreaming: boolean) => void;
   onFarmerSleepResumed?: () => void;
   onFarmerInsideChange?: (inside: boolean) => void;
   onToggleCustomGate?: (gateKey: string) => void;
+  onOwnerFarmTend?: (kind: 'water' | 'till', slotIndex: number) => void;
   height?: number | string;
+}
+
+type FaceExpressionKind = 'neutral' | 'happy' | 'grumpy' | 'tired' | 'curious' | 'surprise';
+interface AvatarFaceRig {
+  group: THREE.Group;
+  leftLid: THREE.Mesh;
+  rightLid: THREE.Mesh;
+  leftBrow: THREE.Mesh;
+  rightBrow: THREE.Mesh;
+  mouth: THREE.Mesh;
+  blinkTimer: number;
+  blinkDur: number;
+}
+
+function resolveFaceExpressionFromText(text?: string | null, moodScore = 10, isTired = false): FaceExpressionKind {
+  if (isTired) return 'tired';
+  const s = (text || '').toLowerCase();
+  if (/😠|😡|😒|💢|ai!|droga|aff|difícil|resmung|ninguém|exausto|sono já era|mordid/.test(s)) return 'grumpy';
+  if (/🥱|💤|zzz|cansad|sede de madrugada|perdi o sono|cochilo/.test(s)) return 'tired';
+  if (/😲|😮|!!|uau|eita|caramba|olha só|surpres/.test(s)) return 'surprise';
+  if (/🤔|👀|❓|\?|será|observ|conferindo|pensando|olhando|espia|expand/.test(s)) return 'curious';
+  if (/😄|😁|😊|❤️|💚|😋|🎉|✨|☀️|☕|🤝|👋|bom dia|alegre|feliz|delícia|linda|ótimo|maravilha|à vontade|pronto|caprich|sucesso|obrigad/.test(s)) return 'happy';
+  if (moodScore < -1) return 'grumpy';
+  if (moodScore >= 7) return 'happy';
+  return 'neutral';
+}
+
+function attachAvatarFaceRig(po: any, cfg?: any): AvatarFaceRig | undefined {
+  try {
+    const head = po?.skin?.head;
+    if (!head) return undefined;
+    const rawSkinHex = typeof cfg?.skinColor === 'string' ? cfg.skinColor : '#f1c27d';
+    const baseSkin = new THREE.Color(rawSkinHex);
+    const lidCol = baseSkin.clone().lerp(new THREE.Color(0x000000), 0.08);
+    const hairCol = new THREE.Color(typeof cfg?.hairColor === 'string' ? cfg.hairColor : '#3b2313').lerp(new THREE.Color(0x111111), 0.25);
+    const mouthCol = baseSkin.clone().lerp(new THREE.Color(0x3f120d), 0.72);
+
+    const group = new THREE.Group();
+    const lidMat = new THREE.MeshStandardMaterial({ color: lidCol, roughness: 0.88 });
+    const browMat = new THREE.MeshStandardMaterial({ color: hairCol, roughness: 0.9 });
+    const mouthMat = new THREE.MeshStandardMaterial({ color: mouthCol, roughness: 0.85 });
+
+    const leftLid = new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.05, 0.22), lidMat);
+    leftLid.position.set(-2.0, 4.1, 4.09);
+    leftLid.scale.set(1, 0.01, 1);
+    leftLid.visible = false;
+
+    const rightLid = new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.05, 0.22), lidMat);
+    rightLid.position.set(2.0, 4.1, 4.09);
+    rightLid.scale.set(1, 0.01, 1);
+    rightLid.visible = false;
+
+    const leftBrow = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.36, 0.22), browMat);
+    leftBrow.position.set(-2.0, 5.1, 4.14);
+
+    const rightBrow = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.36, 0.22), browMat);
+    rightBrow.position.set(2.0, 5.1, 4.14);
+
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.36, 0.22), mouthMat);
+    mouth.position.set(0, 1.55, 4.12);
+
+    group.add(leftLid, rightLid, leftBrow, rightBrow, mouth);
+    head.add(group);
+
+    return {
+      group,
+      leftLid,
+      rightLid,
+      leftBrow,
+      rightBrow,
+      mouth,
+      blinkTimer: 1.4 + Math.random() * 2.8,
+      blinkDur: 0,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function updateAvatarFaceRig(
+  rig: AvatarFaceRig | undefined,
+  dt: number,
+  t: number,
+  opts: {
+    activeBubbleText?: string | null;
+    activeBubbleKind?: 'thought' | 'speech';
+    moodScore?: number;
+    isTired?: boolean;
+    sleeping?: boolean;
+  }
+) {
+  if (!rig) return;
+  const { activeBubbleText, activeBubbleKind, moodScore = 10, isTired = false, sleeping = false } = opts;
+  rig.group.visible = !sleeping;
+  if (sleeping) return;
+
+  // Piscada natural
+  rig.blinkTimer -= dt;
+  if (rig.blinkTimer <= 0 && rig.blinkDur <= 0) {
+    rig.blinkDur = 0.16;
+    rig.blinkTimer = isTired ? (1.3 + Math.random() * 1.8) : (2.2 + Math.random() * 3.4);
+  }
+  let lidScaleY = isTired ? 0.56 : 0.01;
+  if (rig.blinkDur > 0) {
+    rig.blinkDur = Math.max(0, rig.blinkDur - dt);
+    const p = 1 - Math.abs((rig.blinkDur / 0.16) * 2 - 1);
+    lidScaleY = Math.max(lidScaleY, 0.98 * p);
+  }
+  const showLids = lidScaleY > 0.05;
+  rig.leftLid.visible = showLids;
+  rig.rightLid.visible = showLids;
+  rig.leftLid.scale.y = Math.max(0.01, lidScaleY);
+  rig.rightLid.scale.y = Math.max(0.01, lidScaleY);
+  rig.leftLid.position.y = 4.1 + (0.5 - lidScaleY * 0.45);
+  rig.rightLid.position.y = 4.1 + (0.5 - lidScaleY * 0.45);
+
+  const expr = resolveFaceExpressionFromText(activeBubbleText, moodScore, isTired);
+  let targetLBrowZ = 0;
+  let targetRBrowZ = 0;
+  let targetBrowY = 5.1;
+  let targetMouthW = 0.95;
+  let targetMouthH = 0.85;
+  let targetMouthY = 1.55;
+
+  if (expr === 'happy') {
+    targetLBrowZ = 0.14;
+    targetRBrowZ = -0.14;
+    targetBrowY = 5.24;
+    targetMouthW = 1.15;
+    targetMouthH = 1.18;
+    targetMouthY = 1.62;
+  } else if (expr === 'grumpy') {
+    targetLBrowZ = -0.28;
+    targetRBrowZ = 0.28;
+    targetBrowY = 4.92;
+    targetMouthW = 0.88;
+    targetMouthH = 0.82;
+    targetMouthY = 1.44;
+  } else if (expr === 'tired') {
+    targetLBrowZ = 0.16;
+    targetRBrowZ = -0.16;
+    targetBrowY = 4.96;
+    targetMouthW = 0.65;
+    targetMouthH = 1.05;
+    targetMouthY = 1.48;
+  } else if (expr === 'curious') {
+    targetLBrowZ = 0.2;
+    targetRBrowZ = -0.05;
+    targetBrowY = 5.22;
+    targetMouthW = 0.72;
+    targetMouthH = 0.9;
+  } else if (expr === 'surprise') {
+    targetLBrowZ = 0.22;
+    targetRBrowZ = -0.22;
+    targetBrowY = 5.36;
+    targetMouthW = 0.58;
+    targetMouthH = 1.85;
+  }
+
+  const isSpeaking = Boolean(activeBubbleText && activeBubbleKind === 'speech');
+  if (isSpeaking) {
+    const lip = 0.5 + 0.5 * Math.sin(t * 15.5);
+    targetMouthH += lip * 0.95;
+    targetMouthW *= 0.85 + 0.25 * (1 - lip);
+  }
+
+  const s = Math.min(1, dt * 12);
+  rig.leftBrow.rotation.z = THREE.MathUtils.lerp(rig.leftBrow.rotation.z, targetLBrowZ, s);
+  rig.rightBrow.rotation.z = THREE.MathUtils.lerp(rig.rightBrow.rotation.z, targetRBrowZ, s);
+  rig.leftBrow.position.y = THREE.MathUtils.lerp(rig.leftBrow.position.y, targetBrowY, s);
+  rig.rightBrow.position.y = THREE.MathUtils.lerp(rig.rightBrow.position.y, expr === 'curious' ? 5.05 : targetBrowY, s);
+  rig.mouth.scale.x = THREE.MathUtils.lerp(rig.mouth.scale.x, targetMouthW, s);
+  rig.mouth.scale.y = THREE.MathUtils.lerp(rig.mouth.scale.y, targetMouthH, s);
+  rig.mouth.position.y = THREE.MathUtils.lerp(rig.mouth.position.y, targetMouthY, s);
 }
 
 function lerpAngle(a: number, b: number, t: number): number {
@@ -372,20 +560,30 @@ export default function Ranch3D({
   buildMode = false,
   buildTool = 'select_move',
   movingStructureId = null,
+  rotatePreviewNonce = 0,
   landGridRadius = RANCH_GRID_MAX,
   landHectares = 0.5,
   landTierName = 'Lote Inicial',
   shooTriggerId = 0,
   knockTriggerId = 0,
   moodWorkSpeedMult = 1,
+  moodScore = 10,
   structureLevels = { food: 1, water: 1, hay: 1, bath: 1, stock: 1, breeding: 1 },
+  structureHp = {},
   onGridCellClick,
   onSelectStructureMove,
+  onSelectStructure,
+  onSelectFarmer,
+  onSelectCaretaker,
+  onClearFocus,
+  onStructureDamaged,
+  onCancelMove,
   onBlockedEdit,
   onHouseDoorKnock,
   onFarmerSleepResumed,
   onFarmerInsideChange,
   onToggleCustomGate,
+  onOwnerFarmTend,
   height = 380,
 }: Ranch3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -488,6 +686,7 @@ export default function Ranch3D({
   const buildModeRef = useRef(buildMode); buildModeRef.current = buildMode;
   const buildToolRef = useRef<BuildToolKind>(buildTool); buildToolRef.current = buildTool;
   const movingStructRef = useRef(movingStructureId); movingStructRef.current = movingStructureId;
+  const rotatePreviewNonceRef = useRef(rotatePreviewNonce); rotatePreviewNonceRef.current = rotatePreviewNonce;
   const landGridRadiusRef = useRef(landGridRadius); landGridRadiusRef.current = landGridRadius;
   const landHectaresRef = useRef(landHectares); landHectaresRef.current = landHectares;
   const cameraViewRef = useRef<{ yaw: number; pitch: number; dist: number; tx: number; tz: number; initialized: boolean }>({
@@ -496,13 +695,23 @@ export default function Ranch3D({
   const shooTriggerRef = useRef(shooTriggerId); shooTriggerRef.current = shooTriggerId;
   const knockTriggerRef = useRef(knockTriggerId); knockTriggerRef.current = knockTriggerId;
   const moodWorkSpeedRef = useRef(moodWorkSpeedMult); moodWorkSpeedRef.current = moodWorkSpeedMult;
+  const moodScoreRef = useRef(moodScore); moodScoreRef.current = moodScore;
+  const ownerGender: OwnerGender = playerAvatarConfig?.gender === 'female' ? 'female' : 'male';
   const onGridCellClickRef = useRef(onGridCellClick); onGridCellClickRef.current = onGridCellClick;
   const onSelectStructureMoveRef = useRef(onSelectStructureMove); onSelectStructureMoveRef.current = onSelectStructureMove;
+  const onSelectStructureRef = useRef(onSelectStructure); onSelectStructureRef.current = onSelectStructure;
+  const onSelectFarmerRef = useRef(onSelectFarmer); onSelectFarmerRef.current = onSelectFarmer;
+  const onSelectCaretakerRef = useRef(onSelectCaretaker); onSelectCaretakerRef.current = onSelectCaretaker;
+  const onClearFocusRef = useRef(onClearFocus); onClearFocusRef.current = onClearFocus;
+  const onStructureDamagedRef = useRef(onStructureDamaged); onStructureDamagedRef.current = onStructureDamaged;
+  const structureHpRef = useRef(structureHp); structureHpRef.current = structureHp;
+  const onCancelMoveRef = useRef(onCancelMove); onCancelMoveRef.current = onCancelMove;
   const onBlockedEditRef = useRef(onBlockedEdit); onBlockedEditRef.current = onBlockedEdit;
   const onHouseDoorKnockRef = useRef(onHouseDoorKnock); onHouseDoorKnockRef.current = onHouseDoorKnock;
   const onFarmerSleepResumedRef = useRef(onFarmerSleepResumed); onFarmerSleepResumedRef.current = onFarmerSleepResumed;
   const onFarmerInsideChangeRef = useRef(onFarmerInsideChange); onFarmerInsideChangeRef.current = onFarmerInsideChange;
   const onToggleCustomGateRef = useRef(onToggleCustomGate); onToggleCustomGateRef.current = onToggleCustomGate;
+  const onOwnerFarmTendRef = useRef(onOwnerFarmTend); onOwnerFarmTendRef.current = onOwnerFarmTend;
   const onPetMentoredRef = useRef(onPetMentored); onPetMentoredRef.current = onPetMentored;
   const onCareStepRef = useRef(onCareStep); onCareStepRef.current = onCareStep;
   const onCareCompleteRef = useRef(onCareComplete); onCareCompleteRef.current = onCareComplete;
@@ -749,6 +958,11 @@ export default function Ranch3D({
       return best;
     };
     const selectableStructGroups: Array<{ id: string; label: string; group: THREE.Object3D }> = [];
+    const structBadgeRegistry: Array<{ structId: string; sprite: THREE.Sprite; isAlert?: () => boolean }> = [];
+    const registerStructBadge = (structId: string, sprite: THREE.Sprite, isAlert?: () => boolean) => {
+      sprite.visible = false;
+      structBadgeRegistry.push({ structId, sprite, isAlert });
+    };
     const registerSelectableStruct = (id: string, label: string, group: THREE.Object3D) => {
       group.userData.structureId = id;
       group.userData.structureLabel = label;
@@ -961,7 +1175,7 @@ export default function Ranch3D({
       const builtFt = buildFoodTroughMesh(structureLevels?.food || 1, { woodTex, hayTex, stoneTex });
       foodMound = builtFt.mound;
       builtFt.group.position.set(foodPos.x, 0, foodPos.z);
-      builtFt.group.rotation.y = foodPos.rot || 0.12;
+      builtFt.group.rotation.y = foodPos.rot || 0;
       registerSelectableStruct('primary_food_trough', 'Cocho de Comida', builtFt.group);
       scene.add(builtFt.group);
 
@@ -973,6 +1187,7 @@ export default function Ranch3D({
       foodBadge.position.set(foodPos.x, 1.45, foodPos.z);
       foodBadge.renderOrder = 25;
       scene.add(foodBadge);
+      registerStructBadge('primary_food_trough', foodBadge, () => foodLevelRef.current < 25);
     }
 
     // PALHA (cama dos animais) — Nv.1 ao relento, Nv.2 coberta, Nv.3 abrigo fechado
@@ -1020,19 +1235,18 @@ export default function Ranch3D({
       hayBadge.position.set(hayPos.x, 1.85, hayPos.z);
       hayBadge.renderOrder = 25;
       scene.add(hayBadge);
+      registerStructBadge('primary_hay', hayBadge, () => (hayFreshnessRef.current ?? 100) < 30);
     }
 
     // BEBEDOURO com nível visual de água + evolução visual
     let waterMesh: THREE.Mesh | null = null;
     let waterBadge: THREE.Sprite | null = null;
-    let waterGroupObj: THREE.Group | null = null;
     let lastWaterBadgePct = -1;
     if (hasWater) {
       const builtWt = buildWaterTroughMesh(structureLevels?.water || 1, waterLevel, { stoneTex, woodTex });
-      waterGroupObj = builtWt.group;
       waterMesh = builtWt.waterMesh;
       builtWt.group.position.set(waterPos.x, 0, waterPos.z);
-      builtWt.group.rotation.y = waterPos.rot || -0.12;
+      builtWt.group.rotation.y = waterPos.rot || 0;
       registerSelectableStruct('primary_water_trough', 'Bebedouro', builtWt.group);
       scene.add(builtWt.group);
 
@@ -1044,16 +1258,15 @@ export default function Ranch3D({
       waterBadge.position.set(waterPos.x, 1.45, waterPos.z);
       waterBadge.renderOrder = 25;
       scene.add(waterBadge);
+      registerStructBadge('primary_water_trough', waterBadge, () => waterLevelRef.current < 25);
     }
 
     // BOMBA D'ÁGUA
     const pumpPos = structOverride('primary_pump', 3.65, barnZ + 1.35);
     let pumpLeverPivot: THREE.Group | null = null;
-    let pumpGroupObj: THREE.Group | null = null;
     let pumpRestBucket: THREE.Mesh | null = null;
     if (hasWaterPump) {
       const pumpGroup = new THREE.Group();
-      pumpGroupObj = pumpGroup;
       const slabMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0x64748b, roughness: 0.85 });
       const ironMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.45, metalness: 0.45 });
       const metalDark = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.65 });
@@ -1090,6 +1303,7 @@ export default function Ranch3D({
       pSpr.position.set(pumpPos.x, 1.72, pumpPos.z);
       pSpr.renderOrder = 25;
       scene.add(pSpr);
+      registerStructBadge('primary_pump', pSpr);
     }
 
     // ESTAÇÃO DE BANHO (Nv.1 mangueira na torneira → Nv.2 ducha → Nv.3 estação coberta)
@@ -1106,6 +1320,7 @@ export default function Ranch3D({
       bathLabel.position.set(bathPos.x, 1.82, bathPos.z);
       bathLabel.renderOrder = 25;
       scene.add(bathLabel);
+      registerStructBadge('primary_bath', bathLabel);
     }
 
     // MATERNIDADE / NINHO DE REPRODUÇÃO (Nv.1 → Nv.2 → Nv.3)
@@ -1121,6 +1336,7 @@ export default function Ranch3D({
       ns.position.set(breedPos.x, 1.5, breedPos.z);
       ns.renderOrder = 25;
       scene.add(ns);
+      registerStructBadge('primary_breeding', ns);
     }
 
     // ESTOQUE / SILO DE COLHEITA (Nv.1 banquinha → Nv.2 galpão → Nv.3 celeiro + silo grande)
@@ -1144,6 +1360,7 @@ export default function Ranch3D({
       stockBadge.position.set(stockPos.x, 2.3, stockPos.z);
       stockBadge.renderOrder = 25;
       scene.add(stockBadge);
+      registerStructBadge('primary_stock', stockBadge);
     }
 
     // COMPOSTEIRA DE ADUBO
@@ -1178,6 +1395,7 @@ export default function Ranch3D({
       compostBadge.position.set(compostPos.x, 1.5, compostPos.z);
       compostBadge.renderOrder = 25;
       scene.add(compostBadge);
+      registerStructBadge('primary_compost', compostBadge);
     }
 
     // Estruturas EXTRAS independentes instaladas pelo jogador no grid (múltiplos cochos, bebedouros, banhos, palhas, ninhos)
@@ -1263,6 +1481,8 @@ export default function Ranch3D({
         z: hortaCenterZ - lx * sinR + lz * cosR,
       };
     };
+    let farmSign: THREE.Sprite | null = null;
+    let lastHortaBadgeSig = '';
     if (hasHorta) {
       const activeRows = Math.max(1, Math.ceil(activeHortaCount / 3));
       const maxRow = activeRows - 1;
@@ -1271,10 +1491,14 @@ export default function Ranch3D({
       const zCenter = (zMin + zMax) / 2;
       const zSpan = zMax - zMin;
 
-      const fs = drawBadgeCanvas('🌱 Horta / Colheita', '#22c55e');
-      const farmSign = new THREE.Sprite(new THREE.SpriteMaterial({ map: fs.tex, transparent: true, depthTest: false }));
-      farmSign.scale.set((fs.w / fs.h) * 0.45, 0.45, 1);
-      farmSign.position.set(hortaCenterX, 1.85, hortaCenterZ + zMin - 0.15);
+      const initPlanted = (cropSlotsRef.current || []).slice(0, activeHortaCount).filter(s => s.state === 'planted').length;
+      lastHortaBadgeSig = `${initPlanted}/${activeHortaCount}`;
+      const fs = drawBadgeCanvas(`🌱 Horta (${lastHortaBadgeSig})`, '#22c55e');
+      farmSign = new THREE.Sprite(new THREE.SpriteMaterial({ map: fs.tex, transparent: true, depthTest: false }));
+      farmSign.scale.set((fs.w / fs.h) * 0.44, 0.44, 1);
+      const hCos = Math.cos(hortaRot);
+      const hSin = Math.sin(hortaRot);
+      farmSign.position.set(hortaCenterX + zCenter * hSin, 1.65, hortaCenterZ + zCenter * hCos);
       farmSign.renderOrder = 25;
       scene.add(farmSign);
 
@@ -1284,6 +1508,7 @@ export default function Ranch3D({
       const farmBorderMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
       [
         [-3.1, zCenter, 0.15, zSpan],
+        [3.1, zCenter, 0.15, zSpan],
         [0, zMin, 6.4, 0.15],
         [0, zMax, 6.4, 0.15],
       ].forEach(([bx, bz, bw, bd]) => {
@@ -1303,7 +1528,8 @@ export default function Ranch3D({
 
     // Obstáculos com FÍSICA SÓLIDA escalados pelo tamanho do cercado (nunca travam o avatar no nível 1!)
     const obsScale = Math.min(1, Math.max(0.58, penScale * 1.08));
-    const STATIC_OBSTACLES: { x: number; z: number; rx: number; rz: number; tag: string }[] = [
+    const STATIC_OBSTACLES: { x: number; z: number; rx: number; rz: number; rot?: number; tag: string }[] = [
+      ...(showLegacyBarn ? [{ x: houseOv.x, z: barnZ, rx: 2.15, rz: 1.45, rot: houseOv.rot || 0, tag: 'barn' }] : []),
       ...(hasFood ? [{ x: foodPos.x, z: foodPos.z, rx: 1.04 * obsScale, rz: 0.54 * obsScale, tag: 'food' }] : []),
       ...(hasWater ? [{ x: waterPos.x, z: waterPos.z, rx: 1.08 * obsScale, rz: 0.58 * obsScale, tag: 'water' }] : []),
       // Apenas o cantinho dos fardos empilhados é sólido; a cama de palha é transitável para dormir e interagir!
@@ -1314,6 +1540,7 @@ export default function Ranch3D({
       ] : []),
       ...(hasStock ? [{ x: stockPos.x, z: stockPos.z, rx: 1.05 * obsScale, rz: 0.72 * obsScale, tag: 'stock' }] : []),
       ...(hasCompost ? [{ x: compostPos.x, z: compostPos.z, rx: 0.9 * obsScale, rz: 0.68 * obsScale, tag: 'compost' }] : []),
+      ...[[-14.5, -9], [10.5, -9.2], [11.5, 6.5], [-14.2, 8.5], [4.5, 11.2]].map(([tx, tz]) => ({ x: tx, z: tz, rx: 0.42, rz: 0.42, tag: 'tree' })),
       ...extraStaticObstacles,
     ];
 
@@ -1447,6 +1674,18 @@ export default function Ranch3D({
       entryBeaconMesh.position.set(entryBeaconRef.current.x, 0, entryBeaconRef.current.z);
       scene.add(entryBeaconMesh);
     }
+    const penRot = penOv.rot || 0;
+    const penCos = Math.cos(penRot);
+    const penSin = Math.sin(penRot);
+    const worldToPenLocal = (wx: number, wz: number) => {
+      const dx = wx - penOv.x;
+      const dz = wz - penOv.z;
+      return { lx: dx * penCos - dz * penSin, lz: dx * penSin + dz * penCos };
+    };
+    const penLocalToWorld = (lx: number, lz: number) => ({
+      x: penOv.x + lx * penCos + lz * penSin,
+      z: penOv.z - lx * penSin + lz * penCos,
+    });
     const isInsideObjectFloorPad = (x: number, z: number) => {
       if (hasHay && Math.hypot(x - hayPos.x, z - hayPos.z) < 1.65 * Math.max(0.7, obsScale)) return true;
       if (hasBath && Math.abs(x - bathPos.x) < 1.38 && Math.abs(z - bathPos.z) < 1.28) return true;
@@ -1455,8 +1694,16 @@ export default function Ranch3D({
       if (hasWater && Math.abs(x - waterPos.x) < 1.24 && Math.abs(z - waterPos.z) < 0.78) return true;
       if (hasStock && Math.abs(x - stockPos.x) < 1.3 && Math.abs(z - stockPos.z) < 0.95) return true;
       if (hasCompost && Math.abs(x - compostPos.x) < 1.15 && Math.abs(z - compostPos.z) < 0.9) return true;
-      if (hasHorta && x >= -half - 6.2 && x <= -half - 0.05 && z >= -4.5 && z <= 4.5) return true;
-      if (Math.abs(x) < 2.6 && Math.abs(z - barnZ) < 1.9) return true;
+      if (hasHorta) {
+        const hdx = x - hortaCenterX;
+        const hdz = z - hortaCenterZ;
+        const hCos = Math.cos(hortaRot);
+        const hSin = Math.sin(hortaRot);
+        const hlx = hdx * hCos - hdz * hSin;
+        const hlz = hdx * hSin + hdz * hCos;
+        if (Math.abs(hlx) <= 3.3 && hlz >= -3.4 && hlz <= 4.0) return true;
+      }
+      if (Math.abs(x - houseOv.x) < 2.6 && Math.abs(z - barnZ) < 1.9) return true;
       return false;
     };
     const resolveStaticCollision = (
@@ -1478,7 +1725,20 @@ export default function Ranch3D({
         const dz = nz - ob.z;
         const minX = ob.rx + radius;
         const minZ = ob.rz + radius;
-        if (Math.abs(dx) < minX && Math.abs(dz) < minZ) {
+        if (ob.rot) {
+          const c = Math.cos(ob.rot);
+          const s = Math.sin(ob.rot);
+          let lx = dx * c - dz * s;
+          let lz = dx * s + dz * c;
+          if (Math.abs(lx) < minX && Math.abs(lz) < minZ) {
+            const penX = minX - Math.abs(lx);
+            const penZ = minZ - Math.abs(lz);
+            if (penX < penZ) lx += (lx >= 0 ? penX : -penX);
+            else lz += (lz >= 0 ? penZ : -penZ);
+            nx = ob.x + lx * c + lz * s;
+            nz = ob.z - lx * s + lz * c;
+          }
+        } else if (Math.abs(dx) < minX && Math.abs(dz) < minZ) {
           const penX = minX - Math.abs(dx);
           const penZ = minZ - Math.abs(dz);
           if (penX < penZ) nx += (dx >= 0 ? penX : -penX);
@@ -1494,38 +1754,66 @@ export default function Ranch3D({
       const maxWalkX = Math.max(half + 8.5, ownedHalfMeters - 1.2);
       const maxWalkZ = Math.max(half + 5.6, ownedHalfMeters - 1.2);
       if (!allowOutsidePen) {
-        nx = Math.max(penOv.x - activeLimit, Math.min(penOv.x + activeLimit, nx));
-        nz = Math.max(penOv.z - activeLimit, Math.min(penOv.z + activeLimit, nz));
+        const loc = worldToPenLocal(nx, nz);
+        const clamped = penLocalToWorld(
+          Math.max(-activeLimit, Math.min(activeLimit, loc.lx)),
+          Math.max(-activeLimit, Math.min(activeLimit, loc.lz))
+        );
+        nx = clamped.x;
+        nz = clamped.z;
       } else {
         nx = Math.max(-maxWalkX, Math.min(maxWalkX, nx));
         nz = Math.max(-maxWalkZ, Math.min(maxWalkZ, nz));
         const refX = prevX ?? nx;
         const refZ = prevZ ?? nz;
-        const relX = nx - penOv.x;
-        const relZ = nz - penOv.z;
-        const relRefX = refX - penOv.x;
-        const relRefZ = refZ - penOv.z;
+        const loc = worldToPenLocal(nx, nz);
+        const refLoc = worldToPenLocal(refX, refZ);
+        const relX = loc.lx;
+        const relZ = loc.lz;
+        const relRefX = refLoc.lx;
+        const relRefZ = refLoc.lz;
+        const gateClearHalf = 0.92;
         const wasInside = relRefX > -half + 0.05 && relRefX < half - 0.05 && Math.abs(relRefZ) < half - 0.05;
-        if (wasInside) {
-          nx = Math.min(penOv.x + activeLimit, Math.max(penOv.x - activeLimit, nx));
-          nz = Math.max(penOv.z - activeLimit, Math.min(penOv.z + activeLimit, nz));
-          if (nx - penOv.x < -activeLimit && Math.abs(nz - penOv.z) >= 1.02) {
-            nx = penOv.x - activeLimit;
+        const inGatePassage = Math.abs(relZ) < gateClearHalf && Math.abs(relRefZ) < gateClearHalf + 0.25 && relX >= -half - 1.25 && relX <= -half + 0.95;
+
+        if (inGatePassage) {
+          // Dentro do corredor livre da porteira: mantém alinhado ao vão (±0.85) sem travar na parede oeste!
+          const clampedGateZ = Math.max(-0.85, Math.min(0.85, relZ));
+          if (clampedGateZ !== relZ) {
+            const wPos = penLocalToWorld(relX, clampedGateZ);
+            nx = wPos.x;
+            nz = wPos.z;
           }
+        } else if (wasInside) {
+          let clx = Math.min(activeLimit, relX);
+          if (Math.abs(relZ) >= gateClearHalf) {
+            clx = Math.max(-activeLimit, clx);
+          } else if (clx < -half - 0.95) {
+            clx = Math.max(-half - 1.25, clx);
+          }
+          const clz = Math.max(-activeLimit, Math.min(activeLimit, relZ));
+          const wPos = penLocalToWorld(clx, clz);
+          nx = wPos.x;
+          nz = wPos.z;
         } else {
-          const pad = radius + 0.24;
+          const pad = radius + 0.16;
           if (relX > -half - pad && relX < half + pad && Math.abs(relZ) < half + pad) {
-            const inGateBand = Math.abs(relZ) < 1.02 && relX < -half + 0.85 && relRefX < -half + 0.45;
+            const inGateBand = Math.abs(relZ) < gateClearHalf && relX < -half + 0.85 && relRefX < -half + 0.55;
             if (!inGateBand) {
               const dL = Math.abs(relX - (-half - pad));
               const dR = Math.abs(relX - (half + pad));
               const dT = Math.abs(relZ - (-half - pad));
               const dB = Math.abs(relZ - (half + pad));
               const m = Math.min(dL, dR, dT, dB);
-              if (m === dL) nx = penOv.x - half - pad;
-              else if (m === dR) nx = penOv.x + half + pad;
-              else if (m === dT) nz = penOv.z - half - pad;
-              else nz = penOv.z + half + pad;
+              let outLx = relX;
+              let outLz = relZ;
+              if (m === dL) outLx = -half - pad;
+              else if (m === dR) outLx = half + pad;
+              else if (m === dT) outLz = -half - pad;
+              else outLz = half + pad;
+              const wPos = penLocalToWorld(outLx, outLz);
+              nx = wPos.x;
+              nz = wPos.z;
             }
           }
         }
@@ -1533,34 +1821,80 @@ export default function Ranch3D({
       return { x: nx, z: nz };
     };
 
-    // Waypoint compartilhado entre dono, visitante e cuidador para sair/entrar pelo portão e contornar a cerca até a Bomba/Celeiro sem atravessar paredes
+    // Waypoint compartilhado entre dono, visitante e cuidador para sair/entrar pelo portão e contornar as 4 quinas da cerca sem ficar emperrado
+    const segHitsPen = (ax: number, az: number, bx: number, bz: number, padBox = 0.42): boolean => {
+      const boxMin = -half - padBox;
+      const boxMax = half + padBox;
+      let t0 = 0;
+      let t1 = 1;
+      const dx = bx - ax;
+      const dz = bz - az;
+      const clip = (p: number, q: number): boolean => {
+        if (Math.abs(p) < 1e-6) return q >= 0;
+        const r = q / p;
+        if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+        else { if (r < t0) return false; if (r < t1) t1 = r; }
+        return true;
+      };
+      return clip(-dx, ax - boxMin) && clip(dx, boxMax - ax) && clip(-dz, az - boxMin) && clip(dz, boxMax - az);
+    };
+
     const computeRouteGoal = (curX: number, curZ: number, gx: number, gz: number): { x: number; z: number } => {
       if (!hasPen) return { x: gx, z: gz };
-      const cornerX = -half - 1.08;
-      const cornerZ = -half - 0.62;
-      const gateOutX = -half - 0.98;
-      const gateInX = -half + 0.98;
-      const inPen = curX > -half + 0.05 && curX < half - 0.05 && curZ > -half + 0.05 && curZ < half - 0.05;
-      const destInPen = gx > -half + 0.05 && gx < half - 0.05 && gz > -half + 0.05 && gz < half - 0.05;
-      const behindTop = curZ < -half - 0.05 && curX > -half - 0.55;
-      const destBehindTop = gz < -half - 0.05 && gx > -half - 0.55;
+      const curLoc = worldToPenLocal(curX, curZ);
+      const dstLoc = worldToPenLocal(gx, gz);
+      const outL = -half - 1.22;
+      const outR = half + 1.15;
+      const outT = -half - 1.15;
+      const outB = half + 1.15;
+      // Alvos e quinas oeste (outL = -half-1.22, gateOutX = -half-1.32) ficam bem fora de inCorridor (>= -half-0.95) e longe das quinas de colisão (pad = 0.52)
+      const gateOutX = -half - 1.32;
+      const gateInX = -half + 1.05;
+      const gateHalf = 0.72;
+      const inCorridor = Math.abs(curLoc.lz) <= gateHalf && curLoc.lx >= -half - 0.95 && curLoc.lx <= -half + 0.95;
+      const inPen = curLoc.lx >= -half + 0.22 && curLoc.lx <= half - 0.05 && Math.abs(curLoc.lz) <= half - 0.05;
+      const destInPen = dstLoc.lx >= -half + 0.05 && dstLoc.lx <= half - 0.05 && Math.abs(dstLoc.lz) <= half - 0.05;
 
-      if (inPen && !destInPen) {
-        if (Math.abs(curZ) > 0.72) return { x: gateInX, z: 0 };
-        return { x: gateOutX, z: 0 };
+      const bestPerimeterCorner = (ax: number, az: number, bx: number, bz: number) => {
+        const corners = [
+          { x: outL, z: outT },
+          { x: outL, z: outB },
+          { x: outR, z: outT },
+          { x: outR, z: outB },
+        ];
+        let best = corners[0];
+        let bestCost = Infinity;
+        for (const c of corners) {
+          const hit1 = segHitsPen(ax, az, c.x, c.z, 0.48) ? 1 : 0;
+          const hit2 = segHitsPen(c.x, c.z, bx, bz, 0.48) ? 1 : 0;
+          const distCost = Math.hypot(c.x - ax, c.z - az) + Math.hypot(bx - c.x, bz - c.z);
+          const cost = (hit1 + hit2) * 100 + distCost;
+          if (cost < bestCost) {
+            bestCost = cost;
+            best = c;
+          }
+        }
+        return penLocalToWorld(best.x, best.z);
+      };
+
+      if ((inPen || inCorridor) && !destInPen) {
+        if (inCorridor || (Math.abs(curLoc.lz) <= gateHalf && curLoc.lx <= gateInX + 0.2)) {
+          return penLocalToWorld(gateOutX, 0);
+        }
+        return penLocalToWorld(gateInX, 0);
       }
       if (!inPen && destInPen) {
-        if (behindTop) return { x: cornerX, z: cornerZ };
-        if (curZ < -half - 0.2 && curX <= -half - 0.55) return { x: gateOutX, z: 0 };
-        if (Math.abs(curZ) > 0.78) return { x: gateOutX, z: 0 };
-        return { x: gateInX, z: 0 };
-      }
-      if (!inPen && !destInPen) {
-        if (!behindTop && destBehindTop && curZ > -half - 0.35) {
-          return { x: cornerX, z: cornerZ };
+        if (inCorridor || (curLoc.lx <= -half - 0.85 && curLoc.lx >= -half - 2.25 && Math.abs(curLoc.lz) <= gateHalf)) {
+          return penLocalToWorld(gateInX, 0);
         }
-        if (behindTop && !destBehindTop) {
-          return { x: cornerX, z: cornerZ };
+        if (segHitsPen(curLoc.lx, curLoc.lz, gateOutX, 0, 0.56)) {
+          return bestPerimeterCorner(curLoc.lx, curLoc.lz, gateOutX, 0);
+        }
+        return penLocalToWorld(gateOutX, 0);
+      }
+      if (!inPen && !inCorridor && !destInPen) {
+        if (segHitsPen(curLoc.lx, curLoc.lz, dstLoc.lx, dstLoc.lz, 0.56)) {
+          return bestPerimeterCorner(curLoc.lx, curLoc.lz, dstLoc.lx, dstLoc.lz);
         }
       }
       return { x: gx, z: gz };
@@ -1579,9 +1913,365 @@ export default function Ranch3D({
       return direct;
     };
 
+    interface RouteRuntimeState {
+      destX: number;
+      destZ: number;
+      waypoints: { x: number; z: number }[];
+      traveledDist: number;
+      startDistToGoal: number;
+      lastRerouteAt: number;
+      rerouteCount: number;
+      ghostUntil?: number;
+      ghostCenterX?: number;
+      ghostCenterZ?: number;
+    }
+
+    const isPointBlockedForRoute = (
+      wx: number,
+      wz: number,
+      radius = 0.36,
+      ignoreTag?: string,
+      dynBlockers?: Array<{ x: number; z: number; r: number }>
+    ): boolean => {
+      const maxR = Math.max(penLimit + 44, ownedHalfMeters + 20);
+      if (Math.abs(wx) > maxR || Math.abs(wz) > maxR) return true;
+      for (const ob of STATIC_OBSTACLES) {
+        if (ob.tag === ignoreTag) continue;
+        const dx = wx - ob.x;
+        const dz = wz - ob.z;
+        const minX = ob.rx + radius;
+        const minZ = ob.rz + radius;
+        if (ob.rot) {
+          const c = Math.cos(ob.rot);
+          const s = Math.sin(ob.rot);
+          const lx = dx * c - dz * s;
+          const lz = dx * s + dz * c;
+          if (Math.abs(lx) < minX && Math.abs(lz) < minZ) return true;
+        } else if (Math.abs(dx) < minX && Math.abs(dz) < minZ) {
+          return true;
+        }
+      }
+      if (hasPen) {
+        const loc = worldToPenLocal(wx, wz);
+        const wallPad = radius + 0.2;
+        const inZSpan = Math.abs(loc.lz) <= half + wallPad;
+        const inXSpan = Math.abs(loc.lx) <= half + wallPad;
+        if (Math.abs(loc.lx - half) <= wallPad && inZSpan) return true;
+        if (Math.abs(loc.lz - (-half)) <= wallPad && inXSpan) return true;
+        if (Math.abs(loc.lz - half) <= wallPad && inXSpan) return true;
+        // Parede oeste possui o vão da porteira livre em |lz| < 0.84
+        if (Math.abs(loc.lx - (-half)) <= wallPad && inZSpan && Math.abs(loc.lz) >= 0.84) return true;
+      }
+      if (dynBlockers && dynBlockers.length > 0) {
+        for (const db of dynBlockers) {
+          if (Math.hypot(wx - db.x, wz - db.z) < db.r + radius) return true;
+        }
+      }
+      return false;
+    };
+
+    const hasClearSegmentForRoute = (
+      x1: number,
+      z1: number,
+      x2: number,
+      z2: number,
+      radius = 0.36,
+      ignoreTag?: string,
+      dynBlockers?: Array<{ x: number; z: number; r: number }>
+    ): boolean => {
+      const dist = Math.hypot(x2 - x1, z2 - z1);
+      const steps = Math.max(2, Math.ceil(dist / 0.32));
+      for (let i = 1; i < steps; i++) {
+        const u = i / steps;
+        if (isPointBlockedForRoute(x1 + (x2 - x1) * u, z1 + (z2 - z1) * u, radius, ignoreTag, dynBlockers)) {
+          return false;
+        }
+      }
+      return !isPointBlockedForRoute(x2, z2, radius, ignoreTag, dynBlockers);
+    };
+
+    const findSmoothGridPath = (
+      sx: number,
+      sz: number,
+      gx: number,
+      gz: number,
+      ignoreTag?: string,
+      dynBlockers?: Array<{ x: number; z: number; r: number }>
+    ): { x: number; z: number }[] => {
+      if (hasClearSegmentForRoute(sx, sz, gx, gz, 0.36, ignoreTag, dynBlockers)) {
+        return [{ x: gx, z: gz }];
+      }
+      const cell = 0.65;
+      const boundLim = Math.max(penLimit + 44, ownedHalfMeters + 20);
+      const minX = Math.max(-boundLim, Math.min(sx, gx) - 6.5);
+      const maxX = Math.min(boundLim, Math.max(sx, gx) + 6.5);
+      const minZ = Math.max(-boundLim, Math.min(sz, gz) - 6.5);
+      const maxZ = Math.min(boundLim, Math.max(sz, gz) + 6.5);
+      const cols = Math.max(4, Math.min(44, Math.ceil((maxX - minX) / cell) + 1));
+      const rows = Math.max(4, Math.min(44, Math.ceil((maxZ - minZ) / cell) + 1));
+      const toCol = (x: number) => Math.max(0, Math.min(cols - 1, Math.round((x - minX) / cell)));
+      const toRow = (z: number) => Math.max(0, Math.min(rows - 1, Math.round((z - minZ) / cell)));
+      const colX = (c: number) => minX + c * cell;
+      const rowZ = (r: number) => minZ + r * cell;
+
+      const blocked = new Uint8Array(cols * rows);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (isPointBlockedForRoute(colX(c), rowZ(r), 0.36, ignoreTag, dynBlockers)) {
+            blocked[r * cols + c] = 1;
+          }
+        }
+      }
+
+      const snapNearestOpen = (c0: number, r0: number): [number, number] => {
+        if (!blocked[r0 * cols + c0]) return [c0, r0];
+        let best: [number, number] = [c0, r0];
+        let bestD = Infinity;
+        for (let dr = -3; dr <= 3; dr++) {
+          for (let dc = -3; dc <= 3; dc++) {
+            const nc = c0 + dc;
+            const nr = r0 + dr;
+            if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+            if (!blocked[nr * cols + nc]) {
+              const d2 = dc * dc + dr * dr;
+              if (d2 < bestD) { bestD = d2; best = [nc, nr]; }
+            }
+          }
+        }
+        return best;
+      };
+
+      const [sc, sr] = snapNearestOpen(toCol(sx), toRow(sz));
+      const [gc, gr] = snapNearestOpen(toCol(gx), toRow(gz));
+      const total = cols * rows;
+      const startIdx = sr * cols + sc;
+      const goalIdx = gr * cols + gc;
+      blocked[startIdx] = 0;
+
+      const gScore = new Float32Array(total).fill(1e9);
+      const fScore = new Float32Array(total).fill(1e9);
+      const parent = new Int32Array(total).fill(-1);
+      const closed = new Uint8Array(total);
+      const open: number[] = [startIdx];
+      gScore[startIdx] = 0;
+      fScore[startIdx] = Math.hypot(gc - sc, gr - sr);
+
+      const dirs: [number, number, number][] = [
+        [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+        [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414],
+      ];
+
+      let found = false;
+      let iter = 0;
+      while (open.length > 0 && iter < total + 200) {
+        iter++;
+        let bestPos = 0;
+        let bestF = fScore[open[0]];
+        for (let i = 1; i < open.length; i++) {
+          const fi = fScore[open[i]];
+          if (fi < bestF) { bestF = fi; bestPos = i; }
+        }
+        const cur = open[bestPos];
+        open[bestPos] = open[open.length - 1];
+        open.pop();
+
+        if (cur === goalIdx) { found = true; break; }
+        if (closed[cur]) continue;
+        closed[cur] = 1;
+
+        const cc = cur % cols;
+        const cr = (cur / cols) | 0;
+        for (const [dc, dr, cost] of dirs) {
+          const nc = cc + dc;
+          const nr = cr + dr;
+          if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+          const nIdx = nr * cols + nc;
+          if (closed[nIdx] || blocked[nIdx]) continue;
+          // Evita cortar quina diagonal quando um dos vizinhos ortogonais está bloqueado
+          if (dc !== 0 && dr !== 0) {
+            if (blocked[cr * cols + nc] || blocked[nr * cols + cc]) continue;
+          }
+          const tentG = gScore[cur] + cost;
+          if (tentG < gScore[nIdx]) {
+            gScore[nIdx] = tentG;
+            fScore[nIdx] = tentG + Math.hypot(gc - nc, gr - nr);
+            parent[nIdx] = cur;
+            open.push(nIdx);
+          }
+        }
+      }
+
+      if (!found) {
+        const fb = computeRouteGoal(sx, sz, gx, gz);
+        return fb.x === gx && fb.z === gz ? [{ x: gx, z: gz }] : [fb, { x: gx, z: gz }];
+      }
+
+      const rawPts: { x: number; z: number }[] = [];
+      let trace = goalIdx;
+      while (trace !== -1 && trace !== startIdx) {
+        rawPts.push({ x: colX(trace % cols), z: rowZ((trace / cols) | 0) });
+        trace = parent[trace];
+      }
+      rawPts.reverse();
+      if (rawPts.length > 0 && hasClearSegmentForRoute(rawPts[rawPts.length - 1].x, rawPts[rawPts.length - 1].z, gx, gz, 0.36, ignoreTag, dynBlockers)) {
+        rawPts[rawPts.length - 1] = { x: gx, z: gz };
+      } else {
+        rawPts.push({ x: gx, z: gz });
+      }
+
+      // Suavização string-pulling para transformar células em linhas fluidas e naturais
+      const smoothed: { x: number; z: number }[] = [];
+      let anchorX = sx;
+      let anchorZ = sz;
+      let idx = 0;
+      while (idx < rawPts.length) {
+        let furthest = idx;
+        for (let probe = rawPts.length - 1; probe > idx; probe--) {
+          if (hasClearSegmentForRoute(anchorX, anchorZ, rawPts[probe].x, rawPts[probe].z, 0.36, ignoreTag, dynBlockers)) {
+            furthest = probe;
+            break;
+          }
+        }
+        smoothed.push(rawPts[furthest]);
+        anchorX = rawPts[furthest].x;
+        anchorZ = rawPts[furthest].z;
+        idx = furthest + 1;
+      }
+      return smoothed;
+    };
+
+    const advanceFluidHumanRoute = (
+      actor: {
+        g: THREE.Group;
+        stuckTime?: number;
+        stuckSide?: number;
+        lastGoalDist?: number;
+        routeState?: RouteRuntimeState;
+      },
+      gx: number,
+      gz: number,
+      spd: number,
+      dtStep: number,
+      nowT: number,
+      arriveDist: number,
+      ignoreTag?: string,
+      otherHuman?: { x: number; z: number } | null
+    ): { arrived: boolean; dx: number; dz: number } => {
+      const curX = actor.g.position.x;
+      const curZ = actor.g.position.z;
+      let rt = actor.routeState;
+      if (!rt || Math.hypot(rt.destX - gx, rt.destZ - gz) > 0.35 || rt.waypoints.length === 0) {
+        const wps = findSmoothGridPath(curX, curZ, gx, gz, ignoreTag);
+        const firstDist = wps.length > 0 ? Math.hypot(wps[0].x - curX, wps[0].z - curZ) : 0;
+        rt = {
+          destX: gx,
+          destZ: gz,
+          waypoints: wps,
+          traveledDist: 0,
+          startDistToGoal: firstDist,
+          lastRerouteAt: nowT,
+          rerouteCount: 0,
+        };
+        actor.routeState = rt;
+        actor.stuckTime = 0;
+        actor.lastGoalDist = undefined;
+      }
+
+      while (rt.waypoints.length > 1 && Math.hypot(rt.waypoints[0].x - curX, rt.waypoints[0].z - curZ) <= 0.44) {
+        rt.waypoints.shift();
+        rt.traveledDist = 0;
+        rt.startDistToGoal = Math.hypot(rt.waypoints[0].x - curX, rt.waypoints[0].z - curZ);
+        actor.stuckTime = 0;
+        actor.lastGoalDist = undefined;
+      }
+
+      const wp = rt.waypoints[0] || { x: gx, z: gz };
+      let dx = wp.x - curX;
+      let dz = wp.z - curZ;
+      let d = Math.hypot(dx, dz);
+
+      if (rt.waypoints.length <= 1 && d <= arriveDist) {
+        actor.stuckTime = 0;
+        actor.lastGoalDist = undefined;
+        return { arrived: true, dx: 0, dz: 0 };
+      }
+
+      if (d > 0.03) {
+        const prevDist = actor.lastGoalDist ?? d;
+        actor.lastGoalDist = d;
+        const step = Math.min(d, spd * dtStep);
+        if (prevDist - d < step * 0.22) actor.stuckTime = (actor.stuckTime || 0) + dtStep;
+        else actor.stuckTime = Math.max(0, (actor.stuckTime || 0) - dtStep * 2);
+
+        const overStepBudget = rt.traveledDist > Math.max(1.9, rt.startDistToGoal * 1.95 + 0.85);
+        if ((overStepBudget || (actor.stuckTime || 0) > 0.2) && nowT - rt.lastRerouteAt > 0.4) {
+          const dyn: Array<{ x: number; z: number; r: number }> = [];
+          for (const pg of petGroups) {
+            if (pg.dead) continue;
+            if (Math.hypot(pg.g.position.x - curX, pg.g.position.z - curZ) < 2.2) {
+              dyn.push({ x: pg.g.position.x, z: pg.g.position.z, r: 0.42 });
+            }
+          }
+          if (otherHuman && Math.hypot(otherHuman.x - curX, otherHuman.z - curZ) < 2.2) {
+            dyn.push({ x: otherHuman.x, z: otherHuman.z, r: 0.4 });
+          }
+          rt.rerouteCount += 1;
+          rt.lastRerouteAt = nowT;
+          if (rt.rerouteCount >= 2) {
+            // Desativa colisão localmente ao redor do ponto de travamento (1.95m por 1.5s) para fluir sem prender!
+            rt.ghostUntil = nowT + 1.5;
+            rt.ghostCenterX = curX;
+            rt.ghostCenterZ = curZ;
+            rt.rerouteCount = 0;
+            actor.stuckTime = 0;
+          } else {
+            const detour = findSmoothGridPath(curX, curZ, gx, gz, ignoreTag, dyn);
+            if (detour.length > 0) {
+              rt.waypoints = detour;
+              rt.traveledDist = 0;
+              rt.startDistToGoal = Math.hypot(detour[0].x - curX, detour[0].z - curZ);
+              actor.stuckTime = 0;
+              actor.lastGoalDist = undefined;
+              dx = detour[0].x - curX;
+              dz = detour[0].z - curZ;
+              d = Math.hypot(dx, dz) || 0.01;
+            }
+          }
+        }
+
+        const dirX = dx / Math.max(0.001, d);
+        const dirZ = dz / Math.max(0.001, d);
+        const ghostActive = Boolean(
+          rt.ghostUntil &&
+          nowT < rt.ghostUntil &&
+          Math.hypot(curX - (rt.ghostCenterX ?? curX), curZ - (rt.ghostCenterZ ?? curZ)) < 1.95
+        );
+        if (ghostActive) {
+          actor.g.position.x = curX + dirX * step;
+          actor.g.position.z = curZ + dirZ * step;
+        } else {
+          let res = resolveStaticCollision(curX + dirX * step, curZ + dirZ * step, 0.36, true, ignoreTag, undefined, curX, curZ);
+          if (Math.hypot(res.x - curX, res.z - curZ) < step * 0.28) {
+            const px = -dirZ;
+            const pz = dirX;
+            const r1 = resolveStaticCollision(curX + (dirX * 0.35 + px * 0.94) * step, curZ + (dirZ * 0.35 + pz * 0.94) * step, 0.36, true, ignoreTag, undefined, curX, curZ);
+            const r2 = resolveStaticCollision(curX + (dirX * 0.35 - px * 0.94) * step, curZ + (dirZ * 0.35 - pz * 0.94) * step, 0.36, true, ignoreTag, undefined, curX, curZ);
+            const m1 = Math.hypot(r1.x - curX, r1.z - curZ);
+            const m2 = Math.hypot(r2.x - curX, r2.z - curZ);
+            if (m1 > m2 && m1 > step * 0.25) res = r1;
+            else if (m2 > step * 0.25) res = r2;
+          }
+          actor.g.position.x = res.x;
+          actor.g.position.z = res.z;
+        }
+        rt.traveledDist += step;
+      }
+      return { arrived: false, dx, dz };
+    };
+
     const sleepSpot = (idx: number) => ({
-      x: Math.max(-penLimit + 0.2, Math.min(penLimit - 0.2, hayPos.x + (idx % 2 === 0 ? -0.45 : 0.1) * obsScale)),
-      z: Math.max(-penLimit + 0.2, Math.min(penLimit - 0.2, hayPos.z + (Math.floor(idx / 2) === 0 ? -0.42 : 0.12) * obsScale)),
+      x: Math.max(penOv.x - penLimit + 0.2, Math.min(penOv.x + penLimit - 0.2, hayPos.x + (idx % 2 === 0 ? -0.45 : 0.1) * obsScale)),
+      z: Math.max(penOv.z - penLimit + 0.2, Math.min(penOv.z + penLimit - 0.2, hayPos.z + (Math.floor(idx / 2) === 0 ? -0.42 : 0.12) * obsScale)),
     });
 
     const FOOD_SLOTS: { x: number; z: number }[] = [
@@ -1830,7 +2520,13 @@ export default function Ranch3D({
     syncCropTileVisuals(getRealUtcMs());
 
     // Helper de balão compartilhado
-    const setActorBubble = (actor: { bubble?: THREE.Sprite; lastBubbleKey?: string }, text: string | null, kind: 'thought' | 'speech' = 'thought') => {
+    const setActorBubble = (
+      actor: { bubble?: THREE.Sprite; lastBubbleKey?: string; activeBubbleText?: string | null; activeBubbleKind?: 'thought' | 'speech' },
+      text: string | null,
+      kind: 'thought' | 'speech' = 'thought'
+    ) => {
+      actor.activeBubbleText = text;
+      actor.activeBubbleKind = kind;
       if (!actor.bubble) return;
       if (!text) {
         actor.bubble.visible = false;
@@ -1851,15 +2547,21 @@ export default function Ranch3D({
     };
 
     // Pets no cercado e pasto externo
-    type PetMode = 'graze' | 'eat' | 'drink' | 'sleep' | 'play' | 'fight' | 'mentor' | 'run' | 'pause' | 'rooster_crow' | 'care_hold' | 'nurse' | 'herd' | 'herd_return' | 'crop_raid';
+    type PetMode = 'graze' | 'eat' | 'drink' | 'sleep' | 'play' | 'fight' | 'mentor' | 'run' | 'pause' | 'sniff_inspect' | 'nuzzle_friend' | 'rooster_crow' | 'care_hold' | 'nurse' | 'herd' | 'herd_return' | 'crop_raid' | 'tantrum';
     interface PetActor {
       id: string;
       name: string;
+      speciesName?: string;
       hasCustomName?: boolean;
       gender?: 'male' | 'female';
       canHerd?: boolean;
       isNeighborStray?: boolean;
       targetCropIdx?: number;
+      tantrumTargetId?: string;
+      tantrumTargetLabel?: string;
+      tantrumHitsLeft?: number;
+      tantrumTickAcc?: number;
+      tantrumCooldownAt?: number;
       isRooster?: boolean;
       g: THREE.Group;
       base: THREE.Group;
@@ -1935,27 +2637,27 @@ export default function Ranch3D({
     const loader = new GLTFLoader();
     const placeAt = () => {
       for (let tries = 0; tries < 14; tries++) {
-        const rx = (Math.random() - 0.5) * Math.max(2.2, petPenLimit * 1.65);
-        const rz = (Math.random() - 0.5) * Math.max(2.2, petPenLimit * 1.65);
+        const rx = penOv.x + (Math.random() - 0.5) * Math.max(2.2, petPenLimit * 1.65);
+        const rz = penOv.z + (Math.random() - 0.5) * Math.max(2.2, petPenLimit * 1.65);
         const cand = resolveStaticCollision(rx, rz, 0.48, false, undefined, petPenLimit);
         if (!isInsideObjectFloorPad(cand.x, cand.z)) return cand;
       }
-      return resolveStaticCollision(0, 0, 0.48, false, undefined, petPenLimit);
+      return resolveStaticCollision(penOv.x, penOv.z, 0.48, false, undefined, petPenLimit);
     };
     const placeOutsidePasture = () => {
       for (let tries = 0; tries < 18; tries++) {
         const southGrass = !hasHorta || Math.random() < 0.68;
         const gx = southGrass
-          ? (-half - 2.2 + Math.random() * (half * 2 + 3.2))
-          : (-half - 7.8 + Math.random() * 1.4);
+          ? (penOv.x - half - 2.2 + Math.random() * (half * 2 + 3.2))
+          : (penOv.x - half - 7.8 + Math.random() * 1.4);
         const gz = southGrass
-          ? (half + 1.35 + Math.random() * 3.1)
-          : (-3.8 + Math.random() * 7.8);
-        if (!isInsideObjectFloorPad(gx, gz) && !(hasPen && gx > -half - 0.7 && gx < half + 0.7 && Math.abs(gz) < half + 0.7)) {
+          ? (penOv.z + half + 1.35 + Math.random() * 3.1)
+          : (penOv.z - 3.8 + Math.random() * 7.8);
+        if (!isInsideObjectFloorPad(gx, gz) && !(hasPen && gx > penOv.x - half - 0.7 && gx < penOv.x + half + 0.7 && Math.abs(gz - penOv.z) < half + 0.7)) {
           return { x: gx, z: gz };
         }
       }
-      return { x: -half - 1.9, z: half + 2.0 };
+      return { x: penOv.x - half - 1.9, z: penOv.z + half + 2.0 };
     };
 
     const makeBubbleSprite = () => {
@@ -1987,9 +2689,9 @@ export default function Ranch3D({
           m.position.set(-ctr.x * sc, -box.min.y * sc, -ctr.z * sc);
           m.traverse((ch: any) => { if (ch.isMesh) ch.castShadow = true; });
           applyTextureAnisotropy(m, renderer);
+          actor.base.add(m);
           if (p.appearance?.coatColor) applyPetCoatColor(m, p.appearance.coatColor);
           if (p.appearance) attachPetAccessories(m, p.appearance);
-          actor.base.add(m);
           const anims: THREE.AnimationClip[] = gltf.animations || [];
           if (anims.length) {
             actor.mixer = new THREE.AnimationMixer(m);
@@ -2048,11 +2750,14 @@ export default function Ranch3D({
           if (initMode === 'care_hold' || initMode === 'herd' || initMode === 'herd_return' || initMode === 'crop_raid') {
             initMode = !hasPen ? 'graze' : 'pause';
           }
-          if (initMode === 'graze' && hasPen && !gateOpenRef.current && savedP.x > -half + 0.1) {
+          if (initMode === 'graze' && hasPen && !gateOpenRef.current) {
             initMode = 'pause';
           }
-          pos = resolveStaticCollision(savedP.x, savedP.z, 0.55, !hasPen || gateOpenRef.current || savedP.x < -half);
-          initTarget = { x: savedP.tx, z: savedP.tz };
+          const allowSpawnOutside = !hasPen || gateOpenRef.current || initMode === 'graze';
+          pos = resolveStaticCollision(savedP.x, savedP.z, 0.55, allowSpawnOutside, undefined, petPenLimit);
+          initTarget = allowSpawnOutside
+            ? { x: savedP.tx, z: savedP.tz }
+            : resolveStaticCollision(savedP.tx, savedP.tz, 0.55, false, undefined, petPenLimit);
           initTimer = Math.max(0.4, savedP.modeTimer);
           initYaw = savedP.yaw;
           if (tVal < 20 && hasWater && waterLevelRef.current > 4 && initMode !== 'drink') {
@@ -2082,9 +2787,9 @@ export default function Ranch3D({
             initMode = 'sleep';
             initTarget = hasHay ? sleepSpot(pIdx) : { ...pos };
             pos = { ...initTarget };
-          } else if (totalPets >= 2 && roll < 0.52) {
-            initMode = p.angry ? 'fight' : 'play';
-            initTarget = placeAt();
+          } else if (totalPets >= 2 && roll < 0.44) {
+            initMode = p.angry ? 'fight' : 'nuzzle_friend';
+            initTarget = { ...pos };
           } else if ((!hasPen || gateOpenRef.current) && !p.isDependentBaby && !p.isNursingMother) {
             initMode = 'graze';
             initTarget = hasPen ? placeOutsidePasture() : placeAt();
@@ -2103,7 +2808,7 @@ export default function Ranch3D({
 
         const isRooster = /galo|rooster/i.test(`${p.speciesName || ''} ${p.name || ''}`);
         const actor: PetActor = {
-          id: p.id, name: p.name || 'Pet', isRooster, g, base, ring, modelUrl: p.modelUrl, skinUrl: p.skinUrl,
+          id: p.id, name: p.name || 'Pet', speciesName: p.speciesName, isRooster, g, base, ring, modelUrl: p.modelUrl, skinUrl: p.skinUrl,
           hasCustomName: p.hasCustomName, gender: p.gender, canHerd: !!p.canHerd, isNeighborStray: !!p.isNeighborStray,
           appearanceKey: `${JSON.stringify(p.appearance || null)}|${(p.visualScale ?? 1).toFixed(3)}`,
           paceMult: p.paceMult ?? 1,
@@ -2146,19 +2851,28 @@ export default function Ranch3D({
       | 'morning_coffee'
       | 'morning_reading'
       | 'morning_exercise'
+      | 'morning_stroll'
       | 'lunch_eat'
       | 'lunch_relax'
       | 'observe_watch'
+      | 'observe_stroll'
       | 'observe_coffee'
       | 'observe_book'
       | 'observe_exercise'
+      | 'house_chill'
+      | 'farm_tend_water'
+      | 'farm_tend_till'
+      | 'land_survey'
+      | 'reply_caretaker'
       | 'greet_caretaker'
       | 'night_door_complaint'
       | 'going_home'
       | 'inside_house'
       | 'exiting_home';
-    type HousePhase = 'outside' | 'walking_to_door' | 'entering_door' | 'changing_inside' | 'inside' | 'exiting_door';
+    type HousePhase = 'outside' | 'walking_to_door' | 'entering_door' | 'changing_inside' | 'waking_inside' | 'inside' | 'exiting_door';
     let hayMessy = savedSession?.hayMessy ?? false;
+    let lastHayTidyAt = 0;
+    let caretakerGateHoldTimer = 0;
     let roosterCrowsHeard = 0;
     let lastRoosterTickAcc = 0;
     let barnDoorOpenFrac = 0;
@@ -2280,6 +2994,7 @@ export default function Ranch3D({
       domArm: any;
       offArm: any;
       heldItemGroup: THREE.Group;
+      faceRig?: AvatarFaceRig;
       mode: FarmerMode;
       timer: number;
       tx: number;
@@ -2290,6 +3005,7 @@ export default function Ranch3D({
       stuckTime: number;
       stuckSide: number;
       lastGoalDist?: number;
+      routeState?: RouteRuntimeState;
       actionElapsed: number;
       careStuckTime: number;
       careLastDist?: number;
@@ -2298,9 +3014,28 @@ export default function Ranch3D({
       morningProp?: string;
       changingToCasual?: 'to_casual' | 'to_work';
       autoSwappedCasual?: boolean;
+      houseChillUntil?: number;
+      lastHouseChillAt?: number;
+      lastFarmTendAt?: number;
+      lastObserveMode?: FarmerMode;
+      tendSlotIndex?: number;
+      replySpeechLine?: string;
+      replyTargetX?: number;
+      replyTargetZ?: number;
+      lastCaretakerBubbleSpoken?: string;
+      lastReplyAtMs?: number;
+      wakeQueue?: MorningWakeStep[];
+      wakeIdx?: number;
+      wakeTimer?: number;
+      morningDateKey?: string;
+      morningDidCoffee?: boolean;
+      morningDidExercise?: boolean;
+      morningDidBook?: boolean;
       targetPetId?: string;
       bubble: THREE.Sprite;
       lastBubbleKey?: string;
+      activeBubbleText?: string | null;
+      activeBubbleKind?: 'thought' | 'speech';
       speechLine?: string;
       targetPoop?: { x: number; z: number; mesh: THREE.Group } | null;
     } | null = null;
@@ -2313,8 +3048,11 @@ export default function Ranch3D({
       domArm: any;
       offArm: any;
       heldItemGroup: THREE.Group;
+      faceRig?: AvatarFaceRig;
       bubble: THREE.Sprite;
       lastBubbleKey?: string;
+      activeBubbleText?: string | null;
+      activeBubbleKind?: 'thought' | 'speech';
       speechLine?: string;
       morningProp?: string;
       mode: string;
@@ -2373,6 +3111,7 @@ export default function Ranch3D({
         vg.add(vPo);
         const vHand = attachHeldToHand(vPo, vsc, vCfg);
         const held = vHand.held;
+        const vFaceRig = attachAvatarFaceRig(vPo, vCfg);
 
         const nb = drawBadgeCanvas(`🚶 ${vName}`, badgeColor);
         const nSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: nb.tex, transparent: true, depthTest: false }));
@@ -2396,6 +3135,7 @@ export default function Ranch3D({
           domArm: vHand.domArm,
           offArm: vHand.offArm,
           heldItemGroup: held,
+          faceRig: vFaceRig,
           bubble: vBubble,
           mode: 'arriving',
           timer: 1.5,
@@ -2435,13 +3175,21 @@ export default function Ranch3D({
       domArm: any;
       offArm: any;
       heldItemGroup: THREE.Group;
+      faceRig?: AvatarFaceRig;
       heldProp?: string;
+      pendingHeldProp?: 'none' | 'crate' | 'bucket_empty' | 'bucket_full' | 'bucket_poop';
       bubble: THREE.Sprite;
       lastBubbleKey?: string;
+      activeBubbleText?: string | null;
+      activeBubbleKind?: 'thought' | 'speech';
       tx: number;
       tz: number;
       yaw: number;
       phase: number;
+      stuckTime?: number;
+      stuckSide?: number;
+      lastGoalDist?: number;
+      routeState?: RouteRuntimeState;
       taskTimer: number;
       taskKind: string;
       onboardPhase: 'horizon_approach' | 'greeting_player' | 'introducing_pets' | 'planning_start' | 'done';
@@ -2451,9 +3199,22 @@ export default function Ranch3D({
       pumpTimer: number;
       targetPetId?: string;
       targetSlotIndex?: number;
+      bathReturnAfter?: boolean;
+      taskStuckElapsed?: number;
+      taskLastProgressDist?: number;
+      taskGhostAttempts?: number;
       speechLine?: string;
+      speechDirectedToOwner?: boolean;
       wasOnDuty: boolean;
       lastBiteCheckAt?: number;
+      breakDayKey?: string;
+      didLunchBreak?: boolean;
+      didAfternoonCoffeeBreak?: boolean;
+      extraBreaksCount?: number;
+      lastBreakEndAtMs?: number;
+      breakActivity?: 'lunch' | 'coffee' | 'book' | 'exercise' | 'stroll';
+      breakDuration?: number;
+      idleSpokeFlag?: boolean;
     } | null = null;
     let caretakerLoading = false;
 
@@ -2590,14 +3351,14 @@ export default function Ranch3D({
           const frownMat = new THREE.MeshStandardMaterial({ color: 0x5c2b22, roughness: 0.9 });
           [-2.0, 2.0].forEach((ex, ei) => {
             const lid = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.95, 0.25), lidMat);
-            lid.position.set(ex, 0.45, 4.08);
+            lid.position.set(ex, 4.1, 4.08);
             const brow = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.42, 0.28), browMat);
-            brow.position.set(ex, 1.38, 4.12);
+            brow.position.set(ex, 5.1, 4.12);
             brow.rotation.z = ei === 0 ? -0.24 : 0.24;
             sleepyFace.add(lid, brow);
           });
           const frownMid = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.42, 0.28), frownMat);
-          frownMid.position.set(0, -1.75, 4.12);
+          frownMid.position.set(0, 1.55, 4.12);
           sleepyFace.add(frownMid);
           sleepyFace.visible = false;
           po.skin.head.add(sleepyFace);
@@ -2640,6 +3401,7 @@ export default function Ranch3D({
 
         const fHand = attachHeldToHand(po, s, playerAvatarConfig);
         const heldItemGroup = fHand.held;
+        const fFaceRig = attachAvatarFaceRig(po, playerAvatarConfig);
 
         const fBubble = makeBubbleSprite();
         fBubble.position.set(0, 2.38, 0);
@@ -2647,6 +3409,8 @@ export default function Ranch3D({
         scene.add(fg);
         farmerActor = {
           g: fg, po, domArm: fHand.domArm, offArm: fHand.offArm, heldItemGroup,
+          faceRig: fFaceRig,
+          autoSwappedCasual: Boolean(savedSession?.autoSwappedCasual ?? (!initRoutine.isMorningChill && Boolean(activeCaretakerRef.current) && !workOutfitRef.current)),
           mode: startAlreadySleeping
             ? 'inside_house'
             : initRoutine.shouldBeInHouse
@@ -2712,9 +3476,544 @@ export default function Ranch3D({
       new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.48 })
     );
     buildCursor.position.y = 0.05;
-    buildGridGroup.add(gridPlaneHit, gridLines, buildCursor);
+
+    // Sistema estilo The Sims: Sombra/Ghost 3D do objeto + grid por célula (verde = livre, vermelho = bloqueado) + seta de direção!
+    const previewRoot = new THREE.Group();
+    const previewTilesGroup = new THREE.Group();
+    const previewGhostHolder = new THREE.Group();
+    const previewDirArrow = new THREE.Mesh(
+      new THREE.ConeGeometry(0.32, 0.65, 3),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.92, depthWrite: false })
+    );
+    previewDirArrow.rotation.order = 'YXZ';
+    previewDirArrow.rotation.x = Math.PI / 2;
+    previewDirArrow.scale.set(1, 1, 0.14);
+    previewDirArrow.position.y = 0.1;
+    previewDirArrow.visible = false;
+    previewRoot.add(previewTilesGroup, previewGhostHolder, previewDirArrow);
+    previewRoot.visible = false;
+
+    buildGridGroup.add(gridPlaneHit, gridLines, buildCursor, previewRoot);
     buildGridGroup.visible = buildModeRef.current;
     scene.add(buildGridGroup);
+
+    type FootprintRect = { minX: number; maxX: number; minZ: number; maxZ: number };
+    type FootprintSpec = { rects: FootprintRect[]; allowInsidePenFloor: boolean; label: string; isWallTile?: boolean; isHouseTile?: boolean };
+
+    const getObjectFootprintSpec = (idOrTool: string): FootprintSpec => {
+      if (idOrTool === 'primary_pen') {
+        return {
+          label: 'Cercado Principal',
+          allowInsidePenFloor: true,
+          rects: [
+            { minX: -half - 0.14, maxX: half + 0.14, minZ: -half - 0.14, maxZ: -half + 0.14 },
+            { minX: -half - 0.14, maxX: half + 0.14, minZ: half - 0.14, maxZ: half + 0.14 },
+            { minX: half - 0.14, maxX: half + 0.14, minZ: -half, maxZ: half },
+            { minX: -half - 0.14, maxX: -half + 0.14, minZ: -half, maxZ: half },
+          ],
+        };
+      }
+      if (idOrTool === 'primary_horta') {
+        const activeRows = Math.max(1, Math.ceil(Math.max(4, activeHortaCount) / 3));
+        const zMax = -2.0 + (activeRows - 1) * 2.05 + 1.15;
+        return { label: 'Campo / Horta', allowInsidePenFloor: false, rects: [{ minX: -3.15, maxX: 3.15, minZ: -3.15, maxZ: zMax }] };
+      }
+      if (idOrTool === 'primary_house') {
+        return { label: 'Casa / Celeiro', allowInsidePenFloor: false, rects: [{ minX: -2.15, maxX: 2.15, minZ: -1.45, maxZ: 1.45 }] };
+      }
+      if (idOrTool === 'primary_food_trough' || idOrTool === 'place_food_trough' || idOrTool.startsWith('extra_food_trough')) {
+        const lv = structureLevels?.food || 1;
+        const w = lv === 1 ? 2.0 : lv === 2 ? 2.4 : 2.85;
+        const d = lv === 1 ? 1.0 : lv === 2 ? 1.15 : 1.3;
+        return { label: 'Cocho de Comida', allowInsidePenFloor: true, rects: [{ minX: -w / 2, maxX: w / 2, minZ: -d / 2, maxZ: d / 2 }] };
+      }
+      if (idOrTool === 'primary_water_trough' || idOrTool === 'place_water_trough' || idOrTool.startsWith('extra_water_trough')) {
+        const lv = structureLevels?.water || 1;
+        const w = lv === 1 ? 2.0 : lv === 2 ? 2.45 : 2.9;
+        const d = lv === 1 ? 1.05 : lv === 2 ? 1.2 : 1.35;
+        return { label: 'Bebedouro', allowInsidePenFloor: true, rects: [{ minX: -w / 2 - 0.15, maxX: w / 2, minZ: -d / 2, maxZ: d / 2 }] };
+      }
+      if (idOrTool === 'primary_hay' || idOrTool === 'place_hay' || idOrTool.startsWith('extra_hay')) {
+        const lv = structureLevels?.hay || 1;
+        const r = lv === 1 ? 1.12 : 1.38;
+        return { label: 'Palha / Abrigo', allowInsidePenFloor: true, rects: [{ minX: -r, maxX: r, minZ: -r, maxZ: r }] };
+      }
+      if (idOrTool === 'primary_bath' || idOrTool === 'place_bath_station' || idOrTool.startsWith('extra_bath_station')) {
+        const lv = structureLevels?.bath || 1;
+        const r = lv === 1 ? 0.78 : lv === 2 ? 1.12 : 1.28;
+        return { label: 'Estação de Banho', allowInsidePenFloor: true, rects: [{ minX: -r, maxX: r, minZ: -r, maxZ: r }] };
+      }
+      if (idOrTool === 'primary_breeding' || idOrTool === 'place_breeding_nest' || idOrTool.startsWith('extra_breeding_nest')) {
+        const lv = structureLevels?.breeding || 1;
+        const r = lv === 1 ? 0.92 : 1.18;
+        return { label: 'Maternidade', allowInsidePenFloor: true, rects: [{ minX: -r, maxX: r, minZ: -r, maxZ: r }] };
+      }
+      if (idOrTool === 'primary_stock') {
+        const lv = structureLevels?.stock || 1;
+        const w = lv === 1 ? 1.9 : lv === 2 ? 2.4 : 3.1;
+        const d = lv === 1 ? 1.3 : lv === 2 ? 1.75 : 2.0;
+        return { label: 'Armazém / Silo', allowInsidePenFloor: false, rects: [{ minX: -w / 2, maxX: w / 2 + (lv >= 3 ? 0.35 : 0), minZ: -d / 2, maxZ: d / 2 }] };
+      }
+      if (idOrTool === 'primary_compost') {
+        return { label: 'Composteira', allowInsidePenFloor: false, rects: [{ minX: -0.78, maxX: 0.78, minZ: -0.62, maxZ: 0.62 }] };
+      }
+      if (idOrTool === 'primary_pump') {
+        return { label: 'Bomba d\'Água', allowInsidePenFloor: false, rects: [{ minX: -0.58, maxX: 0.58, minZ: -0.58, maxZ: 0.58 }] };
+      }
+      if (idOrTool.startsWith('fence_') || idOrTool === 'draw_fence' || idOrTool === 'draw_gate') {
+        return { label: 'Cerca / Porteira', allowInsidePenFloor: true, isWallTile: true, rects: [{ minX: -0.66, maxX: 0.66, minZ: -0.66, maxZ: 0.66 }] };
+      }
+      if (idOrTool.startsWith('house_')) {
+        return { label: 'Bloco da Casa', allowInsidePenFloor: false, isHouseTile: true, rects: [{ minX: -0.68, maxX: 0.68, minZ: -0.68, maxZ: 0.68 }] };
+      }
+      return { label: 'Peça', allowInsidePenFloor: false, rects: [{ minX: -0.68, maxX: 0.68, minZ: -0.68, maxZ: 0.68 }] };
+    };
+
+    const getFootprintTiles = (spec: FootprintSpec, cx: number, cz: number, rot: number) => {
+      const cosR = Math.cos(rot);
+      const sinR = Math.sin(rot);
+      let wMinX = Infinity, wMaxX = -Infinity, wMinZ = Infinity, wMaxZ = -Infinity;
+      for (const r of spec.rects) {
+        const corners: Array<[number, number]> = [[r.minX, r.minZ], [r.maxX, r.minZ], [r.minX, r.maxZ], [r.maxX, r.maxZ]];
+        for (const [lx, lz] of corners) {
+          const wx = cx + lx * cosR + lz * sinR;
+          const wz = cz - lx * sinR + lz * cosR;
+          if (wx < wMinX) wMinX = wx;
+          if (wx > wMaxX) wMaxX = wx;
+          if (wz < wMinZ) wMinZ = wz;
+          if (wz > wMaxZ) wMaxZ = wz;
+        }
+      }
+      const gx0 = Math.floor((wMinX - RANCH_GRID_SIZE * 0.5) / RANCH_GRID_SIZE);
+      const gx1 = Math.ceil((wMaxX + RANCH_GRID_SIZE * 0.5) / RANCH_GRID_SIZE);
+      const gz0 = Math.floor((wMinZ - RANCH_GRID_SIZE * 0.5) / RANCH_GRID_SIZE);
+      const gz1 = Math.ceil((wMaxZ + RANCH_GRID_SIZE * 0.5) / RANCH_GRID_SIZE);
+      const tileHalf = RANCH_GRID_SIZE * 0.22;
+      const out: Array<{ gx: number; gz: number; wx: number; wz: number }> = [];
+      const seen = new Set<string>();
+      for (let gx = gx0; gx <= gx1; gx++) {
+        for (let gz = gz0; gz <= gz1; gz++) {
+          const wx = gx * RANCH_GRID_SIZE;
+          const wz = gz * RANCH_GRID_SIZE;
+          const dx = wx - cx;
+          const dz = wz - cz;
+          const lx = dx * cosR - dz * sinR;
+          const lz = dx * sinR + dz * cosR;
+          const hits = spec.rects.some(r =>
+            lx >= r.minX - tileHalf && lx <= r.maxX + tileHalf &&
+            lz >= r.minZ - tileHalf && lz <= r.maxZ + tileHalf
+          );
+          if (hits) {
+            const k = `${gx},${gz}`;
+            if (!seen.has(k)) {
+              seen.add(k);
+              out.push({ gx, gz, wx, wz });
+            }
+          }
+        }
+      }
+      if (out.length === 0) {
+        const c = worldToGrid(cx, cz, curGridRadius);
+        const cw = gridToWorld(c.gx, c.gz);
+        out.push({ gx: c.gx, gz: c.gz, wx: cw.x, wz: cw.z });
+      }
+      return out;
+    };
+
+    const evaluatePlacement = (targetIdOrTool: string, cx: number, cz: number, rot: number): {
+      valid: boolean;
+      reason: string | null;
+      tiles: Array<{ gx: number; gz: number; wx: number; wz: number; free: boolean }>;
+      maxZLocal: number;
+    } => {
+      const spec = getObjectFootprintSpec(targetIdOrTool);
+      const rawTiles = getFootprintTiles(spec, cx, cz, rot);
+      const maxZLocal = Math.max(...spec.rects.map(r => r.maxZ), 0.7);
+      const treeCoords: Array<[number, number]> = [[-14.5, -9], [10.5, -9.2], [11.5, 6.5], [-14.2, 8.5], [4.5, 11.2]];
+      const houseTileSet = new Set((layoutDocRef.current?.houseTiles || []).map(h => h.key));
+      const cropExtras = (layoutDocRef.current?.structures || []).filter(s => s.kind === 'horta_tile' && typeof s.slotIndex === 'number');
+      const existingSelf = selectableStructGroups.find(s => s.id === targetIdOrTool);
+      const rotDiffSelf = existingSelf ? Math.abs((((rot - (existingSelf.group.rotation.y || 0) + Math.PI * 3) % (Math.PI * 2)) - Math.PI)) : 99;
+      const isKeepingSameSpot = Boolean(
+        existingSelf &&
+        Math.hypot(cx - existingSelf.group.position.x, cz - existingSelf.group.position.z) < 0.85 &&
+        rotDiffSelf < 0.05
+      );
+      const penGateClearanceRects: FootprintRect[] = [{ minX: -half - 0.35, maxX: -half + 0.52, minZ: -0.9, maxZ: 0.9 }];
+
+      const getObb = (ocx: number, ocz: number, orot: number, r: FootprintRect) => {
+        const cosR = Math.cos(orot);
+        const sinR = Math.sin(orot);
+        const lcx = (r.minX + r.maxX) * 0.5;
+        const lcz = (r.minZ + r.maxZ) * 0.5;
+        return {
+          cx: ocx + lcx * cosR + lcz * sinR,
+          cz: ocz - lcx * sinR + lcz * cosR,
+          uxX: cosR,
+          uxZ: -sinR,
+          uzX: sinR,
+          uzZ: cosR,
+          hx: Math.max(0.01, (r.maxX - r.minX) * 0.5),
+          hz: Math.max(0.01, (r.maxZ - r.minZ) * 0.5),
+        };
+      };
+
+      const obbsOverlap = (a: ReturnType<typeof getObb>, b: ReturnType<typeof getObb>, pad = 0): boolean => {
+        const dx = b.cx - a.cx;
+        const dz = b.cz - a.cz;
+        const axes: Array<[number, number]> = [
+          [a.uxX, a.uxZ],
+          [a.uzX, a.uzZ],
+          [b.uxX, b.uxZ],
+          [b.uzX, b.uzZ],
+        ];
+        for (const [ax, az] of axes) {
+          const dist = Math.abs(dx * ax + dz * az);
+          const ra = a.hx * Math.abs(a.uxX * ax + a.uxZ * az) + a.hz * Math.abs(a.uzX * ax + a.uzZ * az);
+          const rb = b.hx * Math.abs(b.uxX * ax + b.uxZ * az) + b.hz * Math.abs(b.uzX * ax + b.uzZ * az);
+          if (dist >= ra + rb + pad) return false;
+        }
+        return true;
+      };
+
+      const myObbs = spec.rects.map(r => getObb(cx, cz, rot, r));
+      const padHalf = RANCH_GRID_SIZE * 0.49;
+
+      type BlockerEntry = { obb: ReturnType<typeof getObb>; reason: string; pad?: number; skipFenceKey?: string };
+      const blockers: BlockerEntry[] = [];
+
+      if (!isKeepingSameSpot) {
+        for (const other of selectableStructGroups) {
+          if (other.id === targetIdOrTool) continue;
+          const oSpec = getObjectFootprintSpec(other.id);
+          const ox = other.group.position.x;
+          const oz = other.group.position.z;
+          const orot = other.group.rotation.y || 0;
+          const skipFKey = (spec.isWallTile && other.id.startsWith('fence_')) ? other.id.slice('fence_'.length) : undefined;
+          for (const orRect of oSpec.rects) {
+            blockers.push({ obb: getObb(ox, oz, orot, orRect), reason: `🚫 Não é possível cruzar com "${other.label}"!`, pad: 0.01, skipFenceKey: skipFKey });
+          }
+          if (other.id === 'primary_pen' && targetIdOrTool !== 'primary_pen') {
+            blockers.push({ obb: getObb(ox, oz, orot, penGateClearanceRects[0]), reason: '🚪 Espaço reservado para abertura da porteira!', pad: 0.01 });
+          }
+        }
+        if (!spec.isHouseTile && houseTileSet.size > 0) {
+          for (const hk of houseTileSet) {
+            const [hgx, hgz] = hk.split(',').map(Number);
+            const hw = gridToWorld(hgx, hgz);
+            blockers.push({ obb: getObb(hw.x, hw.z, 0, { minX: -0.74, maxX: 0.74, minZ: -0.74, maxZ: 0.74 }), reason: '🚫 Há uma construção modular ocupando esta célula!' });
+          }
+        }
+        for (const cr of cropExtras) {
+          if (cr.id === targetIdOrTool) continue;
+          blockers.push({ obb: getObb(cr.x, cr.z, 0, { minX: -0.74, maxX: 0.74, minZ: -0.74, maxZ: 0.74 }), reason: '🌱 Há um canteiro de plantio ocupando este espaço!' });
+        }
+        for (const [tx, tz] of treeCoords) {
+          blockers.push({ obb: getObb(tx, tz, 0, { minX: -0.92, maxX: 0.92, minZ: -0.92, maxZ: 0.92 }), reason: '🌳 Há uma árvore ocupando este local!' });
+        }
+        if ((stagingItemsRef.current || []).length > 0) {
+          const padLen = Math.max(2.6, Math.min(9.5, (stagingItemsRef.current || []).length * 0.95 + 0.8));
+          const padCx = borderBasePos.x + Math.min(4.2, (stagingItemsRef.current || []).length * 0.42);
+          blockers.push({ obb: getObb(padCx, borderBasePos.z, 0, { minX: -padLen / 2, maxX: padLen / 2, minZ: -0.68, maxZ: 0.68 }), reason: '📦 A borda de entregas está ocupada aqui!' });
+        }
+        if (hasPen && !spec.allowInsidePenFloor && targetIdOrTool !== 'primary_pen') {
+          blockers.push({ obb: getObb(penOv.x, penOv.z, penRot, { minX: -half + 0.08, maxX: half - 0.08, minZ: -half + 0.08, maxZ: half - 0.08 }), reason: '🐾 Esta estrutura não pode ficar dentro do cercado dos animais!' });
+        }
+        for (const pg of petGroups) {
+          if (pg.dead) continue;
+          blockers.push({ obb: getObb(pg.g.position.x, pg.g.position.z, 0, { minX: -0.45, maxX: 0.45, minZ: -0.45, maxZ: 0.45 }), reason: `🐾 "${pg.name}" está ocupando esta posição! Clique em "Afastar Bichos" antes.` });
+        }
+        if (farmerActor && farmerActor.houseState === 'outside') {
+          blockers.push({ obb: getObb(farmerActor.g.position.x, farmerActor.g.position.z, 0, { minX: -0.45, maxX: 0.45, minZ: -0.45, maxZ: 0.45 }), reason: '🧑‍🌾 Seu avatar está parado neste espaço!' });
+        }
+        if (caretakerActor && caretakerActor.wasOnDuty && caretakerActor.g.visible) {
+          blockers.push({ obb: getObb(caretakerActor.g.position.x, caretakerActor.g.position.z, 0, { minX: -0.45, maxX: 0.45, minZ: -0.45, maxZ: 0.45 }), reason: '👷 O(a) cuidador(a) está ocupando este espaço!' });
+        }
+      }
+
+      // Verifica exatamente via SAT se o retângulo completo do objeto colide com algum bloqueador (zero ponto cego!)
+      let globalReason: string | null = null;
+      const activeColliders: BlockerEntry[] = [];
+      if (!isKeepingSameSpot) {
+        const landObb = getObb(0, 0, 0, { minX: -ownedHalfMeters, maxX: ownedHalfMeters, minZ: -ownedHalfMeters, maxZ: ownedHalfMeters });
+        void landObb;
+        for (const mo of myObbs) {
+          const extentX = mo.hx * Math.abs(mo.uxX) + mo.hz * Math.abs(mo.uzX);
+          const extentZ = mo.hx * Math.abs(mo.uxZ) + mo.hz * Math.abs(mo.uzZ);
+          if (Math.abs(mo.cx) + extentX > ownedHalfMeters - 0.02 || Math.abs(mo.cz) + extentZ > ownedHalfMeters - 0.02) {
+            if (!globalReason) globalReason = '📏 Fora dos limites do seu terreno!';
+          }
+          for (const bl of blockers) {
+            if (obbsOverlap(mo, bl.obb, bl.pad || 0)) {
+              activeColliders.push(bl);
+              if (!globalReason) globalReason = bl.reason;
+            }
+          }
+        }
+      }
+
+      let firstReason: string | null = globalReason;
+      const evaluated = rawTiles.map(tile => {
+        if (isKeepingSameSpot) return { ...tile, free: true };
+        let free = true;
+        if (Math.abs(tile.gx) > curGridRadius || Math.abs(tile.gz) > curGridRadius) {
+          free = false;
+          if (!firstReason) firstReason = '📏 Fora dos limites do seu terreno!';
+        }
+        if (free && activeColliders.length > 0) {
+          // Recorta cada célula à parte realmente ocupada pelo objeto (sem sangrar conflito de borda para células vizinhas vazias!)
+          const tileClips = myObbs
+            .map(mo => {
+              const ex = mo.hx * Math.abs(mo.uxX) + mo.hz * Math.abs(mo.uzX);
+              const ez = mo.hx * Math.abs(mo.uxZ) + mo.hz * Math.abs(mo.uzZ);
+              const ix0 = Math.max(tile.wx - padHalf, mo.cx - ex);
+              const ix1 = Math.min(tile.wx + padHalf, mo.cx + ex);
+              const iz0 = Math.max(tile.wz - padHalf, mo.cz - ez);
+              const iz1 = Math.min(tile.wz + padHalf, mo.cz + ez);
+              if (ix1 <= ix0 || iz1 <= iz0) return null;
+              return getObb((ix0 + ix1) * 0.5, (iz0 + iz1) * 0.5, 0, {
+                minX: -(ix1 - ix0) * 0.5,
+                maxX: (ix1 - ix0) * 0.5,
+                minZ: -(iz1 - iz0) * 0.5,
+                maxZ: (iz1 - iz0) * 0.5,
+              });
+            })
+            .filter((x): x is ReturnType<typeof getObb> => Boolean(x));
+          const testObbs = tileClips.length > 0
+            ? tileClips
+            : [getObb(tile.wx, tile.wz, 0, { minX: -padHalf, maxX: padHalf, minZ: -padHalf, maxZ: padHalf })];
+          for (const ac of activeColliders) {
+            if (ac.skipFenceKey && ac.skipFenceKey === `${tile.gx},${tile.gz}`) continue;
+            if (testObbs.some(to => obbsOverlap(to, ac.obb, 0.01))) {
+              free = false;
+              if (!firstReason) firstReason = ac.reason;
+              break;
+            }
+          }
+        }
+        return { ...tile, free };
+      });
+
+      // Garante que, se o SAT global detectou colisão, pelo menos a célula mais próxima do conflito apareça vermelha
+      if (!isKeepingSameSpot && globalReason && evaluated.every(t => t.free) && evaluated.length > 0 && activeColliders.length > 0) {
+        let bestIdx = 0;
+        let bestD = Infinity;
+        const ac0 = activeColliders[0];
+        evaluated.forEach((t, idx) => {
+          const d = Math.hypot(t.wx - ac0.obb.cx, t.wz - ac0.obb.cz);
+          if (d < bestD) { bestD = d; bestIdx = idx; }
+        });
+        evaluated[bestIdx] = { ...evaluated[bestIdx], free: false };
+      }
+
+      return {
+        valid: isKeepingSameSpot || (!globalReason && evaluated.every(t => t.free)),
+        reason: firstReason,
+        tiles: evaluated,
+        maxZLocal,
+      };
+    };
+
+    const previewTilePool: THREE.Mesh[] = [];
+    const ensureTileMesh = (idx: number): THREE.Mesh => {
+      if (previewTilePool[idx]) return previewTilePool[idx];
+      const mat = new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(RANCH_GRID_SIZE * 0.91, RANCH_GRID_SIZE * 0.91), mat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = 0.068;
+      const wire = new THREE.LineLoop(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(-RANCH_GRID_SIZE * 0.455, -RANCH_GRID_SIZE * 0.455, 0.004),
+          new THREE.Vector3(RANCH_GRID_SIZE * 0.455, -RANCH_GRID_SIZE * 0.455, 0.004),
+          new THREE.Vector3(RANCH_GRID_SIZE * 0.455, RANCH_GRID_SIZE * 0.455, 0.004),
+          new THREE.Vector3(-RANCH_GRID_SIZE * 0.455, RANCH_GRID_SIZE * 0.455, 0.004),
+        ]),
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 })
+      );
+      m.add(wire);
+      previewTilesGroup.add(m);
+      previewTilePool[idx] = m;
+      return m;
+    };
+
+    let activeGhostKey: string | null = null;
+    let lastRotInitKey: string | null = null;
+    let activeGhostRot = 0;
+    let activeGhostMats: THREE.MeshStandardMaterial[] = [];
+    let lastPreviewCursor: { x: number; z: number } | null = null;
+    let lastRotatePreviewSync = rotatePreviewNonceRef.current;
+
+    const clearGhostVisual = () => {
+      while (previewGhostHolder.children.length > 0) {
+        previewGhostHolder.remove(previewGhostHolder.children[0]);
+      }
+      activeGhostMats = [];
+      activeGhostKey = null;
+      previewTilesGroup.visible = false;
+      previewDirArrow.visible = false;
+      previewRoot.visible = false;
+    };
+
+    const makeGhostMaterial = (origMat: any, isSubtleFloor = false): THREE.MeshStandardMaterial => {
+      const m = new THREE.MeshStandardMaterial({
+        color: origMat?.color ? origMat.color.clone() : new THREE.Color(0x94a3b8),
+        map: origMat?.map || null,
+        transparent: true,
+        opacity: isSubtleFloor ? 0.16 : 0.56,
+        depthWrite: false,
+        roughness: 0.75,
+        emissive: new THREE.Color(0x16a34a),
+        emissiveIntensity: isSubtleFloor ? 0.12 : 0.45,
+      });
+      activeGhostMats.push(m);
+      return m;
+    };
+
+    const setupGhostForTarget = (targetKey: string | null) => {
+      if (targetKey === activeGhostKey) return;
+      clearGhostVisual();
+      if (!targetKey) { lastRotInitKey = null; return; }
+      activeGhostKey = targetKey;
+
+      const existing = selectableStructGroups.find(s => s.id === targetKey);
+      if (existing) {
+        if (lastRotInitKey !== targetKey) {
+          activeGhostRot = existing.group.rotation.y || 0;
+          lastRotInitKey = targetKey;
+        }
+        const clone = existing.group.clone(true);
+        clone.position.set(0, 0, 0);
+        clone.rotation.set(0, 0, 0);
+        clone.traverse((obj: any) => {
+          if (obj.isLight || obj.isSprite) {
+            obj.visible = false;
+            return;
+          }
+          if (obj.isMesh) {
+            if (obj.material && (obj.material as any).opacity === 0 && obj.userData?.ignoreStructureSelect !== true) {
+              obj.visible = false;
+              return;
+            }
+            const subtle = Boolean(obj.userData?.ignoreStructureSelect);
+            if (Array.isArray(obj.material)) {
+              obj.material = obj.material.map((mm: any) => makeGhostMaterial(mm, subtle));
+            } else {
+              obj.material = makeGhostMaterial(obj.material, subtle);
+            }
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+          }
+        });
+        if (targetKey === 'primary_horta') {
+          const cnt = Math.max(4, Math.min(12, hortaSlotsCount || 4));
+          for (let i = 0; i < cnt; i++) {
+            const col = i % 3;
+            const row = Math.floor(i / 3);
+            const plot = new THREE.Mesh(
+              new THREE.BoxGeometry(1.52, 0.08, 1.52),
+              makeGhostMaterial(new THREE.MeshStandardMaterial({ color: 0x6f4726 }), false)
+            );
+            plot.position.set(-1.9 + col * 1.9, 0.04, -2.0 + row * 2.05);
+            clone.add(plot);
+          }
+        }
+        previewGhostHolder.add(clone);
+      } else {
+        if (lastRotInitKey !== targetKey) {
+          activeGhostRot = 0;
+          lastRotInitKey = targetKey;
+        }
+        let toolGrp: THREE.Group | null = null;
+        if (targetKey === 'place_food_trough') {
+          toolGrp = buildFoodTroughMesh(structureLevels?.food || 1, { woodTex, hayTex, stoneTex }).group;
+        } else if (targetKey === 'place_water_trough') {
+          toolGrp = buildWaterTroughMesh(structureLevels?.water || 1, waterLevelRef.current, { stoneTex, woodTex }).group;
+        } else if (targetKey === 'place_bath_station') {
+          toolGrp = buildBathStationMesh(structureLevels?.bath || 1, { stoneTex, woodTex });
+        } else if (targetKey === 'place_breeding_nest') {
+          toolGrp = buildBreedingNestMesh(structureLevels?.breeding || 1, { hayTex, woodTex });
+        } else if (targetKey === 'place_hay') {
+          toolGrp = new THREE.Group();
+          const hm = new THREE.MeshStandardMaterial({ map: hayTex, color: 0xf0cc4b });
+          const bed = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.4, 0.1, 12), hm);
+          bed.position.y = 0.05;
+          toolGrp.add(bed);
+        } else if (targetKey === 'draw_fence' || targetKey === 'draw_gate') {
+          toolGrp = new THREE.Group();
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.1, 0.24), new THREE.MeshStandardMaterial({ color: targetKey === 'draw_gate' ? 0xd97706 : 0x8b5a2b }));
+          post.position.y = 0.55;
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(RANCH_GRID_SIZE * 0.94, 0.12, 0.12), new THREE.MeshStandardMaterial({ color: 0xa06b38 }));
+          rail.position.y = 0.72;
+          toolGrp.add(post, rail);
+        } else if (targetKey === 'draw_crop_tile') {
+          toolGrp = new THREE.Group();
+          const soil = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.1, 1.48), new THREE.MeshStandardMaterial({ color: 0x6f4726 }));
+          soil.position.y = 0.05;
+          toolGrp.add(soil);
+        } else if (targetKey.startsWith('house_')) {
+          toolGrp = new THREE.Group();
+          const h = targetKey.includes('wall') || targetKey.includes('door') ? 1.3 : 0.22;
+          const box = new THREE.Mesh(new THREE.BoxGeometry(1.45, h, 1.45), new THREE.MeshStandardMaterial({ color: 0x94a3b8 }));
+          box.position.y = h / 2;
+          toolGrp.add(box);
+        }
+        if (toolGrp) {
+          toolGrp.traverse((obj: any) => {
+            if (obj.isMesh) {
+              obj.material = makeGhostMaterial(obj.material, false);
+              obj.castShadow = false;
+              obj.receiveShadow = false;
+            }
+          });
+          previewGhostHolder.add(toolGrp);
+        }
+      }
+      previewRoot.visible = true;
+      previewTilesGroup.visible = true;
+      previewDirArrow.visible = true;
+    };
+
+    const renderGhostAt = (targetKey: string, wx: number, wz: number, rot: number) => {
+      setupGhostForTarget(targetKey);
+      lastPreviewCursor = { x: wx, z: wz };
+      const res = evaluatePlacement(targetKey, wx, wz, rot);
+      previewRoot.visible = true;
+      previewTilesGroup.visible = true;
+      previewGhostHolder.position.set(wx, 0, wz);
+      previewGhostHolder.rotation.y = rot;
+
+      res.tiles.forEach((tile, idx) => {
+        const tm = ensureTileMesh(idx);
+        tm.position.set(tile.wx, 0.068, tile.wz);
+        const mat = tm.material as THREE.MeshBasicMaterial;
+        mat.color.setHex(tile.free ? 0x22c55e : 0xef4444);
+        mat.opacity = tile.free ? 0.56 : 0.72;
+        tm.visible = true;
+      });
+      for (let i = res.tiles.length; i < previewTilePool.length; i++) {
+        previewTilePool[i].visible = false;
+      }
+
+      const cosR = Math.cos(rot);
+      const sinR = Math.sin(rot);
+      const arrDist = res.maxZLocal + 0.52;
+      previewDirArrow.position.set(wx + arrDist * sinR, 0.1, wz + arrDist * cosR);
+      previewDirArrow.rotation.set(Math.PI / 2, rot, 0);
+      (previewDirArrow.material as THREE.MeshBasicMaterial).color.setHex(res.valid ? 0x4ade80 : 0xf87171);
+      previewDirArrow.visible = true;
+
+      for (const gm of activeGhostMats) {
+        if (res.valid) {
+          gm.emissive.setHex(0x16a34a);
+          gm.emissiveIntensity = 0.42;
+        } else {
+          gm.emissive.setHex(0xef4444);
+          gm.emissiveIntensity = 0.68;
+        }
+      }
+      buildCursor.visible = false;
+      return res;
+    };
 
     // Marcador visual 3D (contorno + anel pulsante + realce de cor) quando uma estrutura está selecionada ou sob o cursor no Modo Construção
     const selectOutlineRing = new THREE.Mesh(
@@ -2797,6 +4096,29 @@ export default function Ranch3D({
     const isDraggableBuildTool = (tl: BuildToolKind) =>
       tl !== 'select_move' && !tl.startsWith('place_');
 
+    const usesSubGrid = (idOrTool: string) =>
+      !idOrTool.startsWith('fence_') &&
+      idOrTool !== 'draw_fence' &&
+      idOrTool !== 'draw_gate' &&
+      idOrTool !== 'draw_crop_tile' &&
+      !idOrTool.startsWith('house_') &&
+      idOrTool !== 'erase_tile' &&
+      idOrTool !== 'select_move';
+
+    const snapTargetCell = (wx: number, wz: number, idOrTool: string) => {
+      if (!usesSubGrid(idOrTool)) {
+        const cell = worldToGrid(wx, wz, curGridRadius);
+        const cw = gridToWorld(cell.gx, cell.gz);
+        return { gx: cell.gx, gz: cell.gz, key: cell.key, worldX: cw.x, worldZ: cw.z };
+      }
+      const step = RANCH_GRID_SIZE * 0.5;
+      const maxW = curGridRadius * RANCH_GRID_SIZE;
+      const sx = Number(Math.max(-maxW, Math.min(maxW, Math.round(wx / step) * step)).toFixed(2));
+      const sz = Number(Math.max(-maxW, Math.min(maxW, Math.round(wz / step) * step)).toFixed(2));
+      const c = worldToGrid(sx, sz, curGridRadius);
+      return { gx: c.gx, gz: c.gz, key: c.key, worldX: sx, worldZ: sz };
+    };
+
     const pickSelectableStructure = (): { id: string; label: string; group: THREE.Object3D } | null => {
       // Prioriza construções internas / específicas antes do cercado principal para evitar que o chão do cercado capture o clique
       const ordered = [
@@ -2848,7 +4170,9 @@ export default function Ranch3D({
     };
 
     let hoveredStructId: string | null = null;
-    let draggingMoveStruct: { id: string; label: string; group: THREE.Object3D; origX: number; origZ: number; lastCell: { gx: number; gz: number; key: string; worldX: number; worldZ: number } | null } | null = null;
+    let normalHoverStructId: string | null = null;
+    let commitLockUntilMs = 0;
+    let draggingMoveStruct: { id: string; label: string; group: THREE.Object3D; origX: number; origZ: number; wasAlreadySelected?: boolean; lastCell: { gx: number; gz: number; key: string; worldX: number; worldZ: number } | null } | null = null;
 
     const onDown = (e: MouseEvent) => {
       downAt = Date.now();
@@ -2856,16 +4180,38 @@ export default function Ranch3D({
       lastX = e.clientX;
       lastY = e.clientY;
       // No Modo Construtor: botão esquerdo (0) NUNCA gira câmera — é reservado para selecionar/arrastar/desenhar no grid!
-      // Botão direito (2) ou botão do meio (1) controlam a câmera.
+      // Botão direito (2) ou botão do meio (1) controlam a câmera (clique rápido direito cancela movimento ativo).
       if (buildModeRef.current && !visitorModeRef.current) {
         if (e.button === 0) {
           dragging = false;
           dragMode = 'none';
+          if (Date.now() < commitLockUntilMs) return;
           const tl = buildToolRef.current;
           const rect = renderer.domElement.getBoundingClientRect();
           ndc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
           ndc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
           raycaster.setFromCamera(ndc, camera);
+
+          if (movingStructRef.current) {
+            const activeId = movingStructRef.current;
+            const picked = pickSelectableStructure();
+            if (picked && picked.id === activeId) {
+              draggingMoveStruct = {
+                id: picked.id,
+                label: picked.label,
+                group: picked.group,
+                origX: picked.group.position.x,
+                origZ: picked.group.position.z,
+                wasAlreadySelected: true,
+                lastCell: null,
+              };
+              setupGhostForTarget(picked.id);
+              renderer.domElement.style.cursor = 'grabbing';
+              return;
+            }
+            // Se já há uma peça selecionada e o usuário clicou no destino, aguarda o onUp (evitando disparo duplo onDown+onUp!)
+            return;
+          }
 
           if (tl === 'select_move') {
             const picked = pickSelectableStructure();
@@ -2885,6 +4231,8 @@ export default function Ranch3D({
               };
               hoveredStructId = picked.id;
               renderer.domElement.style.cursor = 'grabbing';
+              setupGhostForTarget(picked.id);
+              renderGhostAt(picked.id, picked.group.position.x, picked.group.position.z, picked.group.rotation.y || 0);
               onSelectStructureMoveRef.current?.(picked.id, picked.label);
               return;
             }
@@ -2896,6 +4244,14 @@ export default function Ranch3D({
             if (gHits.length > 0) {
               const cell = worldToGrid(gHits[0].point.x, gHits[0].point.z, curGridRadius);
               const cw = gridToWorld(cell.gx, cell.gz);
+              if (tl !== 'erase_tile') {
+                const res = renderGhostAt(tl, cw.x, cw.z, 0);
+                if (!res.valid) {
+                  paintingGrid = false;
+                  onBlockedEditRef.current?.(res.reason || '🚫 Não é possível construir aqui!');
+                  return;
+                }
+              }
               lastPaintedKey = cell.key;
               onGridCellClickRef.current({ gx: cell.gx, gz: cell.gz, key: cell.key, worldX: cw.x, worldZ: cw.z });
             }
@@ -2919,45 +4275,68 @@ export default function Ranch3D({
         raycaster.setFromCamera(ndc, camera);
         const gHit = raycaster.intersectObject(gridPlaneHit, false);
 
-        if (draggingMoveStruct && gHit.length > 0) {
-          const cell = worldToGrid(gHit[0].point.x, gHit[0].point.z, curGridRadius);
-          const cw = gridToWorld(cell.gx, cell.gz);
-          if (Math.abs(cw.x - draggingMoveStruct.origX) > 0.25 || Math.abs(cw.z - draggingMoveStruct.origZ) > 0.25) {
-            dragMoved = true;
+        const activeMoveId = draggingMoveStruct?.id || movingStructRef.current;
+        if (activeMoveId && gHit.length > 0) {
+          const snapped = snapTargetCell(gHit[0].point.x, gHit[0].point.z, activeMoveId);
+          if (draggingMoveStruct) {
+            if (Math.abs(snapped.worldX - draggingMoveStruct.origX) > 0.25 || Math.abs(snapped.worldZ - draggingMoveStruct.origZ) > 0.25) {
+              dragMoved = true;
+            }
+            draggingMoveStruct.lastCell = snapped;
           }
-          draggingMoveStruct.group.position.set(cw.x, 0, cw.z);
-          draggingMoveStruct.lastCell = { gx: cell.gx, gz: cell.gz, key: cell.key, worldX: cw.x, worldZ: cw.z };
-          buildCursor.position.set(cw.x, 0.05, cw.z);
-          buildCursor.visible = true;
-          (buildCursor.material as THREE.MeshBasicMaterial).color.setHex(0x22c55e);
+          const res = renderGhostAt(activeMoveId, snapped.worldX, snapped.worldZ, activeGhostRot);
+          renderer.domElement.style.cursor = res.valid ? 'grabbing' : 'not-allowed';
         } else {
-          // Quando apontando para um objeto no Modo Mover ou Remover, destaca o OBJETO e esconde o quadrado da grid embaixo dele!
           const tl = buildToolRef.current;
           const hoverPicked = (!movingStructRef.current && (tl === 'select_move' || tl === 'erase_tile'))
             ? pickSelectableStructure()
             : null;
           if (hoverPicked) {
             hoveredStructId = hoverPicked.id;
+            clearGhostVisual();
             buildCursor.visible = false;
             renderer.domElement.style.cursor = tl === 'select_move' ? 'grab' : 'pointer';
           } else {
             hoveredStructId = null;
             renderer.domElement.style.cursor = 'default';
             if (gHit.length > 0) {
-              const cell = worldToGrid(gHit[0].point.x, gHit[0].point.z, curGridRadius);
-              const cw = gridToWorld(cell.gx, cell.gz);
-              buildCursor.position.set(cw.x, 0.05, cw.z);
-              buildCursor.visible = true;
-              (buildCursor.material as THREE.MeshBasicMaterial).color.setHex(movingStructRef.current ? 0x22c55e : 0x38bdf8);
-              if (paintingGrid && !movingStructRef.current && cell.key !== lastPaintedKey && onGridCellClickRef.current) {
-                lastPaintedKey = cell.key;
-                onGridCellClickRef.current({ gx: cell.gx, gz: cell.gz, key: cell.key, worldX: cw.x, worldZ: cw.z });
+              const snapped = snapTargetCell(gHit[0].point.x, gHit[0].point.z, tl);
+              if (tl !== 'select_move' && tl !== 'erase_tile') {
+                const res = renderGhostAt(tl, snapped.worldX, snapped.worldZ, activeGhostRot);
+                renderer.domElement.style.cursor = res.valid ? 'crosshair' : 'not-allowed';
+                if (paintingGrid && res.valid && snapped.key !== lastPaintedKey && onGridCellClickRef.current) {
+                  lastPaintedKey = snapped.key;
+                  onGridCellClickRef.current({ ...snapped, rotation: activeGhostRot });
+                }
+              } else {
+                clearGhostVisual();
+                buildCursor.position.set(snapped.worldX, 0.05, snapped.worldZ);
+                buildCursor.visible = true;
+                (buildCursor.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
+                if (paintingGrid && snapped.key !== lastPaintedKey && onGridCellClickRef.current) {
+                  lastPaintedKey = snapped.key;
+                  onGridCellClickRef.current(snapped);
+                }
               }
             }
           }
         }
       } else {
         hoveredStructId = null;
+        clearGhostVisual();
+        if (!visitorModeRef.current && !dragging) {
+          const rect = renderer.domElement.getBoundingClientRect();
+          ndc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+          ndc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+          raycaster.setFromCamera(ndc, camera);
+          const hp = pickSelectableStructure();
+          normalHoverStructId = hp ? hp.id : null;
+          const hoverHumanOrPet =
+            (farmerActor && farmerActor.houseState === 'outside' && raycaster.intersectObject(farmerActor.g, true).length > 0) ||
+            (caretakerActor && caretakerActor.wasOnDuty && caretakerActor.g.visible && raycaster.intersectObject(caretakerActor.g, true).length > 0) ||
+            raycaster.intersectObjects(petGroups.map(pg => pg.g), true).length > 0;
+          renderer.domElement.style.cursor = (hp || hoverHumanOrPet) ? 'pointer' : 'default';
+        }
       }
       if (!dragging) return;
       const dx = e.clientX - lastX;
@@ -2987,14 +4366,58 @@ export default function Ranch3D({
       dragMode = 'none';
       renderer.domElement.style.cursor = hoveredStructId ? 'grab' : 'default';
 
+      if (e.button === 2 && !dragMoved && buildModeRef.current && movingStructRef.current) {
+        draggingMoveStruct = null;
+        lastRotInitKey = null;
+        clearGhostVisual();
+        onCancelMoveRef.current?.();
+        return;
+      }
+
+      if (Date.now() < commitLockUntilMs) return;
+
       if (draggingMoveStruct && e.button === 0) {
         const dm = draggingMoveStruct;
         draggingMoveStruct = null;
         if (dragMoved && dm.lastCell && onGridCellClickRef.current) {
-          onGridCellClickRef.current(dm.lastCell);
+          const rotToCommit = activeGhostRot;
+          const res = renderGhostAt(dm.id, dm.lastCell.worldX, dm.lastCell.worldZ, rotToCommit);
+          if (!res.valid) {
+            onBlockedEditRef.current?.(res.reason || '🚫 Não é possível sobrepor outro objeto, animal ou avatar!');
+            return;
+          }
+          commitLockUntilMs = Date.now() + 300;
+          lastRotInitKey = null;
+          onGridCellClickRef.current({ ...dm.lastCell, rotation: rotToCommit });
+          clearGhostVisual();
           return;
         }
-        // Clique simples (sem arrasto): mantém selecionado para girar ou clicar no destino!
+        // Se clicou novamente sobre a própria peça já selecionada (sem arrastar): mantém no mesmo lugar (ou confirma nova rotação no lugar)!
+        if (dm.wasAlreadySelected) {
+          const rotChanged = Math.abs((((activeGhostRot - (dm.group.rotation.y || 0) + Math.PI * 3) % (Math.PI * 2)) - Math.PI)) >= 0.05;
+          if (!rotChanged) {
+            commitLockUntilMs = Date.now() + 250;
+            lastRotInitKey = null;
+            clearGhostVisual();
+            onCancelMoveRef.current?.();
+            return;
+          }
+          if (onGridCellClickRef.current) {
+            const origCell = worldToGrid(dm.origX, dm.origZ, curGridRadius);
+            const rotToCommit = activeGhostRot;
+            const res = renderGhostAt(dm.id, dm.origX, dm.origZ, rotToCommit);
+            if (!res.valid) {
+              onBlockedEditRef.current?.(res.reason || '🚫 Não é possível girar neste local!');
+              return;
+            }
+            commitLockUntilMs = Date.now() + 300;
+            lastRotInitKey = null;
+            onGridCellClickRef.current({ gx: origCell.gx, gz: origCell.gz, key: origCell.key, worldX: dm.origX, worldZ: dm.origZ, rotation: rotToCommit });
+            clearGhostVisual();
+            return;
+          }
+        }
+        // Primeiro clique simples (sem arrasto): mantém selecionado com a sombra acompanhando o mouse!
         return;
       }
 
@@ -3009,11 +4432,31 @@ export default function Ranch3D({
       // Modo Construção / Edição:
       if (buildModeRef.current && !visitorModeRef.current) {
         if (movingStructRef.current) {
+          const activeId = movingStructRef.current;
+          const existingSelf = selectableStructGroups.find(s => s.id === activeId);
           const gHits = raycaster.intersectObject(gridPlaneHit, false);
           if (gHits.length > 0 && onGridCellClickRef.current) {
-            const cell = worldToGrid(gHits[0].point.x, gHits[0].point.z, curGridRadius);
-            const cw = gridToWorld(cell.gx, cell.gz);
-            onGridCellClickRef.current({ gx: cell.gx, gz: cell.gz, key: cell.key, worldX: cw.x, worldZ: cw.z });
+            const snapped = snapTargetCell(gHits[0].point.x, gHits[0].point.z, activeId);
+            const rotToCommit = activeGhostRot;
+            if (existingSelf && Math.hypot(snapped.worldX - existingSelf.group.position.x, snapped.worldZ - existingSelf.group.position.z) < 0.85) {
+              const rotChanged = Math.abs((((rotToCommit - (existingSelf.group.rotation.y || 0) + Math.PI * 3) % (Math.PI * 2)) - Math.PI)) >= 0.05;
+              if (!rotChanged) {
+                commitLockUntilMs = Date.now() + 250;
+                lastRotInitKey = null;
+                clearGhostVisual();
+                onCancelMoveRef.current?.();
+                return;
+              }
+            }
+            const res = renderGhostAt(activeId, snapped.worldX, snapped.worldZ, rotToCommit);
+            if (!res.valid) {
+              onBlockedEditRef.current?.(res.reason || '🚫 Não é possível sobrepor outro objeto, animal ou avatar!');
+              return;
+            }
+            commitLockUntilMs = Date.now() + 300;
+            lastRotInitKey = null;
+            onGridCellClickRef.current({ ...snapped, rotation: rotToCommit });
+            clearGhostVisual();
             return;
           }
         }
@@ -3029,9 +4472,16 @@ export default function Ranch3D({
         }
         const gHits = raycaster.intersectObject(gridPlaneHit, false);
         if (gHits.length > 0 && onGridCellClickRef.current) {
-          const cell = worldToGrid(gHits[0].point.x, gHits[0].point.z, curGridRadius);
-          const cw = gridToWorld(cell.gx, cell.gz);
-          onGridCellClickRef.current({ gx: cell.gx, gz: cell.gz, key: cell.key, worldX: cw.x, worldZ: cw.z });
+          const tl = buildToolRef.current;
+          const snapped = snapTargetCell(gHits[0].point.x, gHits[0].point.z, tl);
+          if (tl !== 'select_move' && tl !== 'erase_tile') {
+            const res = renderGhostAt(tl, snapped.worldX, snapped.worldZ, activeGhostRot);
+            if (!res.valid) {
+              onBlockedEditRef.current?.(res.reason || '🚫 Não é possível construir sobre outro objeto, animal ou avatar!');
+              return;
+            }
+          }
+          onGridCellClickRef.current({ ...snapped, rotation: activeGhostRot });
           return;
         }
       }
@@ -3075,6 +4525,22 @@ export default function Ranch3D({
         }
       }
 
+      // 0b) Clicou no Avatar do Fazendeiro (quando fora de casa) → modal exclusivo do Fazendeiro!
+      if (!visitorModeRef.current && farmerActor && farmerActor.houseState === 'outside') {
+        if (raycaster.intersectObject(farmerActor.g, true).length > 0) {
+          onSelectFarmerRef.current?.();
+          return;
+        }
+      }
+
+      // 0c) Clicou no(a) Cuidador(a) → modal exclusivo do Cuidador!
+      if (!visitorModeRef.current && caretakerActor && caretakerActor.wasOnDuty && caretakerActor.g.visible) {
+        if (raycaster.intersectObject(caretakerActor.g, true).length > 0) {
+          onSelectCaretakerRef.current?.();
+          return;
+        }
+      }
+
       // 1) Clicou num pet?
       const petHits = raycaster.intersectObjects(petGroups.map(pg => pg.g), true);
       if (petHits.length) {
@@ -3088,39 +4554,40 @@ export default function Ranch3D({
         }
       }
 
-      // 2) Clicou num lote da horta?
-      const cropHits = raycaster.intersectObjects(cropTiles.map(ct => ct.g), true);
-      if (cropHits.length) {
-        let o: any = cropHits[0].object;
-        while (o && o.userData?.cropSlotIndex === undefined && o.parent) o = o.parent;
-        const tile = cropTiles.find(ct => ct.g === o || ct.soilMesh === o);
-        if (tile && onCropSlotClickRef.current) {
-          onCropSlotClickRef.current(tile.index);
-          return;
-        }
-      }
-
-      // 3) Clicou na Bomba d'Água ou no Bebedouro?
-      if (pumpGroupObj && raycaster.intersectObject(pumpGroupObj, true).length > 0) {
-        onWaterActionClickRef.current?.('water_pump');
-        return;
-      }
-      if (waterGroupObj && raycaster.intersectObject(waterGroupObj, true).length > 0) {
-        onWaterActionClickRef.current?.('water_trough');
-        return;
-      }
-
-      // 4) Clicou na Porteira do Cercado?
+      // 2) Clicou na Porteira do Cercado? (abre/fecha direto!)
       if (penGateObj && !visitorModeRef.current && raycaster.intersectObject(penGateObj, true).length > 0) {
         onToggleGateClickRef.current?.();
         return;
       }
 
-      // 5) Clicou na casa/porta quando o fazendeiro está dentro dormindo → Bater na porta!
+      // 3) Clicou na casa/porta quando o fazendeiro está dentro dormindo → Bater na porta!
       if (!visitorModeRef.current && farmerActor && farmerActor.houseState === 'inside' && raycaster.intersectObject(barn, true).length > 0) {
         triggerDoorKnock();
         return;
       }
+
+      // 4) Clicou num lote da horta?
+      const cropHits = raycaster.intersectObjects(cropTiles.map(ct => ct.g), true);
+      if (cropHits.length) {
+        let o: any = cropHits[0].object;
+        while (o && o.userData?.cropSlotIndex === undefined && o.parent) o = o.parent;
+        const tile = cropTiles.find(ct => ct.g === o || ct.soilMesh === o);
+        if (tile) {
+          onCropSlotClickRef.current?.(tile.index);
+          onSelectStructureRef.current?.('primary_horta', 'Campo / Horta');
+          return;
+        }
+      }
+
+      // 5) Clicou em qualquer estrutura do Rancho (Cocho, Bebedouro, Bomba, Banho, Maternidade, Palha, Estoque, Composteira, Cercado, Casa, Horta)?
+      const pickedStruct = pickSelectableStructure();
+      if (pickedStruct) {
+        onSelectStructureRef.current?.(pickedStruct.id, pickedStruct.label);
+        return;
+      }
+
+      // 6) Clicou no gramado vazio → fecha modal/foco contextual!
+      onClearFocusRef.current?.();
     };
     type NightDoorStage =
       | 'sleeping'
@@ -3256,12 +4723,58 @@ export default function Ranch3D({
     let caretakerDidCheckOpenGate = false;
     let cropRaidCooldown = 8;
 
+    const caretakerPetBondMap: Record<string, number> = { ...(savedSession?.caretakerPetBond || {}) };
+    const getCaretakerPetFamiliarity = (
+      primaryObj: RanchCaretakerNpc | null | undefined,
+      workingObj: RanchCaretakerNpc | null | undefined,
+      petId: string,
+      nowMs = getRealUtcMs()
+    ): number => {
+      const traits = workingObj?.traits || primaryObj?.traits || [];
+      const base = computeCaretakerBaselineFamiliarity(primaryObj?.contract?.hiredAt, traits, nowMs);
+      const wid = workingObj?.id || primaryObj?.id || 'caretaker';
+      const stored = caretakerPetBondMap[`${wid}:${petId}`] ?? 0;
+      return Math.max(base, Math.min(1, stored));
+    };
+    const bumpCaretakerPetFamiliarity = (workingId: string, petId: string, delta: number, traits: string[] = []) => {
+      const key = `${workingId}:${petId}`;
+      const mult = (traits.includes('carinhoso') || traits.includes('paciente'))
+        ? 1.35
+        : (traits.includes('esquecido') || traits.includes('distraido'))
+          ? 0.72
+          : 1.0;
+      const prev = caretakerPetBondMap[key] ?? 0;
+      caretakerPetBondMap[key] = Math.min(1, Math.max(prev, prev + delta * mult));
+    };
+    const getCaretakerOverallFamiliarity = (
+      primaryObj: RanchCaretakerNpc | null | undefined,
+      workingObj: RanchCaretakerNpc | null | undefined,
+      nowMs = getRealUtcMs()
+    ): number => {
+      const living = petGroups.filter(x => !x.dead && !x.isNeighborStray);
+      if (living.length === 0) {
+        return computeCaretakerBaselineFamiliarity(primaryObj?.contract?.hiredAt, workingObj?.traits || [], nowMs);
+      }
+      let sum = 0;
+      for (const pg of living) sum += getCaretakerPetFamiliarity(primaryObj, workingObj, pg.id, nowMs);
+      return sum / living.length;
+    };
+
     const getLivingRanchPetRefs = () =>
-      petGroups.filter(x => !x.dead && !x.isNeighborStray).map(x => ({ name: x.name, hasCustomName: x.hasCustomName, gender: x.gender }));
+      petGroups.filter(x => !x.dead && !x.isNeighborStray).map(x => ({
+        name: x.name,
+        speciesName: x.speciesName,
+        hasCustomName: x.hasCustomName,
+        gender: x.gender,
+      }));
 
     const chooseNextBehavior = (pg: PetActor, selfIdx: number) => {
       if (pg.isNeighborStray) {
-        pg.playTargetIdx = undefined;
+        const prevPetMode = pg.mode;
+      if (prevPetMode === 'sleep' && hasHay && pg.sleptThisVisit) {
+        hayMessy = true;
+      }
+      pg.playTargetIdx = undefined;
         if (pg.mode === 'graze') {
           pg.mode = 'pause';
           pg.tx = pg.g.position.x;
@@ -3296,6 +4809,10 @@ export default function Ranch3D({
         pg.hunger = pLive.hunger ?? pg.hunger; pg.thirst = pLive.thirst ?? pg.thirst;
         pg.interaction = pLive.interaction ?? pg.interaction; pg.training = pLive.training ?? pg.training;
         pg.energy = pLive.energy ?? pg.energy; pg.hygiene = pLive.hygiene ?? pg.hygiene; pg.bladder = pLive.bladder ?? pg.bladder;
+      }
+      const prevPetMode = pg.mode;
+      if (prevPetMode === 'sleep' && hasHay && pg.sleptThisVisit) {
+        hayMessy = true;
       }
       pg.playTargetIdx = undefined;
       pg.targetCropIdx = undefined;
@@ -3419,7 +4936,7 @@ export default function Ranch3D({
       if (pg.energy < (pg.isElder ? 48 : 35) && hasHay) {
         const sp = sleepSpot(selfIdx);
         pg.mode = 'sleep'; pg.tx = sp.x; pg.tz = sp.z; pg.speed = 1.8 * (pg.paceMult || 1); pg.modeTimer = (pg.isElder ? 8.5 : 6.0) + Math.random() * 2.5;
-        hayMessy = true; return;
+        return;
       }
 
       const thirstChance = pg.isDependentBaby ? 0 : (pg.thirst < 20 ? 1.0 : pg.thirst < 50 ? 0.68 : pg.thirst < 80 ? 0.35 : 0);
@@ -3450,33 +4967,63 @@ export default function Ranch3D({
       }
 
       const r = Math.random();
-      if (r < 0.18 && hasHay) {
+      const severeDistress = !pg.isDependentBaby && !pg.isNeighborStray && (pg.hunger < 12 || pg.thirst < 12 || (pg.angry && pg.interaction < 15));
+      if (severeDistress && !nightRestMode && performance.now() > (pg.tantrumCooldownAt || 0) && selectableStructGroups.length > 0 && r < 0.28) {
+        // Surto estilo RimWorld: animal descontente/furioso investe contra cerca ou estrutura próxima!
+        const candidates = selectableStructGroups.filter(s =>
+          s.id === 'primary_pen' || s.id.startsWith('fence_') || s.id.includes('food') || s.id.includes('water') || s.id.includes('hay') || s.id.includes('bath')
+        );
+        const pool = candidates.length > 0 ? candidates : selectableStructGroups;
+        let bestS = pool[0];
+        let bestD = Infinity;
+        for (const cand of pool) {
+          const d = Math.hypot(cand.group.position.x - pg.g.position.x, cand.group.position.z - pg.g.position.z);
+          if (d < bestD) { bestD = d; bestS = cand; }
+        }
+        pg.mode = 'tantrum';
+        pg.tantrumTargetId = bestS.id;
+        pg.tantrumTargetLabel = bestS.label;
+        pg.tantrumHitsLeft = 2 + Math.floor(Math.random() * 2);
+        pg.tantrumTickAcc = 0;
+        const aimX = bestS.id === 'primary_pen' ? penOv.x - half + 0.55 : bestS.group.position.x;
+        const aimZ = bestS.id === 'primary_pen' ? penOv.z : bestS.group.position.z;
+        pg.tx = aimX;
+        pg.tz = aimZ;
+        pg.speed = 2.85 * (pg.paceMult || 1);
+        pg.modeTimer = 7.5;
+        playPetSound(pg, 'attack', 0.62, 3500);
+        return;
+      }
+      if (r < 0.14 && hasHay) {
         const sp = sleepSpot(selfIdx);
-        pg.mode = 'sleep'; pg.tx = sp.x; pg.tz = sp.z; pg.speed = 1.7; pg.modeTimer = 5.5 + Math.random() * 3.0;
-        hayMessy = true;
-      } else if (r < 0.28 && livingOthers.length > 0 && (pg.angry || livingOthers.some(x => x.o.angry) || Math.random() < 0.3)) {
+        pg.mode = 'sleep'; pg.tx = sp.x; pg.tz = sp.z; pg.speed = 1.55; pg.modeTimer = 6.5 + Math.random() * 3.5;
+      } else if (r < 0.22 && livingOthers.length > 0 && (pg.angry || livingOthers.some(x => x.o.angry))) {
         const rival = livingOthers[Math.floor(Math.random() * livingOthers.length)];
-        pg.mode = 'fight'; pg.playTargetIdx = rival.idx; pg.tx = rival.o.g.position.x; pg.tz = rival.o.g.position.z; pg.speed = 2.5; pg.modeTimer = 4.0;
+        pg.mode = 'fight'; pg.playTargetIdx = rival.idx; pg.tx = rival.o.g.position.x; pg.tz = rival.o.g.position.z; pg.speed = 2.35; pg.modeTimer = 4.0;
         playPetSound(pg, 'attack', 0.58, 4000);
-      } else if (r < 0.48 && livingOthers.length > 0) {
+      } else if (r < 0.36 && livingOthers.length > 0) {
         const mate = livingOthers[Math.floor(Math.random() * livingOthers.length)];
-        pg.mode = 'play'; pg.playTargetIdx = mate.idx; pg.tx = mate.o.g.position.x; pg.tz = mate.o.g.position.z; pg.speed = 2.4; pg.modeTimer = 4.8 + Math.random() * 2.2;
-        if (Math.random() < 0.55) playPetSound(pg, 'grunt', 0.48, 8000);
-      } else if (r < 0.68 && !pg.sad) {
-        const p = placeAt(); pg.mode = 'run'; pg.tx = p.x; pg.tz = p.z; pg.speed = 2.8; pg.modeTimer = 3.2 + Math.random() * 1.8;
-        if (Math.random() < 0.45) playPetSound(pg, 'grunt', 0.45, 9000);
-      } else if (r < 0.72) {
-        pg.mode = 'pause'; pg.tx = pg.g.position.x; pg.tz = pg.g.position.z; pg.speed = 0; pg.modeTimer = 2.0 + Math.random() * 1.5;
-        if (Math.random() < 0.4) playPetSound(pg, pg.sad ? 'hurt' : 'grunt', 0.42, 9500);
+        pg.mode = 'nuzzle_friend'; pg.playTargetIdx = mate.idx; pg.tx = mate.o.g.position.x + 0.85; pg.tz = mate.o.g.position.z + 0.45; pg.speed = 1.45; pg.modeTimer = 5.0 + Math.random() * 2.5;
+        if (Math.random() < 0.5) playPetSound(pg, 'grunt', 0.44, 8000);
+      } else if (r < 0.45 && livingOthers.length > 0 && (pg.energy ?? 100) > 55) {
+        const mate = livingOthers[Math.floor(Math.random() * livingOthers.length)];
+        pg.mode = 'play'; pg.playTargetIdx = mate.idx; pg.tx = mate.o.g.position.x; pg.tz = mate.o.g.position.z; pg.speed = 2.05; pg.modeTimer = 3.8 + Math.random() * 1.6;
+        if (Math.random() < 0.45) playPetSound(pg, 'grunt', 0.46, 8000);
+      } else if (r < 0.68) {
+        const p = placeAt();
+        pg.mode = 'sniff_inspect'; pg.tx = p.x; pg.tz = p.z; pg.speed = 1.25; pg.modeTimer = 4.8 + Math.random() * 2.8;
+        if (Math.random() < 0.35) playPetSound(pg, 'grunt', 0.42, 9500);
+      } else if (r < 0.86) {
+        pg.mode = 'pause'; pg.tx = pg.g.position.x; pg.tz = pg.g.position.z; pg.speed = 0; pg.modeTimer = 4.2 + Math.random() * 3.0;
+        if (Math.random() < 0.35) playPetSound(pg, pg.sad ? 'hurt' : 'grunt', 0.4, 9500);
       } else if (canGrazeOutside) {
         // Pastar acontece SOMENTE no gramado verde (fora do cercado de terra batida, ou no campo aberto se ainda sem cercado)!
         const p = hasPen ? placeOutsidePasture() : placeAt();
-        pg.mode = 'graze'; pg.tx = p.x; pg.tz = p.z; pg.speed = pg.sad ? 1.2 : 1.75; pg.modeTimer = 5.5 + Math.random() * 3.0;
-        if (Math.random() < 0.45) playPetSound(pg, 'grunt', 0.44, 9000);
+        pg.mode = 'graze'; pg.tx = p.x; pg.tz = p.z; pg.speed = pg.sad ? 1.2 : 1.7; pg.modeTimer = 6.0 + Math.random() * 3.2;
+        if (Math.random() < 0.4) playPetSound(pg, 'grunt', 0.44, 9000);
       } else {
         const p = placeAt();
-        pg.mode = 'run'; pg.tx = p.x; pg.tz = p.z; pg.speed = 1.85; pg.modeTimer = 3.2 + Math.random() * 1.8;
-        if (Math.random() < 0.4) playPetSound(pg, 'grunt', 0.42, 9500);
+        pg.mode = 'run'; pg.tx = p.x; pg.tz = p.z; pg.speed = 1.38; pg.modeTimer = 3.4 + Math.random() * 1.8;
       }
     };
 
@@ -3519,12 +5066,79 @@ export default function Ranch3D({
     let lastSleepHours = dayNightRef.current?.isSleepingHours ?? false;
     let lastRoosterCrow = dayNightRef.current?.roosterCrowing ?? false;
 
+    const persistLiveSceneSnapshot = () => {
+      if (!sessionOwnerId || visitorModeRef.current) return;
+      const petsSnap: Record<string, any> = {};
+      for (const pg of petGroups) {
+        if (pg.isNeighborStray) continue;
+        petsSnap[pg.id] = {
+          id: pg.id,
+          x: pg.g.position.x,
+          z: pg.g.position.z,
+          yaw: pg.yaw,
+          mode: (pg.mode === 'care_hold' || pg.mode === 'herd' || pg.mode === 'herd_return' || pg.mode === 'crop_raid') ? 'pause' : pg.mode,
+          modeTimer: pg.modeTimer,
+          tx: pg.tx,
+          tz: pg.tz,
+        };
+      }
+      const prevSnap = getRanchSession(sessionOwnerId);
+      const dayKeyNow = new Date(getRealUtcMs() - 3 * 3600000).toISOString().slice(0, 10);
+      const caretakerSnap = caretakerActor
+        ? {
+            id: caretakerActor.id,
+            dayKey: dayKeyNow,
+            x: caretakerActor.g.position.x,
+            z: caretakerActor.g.position.z,
+            yaw: caretakerActor.yaw,
+            taskKind: caretakerActor.taskKind,
+            taskTimer: caretakerActor.taskTimer,
+            tx: caretakerActor.tx,
+            tz: caretakerActor.tz,
+            targetPetId: caretakerActor.targetPetId,
+            targetSlotIndex: caretakerActor.targetSlotIndex,
+            bathReturnAfter: caretakerActor.bathReturnAfter,
+            heldProp: caretakerActor.heldProp || 'none',
+            speechLine: caretakerActor.speechLine,
+            wasOnDuty: caretakerActor.wasOnDuty,
+            onboardPhase: caretakerActor.onboardPhase,
+            didCheckOpenGate: caretakerDidCheckOpenGate,
+          }
+        : (activeCaretakerRef.current ? prevSnap?.caretaker ?? null : null);
+      saveRanchSession(sessionOwnerId, {
+        pets: petsSnap,
+        farmer: farmerActor ? {
+          x: farmerActor.g.position.x,
+          z: farmerActor.g.position.z,
+          yaw: farmerActor.yaw,
+          mode: (farmerActor.mode === 'care_script' || farmerActor.mode === 'carry_poop_compost' || farmerActor.mode === 'reply_caretaker' || farmerActor.mode === 'house_chill') ? 'stroll' : farmerActor.mode,
+          timer: farmerActor.timer,
+          tx: farmerActor.tx,
+          tz: farmerActor.tz,
+        } : null,
+        caretaker: caretakerSnap,
+        autoSwappedCasual: Boolean(farmerActor?.autoSwappedCasual),
+        caretakerPetBond: caretakerPetBondMap,
+        poops: poopList.map(pp => ({ x: pp.x, z: pp.z })),
+        hayMessy,
+      });
+    };
+    const onUnloadPersist = () => { persistLiveSceneSnapshot(); };
+    window.addEventListener('beforeunload', onUnloadPersist);
+    window.addEventListener('pagehide', onUnloadPersist);
+
+    let lastSessionPersistPerf = performance.now();
     let lastFrameMs = performance.now();
     const loop = () => {
-      const nowFrameMs = performance.now();
-      const dt = Math.max(0.001, Math.min(0.05, (nowFrameMs - lastFrameMs) / 1000));
-      lastFrameMs = nowFrameMs;
-      t += dt;
+      try {
+        const nowFrameMs = performance.now();
+        const dt = Math.max(0.001, Math.min(0.05, (nowFrameMs - lastFrameMs) / 1000));
+        lastFrameMs = nowFrameMs;
+        t += dt;
+      if (nowFrameMs - lastSessionPersistPerf >= 2500) {
+        lastSessionPersistPerf = nowFrameMs;
+        persistLiveSceneSnapshot();
+      }
 
       const realNowMs = getRealUtcMs();
       const hasRoosterLive = petGroups.some(pg => !pg.dead && pg.isRooster);
@@ -3594,14 +5208,14 @@ export default function Ranch3D({
       }
 
       const houseLit = dl < 0.55 && (nightDoorLightsOn || !farmerActor || farmerActor.houseState !== 'inside' || farmerRoutine.lightsOn);
-      barnWindowMat.emissiveIntensity = houseLit ? 1.45 : (dl < 0.55 ? 0.02 : 0.08);
-      barnWindowMat.color.setHex(houseLit || dl >= 0.55 ? 0xfef08a : 0x1e293b);
+      barnWindowMat.emissiveIntensity = (houseLit || farmerActor?.houseState === 'waking_inside') ? 1.45 : (dl < 0.55 ? 0.02 : 0.08);
+      barnWindowMat.color.setHex(houseLit || farmerActor?.houseState === 'waking_inside' || dl >= 0.55 ? 0xfef08a : 0x1e293b);
       lanternLight.intensity = houseLit ? (1 - dl) * 0.95 : 0;
 
       // Balão ZzzzZzz ou Sonho aleatório apenas quando está realmente dormindo em paz
       if (farmerActor?.houseState === 'inside' && nightDoorStage === 'sleeping' && farmerRoutine.showZzzBubble) {
         setBarnBubble(sleepVisualNow.isDreaming && sleepVisualNow.dreamText ? sleepVisualNow.dreamText : '💤 ZzzzZzz');
-      } else if (!farmerActor || farmerActor.houseState !== 'inside') {
+      } else if (!farmerActor || (farmerActor.houseState !== 'inside' && farmerActor.houseState !== 'waking_inside')) {
         setBarnBubble(null);
       }
 
@@ -3611,17 +5225,61 @@ export default function Ranch3D({
       barnDoorPivot.rotation.y = -barnDoorOpenFrac * Math.PI * 0.52;
 
       if (cropRaidCooldown > 0) cropRaidCooldown = Math.max(0, cropRaidCooldown - dt);
+      if (caretakerGateHoldTimer > 0) caretakerGateHoldTimer = Math.max(0, caretakerGateHoldTimer - dt);
 
-      // Animação da Porteira do Cercado: abre quando deixada aberta, em pastoreio supervisionado ou quando alguém está passando pelo vão!
+      // Animação da Porteira do Cercado: só abre quando está BEM perto da porteira (<= 1.05m) E com intenção real de atravessá-la!
       if (penGatePivot) {
-        const someoneNearGate = (x: number, z: number) => Math.abs(x - (-half)) < 1.35 && Math.abs(z) < 1.45;
-        const anyAtGate = Boolean(
-          (farmerActor && someoneNearGate(farmerActor.g.position.x, farmerActor.g.position.z)) ||
-          (caretakerActor && caretakerActor.g.visible && someoneNearGate(caretakerActor.g.position.x, caretakerActor.g.position.z)) ||
-          (selfVisitorActor && someoneNearGate(selfVisitorActor.g.position.x, selfVisitorActor.g.position.z)) ||
-          petGroups.some(pg => !pg.dead && someoneNearGate(pg.g.position.x, pg.g.position.z))
+        const wantsToCrossGate = (curX: number, curZ: number, gx: number, gz: number) => {
+          const curLoc = worldToPenLocal(curX, curZ);
+          if (Math.abs(curLoc.lx - (-half)) > 1.05 || Math.abs(curLoc.lz) > 1.05) return false;
+          // Se já está literalmente atravessando a folha da porteira, mantém aberta até passar
+          if (Math.abs(curLoc.lx - (-half)) < 0.62 && Math.abs(curLoc.lz) < 0.92) return true;
+          const dstLoc = worldToPenLocal(gx, gz);
+          const curIn = Math.abs(curLoc.lx) < half - 0.05 && Math.abs(curLoc.lz) < half - 0.05;
+          const dstIn = Math.abs(dstLoc.lx) < half - 0.05 && Math.abs(dstLoc.lz) < half - 0.05;
+          return curIn !== dstIn;
+        };
+        const petCrossingAuthorized = petGroups.some(pg => {
+          if (pg.dead) return false;
+          const authorized = pg.mode === 'graze' || pg.mode === 'herd' || pg.mode === 'herd_return' || pg.mode === 'care_hold';
+          if (!authorized) return false;
+          return wantsToCrossGate(pg.g.position.x, pg.g.position.z, pg.tx, pg.tz);
+        });
+        const farmerCrossing = Boolean(
+          farmerActor &&
+          farmerActor.houseState === 'outside' &&
+          farmerActor.mode !== 'reply_caretaker' &&
+          farmerActor.mode !== 'observe_watch' &&
+          wantsToCrossGate(farmerActor.g.position.x, farmerActor.g.position.z, farmerActor.tx, farmerActor.tz)
         );
-        const wantPenGateOpen = gateOpenRef.current || caretakerSupervisingGraze || herdActiveRef.current.active || anyAtGate ? 1 : 0;
+        const caretakerCrossing = Boolean(
+          caretakerActor &&
+          caretakerActor.g.visible &&
+          caretakerActor.taskKind !== 'break_active' &&
+          wantsToCrossGate(caretakerActor.g.position.x, caretakerActor.g.position.z, caretakerActor.tx, caretakerActor.tz)
+        );
+        const visitorCrossing = Boolean(
+          selfVisitorActor &&
+          wantsToCrossGate(selfVisitorActor.g.position.x, selfVisitorActor.g.position.z, selfVisitorActor.tx, selfVisitorActor.tz)
+        );
+        const caretakerGateClose = Boolean(
+          caretakerGateHoldTimer > 0 &&
+          caretakerActor &&
+          caretakerActor.g.visible &&
+          Math.abs(worldToPenLocal(caretakerActor.g.position.x, caretakerActor.g.position.z).lx - (-half)) <= 1.1 &&
+          Math.abs(worldToPenLocal(caretakerActor.g.position.x, caretakerActor.g.position.z).lz) <= 1.05
+        );
+        const wantPenGateOpen =
+          gateOpenRef.current ||
+          caretakerSupervisingGraze ||
+          herdActiveRef.current.active ||
+          caretakerGateClose ||
+          farmerCrossing ||
+          caretakerCrossing ||
+          visitorCrossing ||
+          petCrossingAuthorized
+            ? 1
+            : 0;
         gateAnimFrac = THREE.MathUtils.lerp(gateAnimFrac, wantPenGateOpen, 0.14);
         penGatePivot.rotation.y = gateAnimFrac * Math.PI * 0.56;
       }
@@ -3785,11 +5443,33 @@ export default function Ranch3D({
         userMovedCamera = true;
       }
 
-      // Destaque visual 3D na estrutura selecionada ou sob o ponteiro do mouse no Modo Construção!
+      // Destaque visual 3D + Sombra/Ghost com grid verde/vermelha em tempo real no Modo Construção!
       const activeHighlightId = buildModeRef.current && !visitorModeRef.current
         ? (movingStructRef.current || hoveredStructId || null)
         : null;
       applyStructVisualHighlight(activeHighlightId);
+      if (buildModeRef.current && !visitorModeRef.current) {
+        if (rotatePreviewNonceRef.current !== lastRotatePreviewSync) {
+          lastRotatePreviewSync = rotatePreviewNonceRef.current;
+          if (movingStructRef.current || (buildToolRef.current !== 'select_move' && buildToolRef.current !== 'erase_tile')) {
+            activeGhostRot = (activeGhostRot + Math.PI / 2) % (Math.PI * 2);
+            const gKey = movingStructRef.current || buildToolRef.current;
+            if (lastPreviewCursor) {
+              renderGhostAt(gKey, lastPreviewCursor.x, lastPreviewCursor.z, activeGhostRot);
+            } else {
+              const ex = selectableStructGroups.find(s => s.id === gKey);
+              if (ex) renderGhostAt(gKey, ex.group.position.x, ex.group.position.z, activeGhostRot);
+            }
+          }
+        }
+        if (!movingStructRef.current && !draggingMoveStruct && activeGhostKey && activeGhostKey !== buildToolRef.current) {
+          lastRotInitKey = null;
+          clearGhostVisual();
+        }
+      } else if (activeGhostKey) {
+        lastRotInitKey = null;
+        clearGhostVisual();
+      }
       if (selectOutlineRing.visible) {
         const pulse = 1 + Math.sin(t * 6.5) * 0.08;
         selectOutlineRing.rotation.z = t * 1.4;
@@ -3920,6 +5600,30 @@ export default function Ranch3D({
         compostBadge.scale.set((cb.w / cb.h) * 0.4, 0.4, 1);
       }
 
+      if (farmSign) {
+        const curPlanted = (cropSlotsRef.current || []).slice(0, activeHortaCount).filter(s => s.state === 'planted').length;
+        const nextHSig = `${curPlanted}/${activeHortaCount}`;
+        if (nextHSig !== lastHortaBadgeSig) {
+          lastHortaBadgeSig = nextHSig;
+          const m = farmSign.material as THREE.SpriteMaterial;
+          m.map?.dispose();
+          const fs2 = drawBadgeCanvas(`🌱 Horta (${nextHSig})`, '#22c55e');
+          m.map = fs2.tex;
+          m.needsUpdate = true;
+          farmSign.scale.set((fs2.w / fs2.h) * 0.44, 0.44, 1);
+        }
+      }
+
+      // Mostra badges flutuantes das estruturas apenas ao passar o mouse ou em alerta crítico (HP < 35% / nível < 25%)!
+      const hpMapNow = structureHpRef.current || {};
+      for (const b of structBadgeRegistry) {
+        const hpRec = hpMapNow[b.structId];
+        const lowHp = Boolean(hpRec && hpRec.maxHp > 0 && (hpRec.hp / hpRec.maxHp) < 0.35);
+        b.sprite.visible =
+          !buildModeRef.current &&
+          (normalHoverStructId === b.structId || lowHp || Boolean(b.isAlert?.()));
+      }
+
       // Sincroniza visual da horta externa imediatamente quando muda ou a cada ~0.9s (horário real!)
       if (cropDirtyRef.current || realNowMs - lastCropSync > 900) {
         cropDirtyRef.current = false;
@@ -3953,8 +5657,8 @@ export default function Ranch3D({
           if (pg.dead || pg.isNeighborStray) return;
           const ang = (idx / Math.max(1, petGroups.length)) * Math.PI * 2 + 0.4;
           const safeSpot = findClearSpotNear(
-            Math.cos(ang) * Math.max(1.2, petPenLimit * 0.42),
-            Math.sin(ang) * Math.max(1.2, petPenLimit * 0.42),
+            penOv.x + Math.cos(ang) * Math.max(1.2, petPenLimit * 0.42),
+            penOv.z + Math.sin(ang) * Math.max(1.2, petPenLimit * 0.42),
             0.48,
             undefined,
             petPenLimit
@@ -3969,8 +5673,43 @@ export default function Ranch3D({
 
       // Pausa a simulação dos animais, fazendeiro e cuidador enquanto o Modo Construção estiver ativo!
       if (buildModeRef.current && !visitorModeRef.current) {
-        renderer.render(scene, camera);
-        raf = requestAnimationFrame(loop);
+        // Expressões faciais dinâmicas e piscada de olhos para dono, cuidador e visitantes
+      if (farmerActor?.g.visible) {
+        updateAvatarFaceRig(farmerActor.faceRig, dt, t, {
+          activeBubbleText: farmerActor.activeBubbleText,
+          activeBubbleKind: farmerActor.activeBubbleKind,
+          moodScore: moodScoreRef.current,
+          isTired: moodScoreRef.current < -3 || Boolean(workOutfitGroupRef.current?.nightPajama),
+          sleeping: Boolean(workOutfitGroupRef.current?.nightPajama),
+        });
+      }
+      if (caretakerActor?.g.visible) {
+        const cWorking = resolveWorkingCaretakerNpc(activeCaretakerRef.current);
+        const cMoodFallback = cWorking?.personality === 'resmungao' ? -2 : cWorking?.personality === 'alegre' ? 9 : 6;
+        updateAvatarFaceRig(caretakerActor.faceRig, dt, t, {
+          activeBubbleText: caretakerActor.activeBubbleText,
+          activeBubbleKind: caretakerActor.activeBubbleKind,
+          moodScore: cMoodFallback,
+        });
+      }
+      if (selfVisitorActor?.g.visible) {
+        updateAvatarFaceRig(selfVisitorActor.faceRig, dt, t, {
+          activeBubbleText: selfVisitorActor.activeBubbleText,
+          activeBubbleKind: selfVisitorActor.activeBubbleKind,
+          moodScore: 8,
+        });
+      }
+      for (const va of remoteVisitorActors.values()) {
+        if (va.g.visible) {
+          updateAvatarFaceRig(va.faceRig, dt, t, {
+            activeBubbleText: va.activeBubbleText,
+            activeBubbleKind: va.activeBubbleKind,
+            moodScore: 8,
+          });
+        }
+      }
+
+      renderer.render(scene, camera);
         return;
       }
 
@@ -4088,11 +5827,14 @@ export default function Ranch3D({
         }
 
         pg.modeTimer -= dt;
-        if ((pg.mode === 'play' || pg.mode === 'fight' || pg.mode === 'mentor' || pg.mode === 'nurse') && pg.playTargetIdx != null && petGroups[pg.playTargetIdx] && !petGroups[pg.playTargetIdx].dead) {
+        if ((pg.mode === 'play' || pg.mode === 'fight' || pg.mode === 'mentor' || pg.mode === 'nurse' || pg.mode === 'nuzzle_friend') && pg.playTargetIdx != null && petGroups[pg.playTargetIdx] && !petGroups[pg.playTargetIdx].dead) {
           const mate = petGroups[pg.playTargetIdx];
           if (pg.mode === 'play') {
             pg.tx = mate.g.position.x + Math.cos(t * 2.5 + idx) * 1.15;
             pg.tz = mate.g.position.z + Math.sin(t * 2.5 + idx) * 1.15;
+          } else if (pg.mode === 'nuzzle_friend') {
+            pg.tx = mate.g.position.x + 0.92;
+            pg.tz = mate.g.position.z + 0.45;
           } else if (pg.mode === 'nurse') {
             pg.tx = mate.g.position.x + 0.58;
             pg.tz = mate.g.position.z + 0.42;
@@ -4339,6 +6081,36 @@ export default function Ranch3D({
             pg.mode = 'graze';
             const op = placeOutsidePasture();
             pg.tx = op.x; pg.tz = op.z; pg.modeTimer = 3.5;
+          } else if (pg.mode === 'tantrum') {
+            const tgt = pg.tantrumTargetId ? selectableStructGroups.find(s => s.id === pg.tantrumTargetId) : null;
+            if (tgt) {
+              pg.yaw = lerpAngle(pg.yaw, Math.atan2(tgt.group.position.x - pg.g.position.x, tgt.group.position.z - pg.g.position.z), 0.22);
+              pg.g.rotation.y = pg.yaw;
+            }
+            pg.base.rotation.x = Math.sin(t * 16) * 0.28;
+            pg.g.position.y = Math.abs(Math.sin(t * 14)) * 0.14;
+            setActorBubble(pg, '😡💢💥', 'speech');
+            pg.tantrumTickAcc = (pg.tantrumTickAcc || 0) + dt;
+            if (pg.tantrumTickAcc >= 1.1 && (pg.tantrumHitsLeft || 0) > 0) {
+              pg.tantrumTickAcc = 0;
+              pg.tantrumHitsLeft = (pg.tantrumHitsLeft || 1) - 1;
+              const dmg = 14 + Math.floor(Math.random() * 11);
+              playPetSound(pg, 'attack', 0.65, 900, true);
+              if (pg.tantrumTargetId) {
+                onStructureDamagedRef.current?.(
+                  pg.tantrumTargetId,
+                  pg.tantrumTargetLabel || 'Estrutura',
+                  dmg,
+                  pg.id,
+                  pg.name || 'Animal'
+                );
+              }
+              if ((pg.tantrumHitsLeft || 0) <= 0) {
+                pg.tantrumCooldownAt = performance.now() + 45000;
+                pg.mode = 'pause';
+                pg.modeTimer = 2.0;
+              }
+            }
           } else if (pg.mode === 'herd' || pg.mode === 'herd_return') {
             pg.base.rotation.x = 0;
             pg.base.position.y = 0;
@@ -4350,6 +6122,7 @@ export default function Ranch3D({
             }
           } else if (pg.mode === 'pause') {
             pg.base.rotation.x = 0;
+            pg.base.rotation.y = Math.sin(t * 0.9 + idx) * 0.2;
             pg.base.position.y = 0;
             pg.g.position.y = 0;
             const mood = pg.isNeighborStray
@@ -4368,13 +6141,42 @@ export default function Ranch3D({
                           ? '💧🥣'
                           : (!pg.isDependentBaby && pg.hunger < 65)
                             ? '🌾🍽️'
-                            : '❤️';
+                            : null;
             setActorBubble(pg, mood, 'thought');
-          } else {
-            pg.base.rotation.x = 0.16 + Math.sin(t * 4) * 0.05;
+          } else if (pg.mode === 'nuzzle_friend') {
+            const mate = pg.playTargetIdx != null ? petGroups[pg.playTargetIdx] : null;
+            if (mate && !mate.dead) {
+              pg.yaw = lerpAngle(pg.yaw, Math.atan2(mate.g.position.x - pg.g.position.x, mate.g.position.z - pg.g.position.z), 0.14);
+              pg.g.rotation.y = pg.yaw;
+            }
+            pg.base.rotation.x = Math.sin(t * 3.5) * 0.06;
+            pg.base.rotation.y = 0;
             pg.base.position.y = 0;
             pg.g.position.y = 0;
-            setActorBubble(pg, pg.isNeighborStray ? '🔎🌿' : pg.sad ? '😢' : pg.angry ? '💢' : '🌿', 'thought');
+            setActorBubble(pg, '💛', 'thought');
+            pg.socialTickAcc = (pg.socialTickAcc || 0) + dt;
+            if (pg.socialTickAcc >= 1.1) {
+              pg.socialTickAcc = 0;
+              onPetSocialTickRef.current?.(pg.id, 3.0);
+            }
+          } else if (pg.mode === 'sniff_inspect' || pg.mode === 'run') {
+            pg.base.rotation.x = Math.sin(t * 2.5 + idx) * 0.05;
+            pg.base.rotation.y = Math.sin(t * 1.6 + idx) * 0.25;
+            pg.base.position.y = 0;
+            pg.g.position.y = 0;
+            setActorBubble(pg, pg.mode === 'sniff_inspect' ? '👃👀' : null, 'thought');
+          } else if (pg.mode === 'graze') {
+            pg.base.rotation.x = 0.16 + Math.sin(t * 4) * 0.05;
+            pg.base.rotation.y = 0;
+            pg.base.position.y = 0;
+            pg.g.position.y = 0;
+            setActorBubble(pg, pg.isNeighborStray ? '🔎🌿' : pg.sad ? '😢' : pg.angry ? '💢' : '🌿😋', 'thought');
+          } else {
+            pg.base.rotation.x = 0;
+            pg.base.rotation.y = 0;
+            pg.base.position.y = 0;
+            pg.g.position.y = 0;
+            setActorBubble(pg, pg.isNeighborStray ? '🔎🌿' : pg.sad ? '😢' : pg.angry ? '💢' : null, 'thought');
           }
         }
 
@@ -4408,21 +6210,14 @@ export default function Ranch3D({
 
         if (cmd.kind === 'farm') {
           const wp = slotWorld(cmd.slotIndex);
-          const moveActorOutside = (gx: number, gz: number, bubbleText: string, spd = 3.0) => {
-            const curX = careActor.g.position.x;
-            const curZ = careActor.g.position.z;
-            const wpGoal = computeRouteGoal(curX, curZ, gx, gz);
-            const targetX = wpGoal.x;
-            const targetZ = wpGoal.z;
-
-            const dx = targetX - curX;
-            const dz = targetZ - curZ;
-            const dist = Math.hypot(dx, dz);
-            if (dist > 0.28 || targetX !== gx || targetZ !== gz) {
-              if (dist > 0.05) {
-                careActor.g.position.x += (dx / dist) * Math.min(dist, spd * dt);
-                careActor.g.position.z += (dz / dist) * Math.min(dist, spd * dt);
-                careActor.yaw = lerpAngle(careActor.yaw, Math.atan2(dx, dz), 0.18);
+          const moveActorOutside = (gx: number, gz: number, bubbleText: string, spd = 3.0, ignoreTag?: string) => {
+            const otherHuman = careActor === farmerActor
+              ? (caretakerActor && caretakerActor.g.visible ? { x: caretakerActor.g.position.x, z: caretakerActor.g.position.z } : null)
+              : (farmerActor && farmerActor.g.visible ? { x: farmerActor.g.position.x, z: farmerActor.g.position.z } : null);
+            const res = advanceFluidHumanRoute(careActor, gx, gz, spd, dt, t, 0.3, ignoreTag, otherHuman);
+            if (!res.arrived) {
+              if (Math.hypot(res.dx, res.dz) > 0.02) {
+                careActor.yaw = lerpAngle(careActor.yaw, Math.atan2(res.dx, res.dz), 0.18);
                 careActor.g.rotation.y = careActor.yaw;
                 careActor.phase += dt * 7.5;
                 const a = Math.sin(careActor.phase) * 0.7;
@@ -4431,11 +6226,12 @@ export default function Ranch3D({
               setActorBubble(careActor, bubbleText, 'thought');
               return false;
             }
+            try { careActor.po.skin.resetJoints(); } catch {}
             return true;
           };
 
           if (ac.phase === 'fetching_compost') {
-            if (moveActorOutside(compostPos.x, compostPos.z + 1.15, '♻️ Pegando adubo')) {
+            if (moveActorOutside(compostPos.x, compostPos.z + 1.15, '♻️ Pegando adubo', 3.0, 'compost')) {
               const bag = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.3, 0.24), new THREE.MeshStandardMaterial({ color: 0x3f2e18 }));
               careActor.heldItemGroup.add(bag);
               ac.phase = 'approaching';
@@ -4505,14 +6301,14 @@ export default function Ranch3D({
               }
             }
           } else if (ac.phase === 'carrying_to_stock') {
-            if (moveActorOutside(stockPos.x, stockPos.z + 1.18, '📦 Levando ao Estoque!')) {
+            if (moveActorOutside(stockPos.x, stockPos.z + 1.18, '📦 Levando ao Estoque!', 3.0, 'stock')) {
               setActorBubble(careActor, '📦 Guardado no Estoque!', 'speech');
               const finished = cmd;
               cleanupCareScene();
               onCareCompleteRef.current?.(finished);
             }
           } else if (ac.phase === 'carrying_to_compost') {
-            if (moveActorOutside(compostPos.x, compostPos.z + 1.15, '♻️ Levando à Composteira!')) {
+            if (moveActorOutside(compostPos.x, compostPos.z + 1.15, '♻️ Levando à Composteira!', 3.0, 'compost')) {
               setActorBubble(careActor, '♻️ Depositado na Composteira!', 'speech');
               const finished = cmd;
               cleanupCareScene();
@@ -4521,23 +6317,13 @@ export default function Ranch3D({
           }
         } else if (cmd.kind === 'deliver_staging') {
           const moveActorBorder = (gx: number, gz: number, bubbleText: string, spd = 2.9, ignoreTag?: string) => {
-            const curX = careActor.g.position.x;
-            const curZ = careActor.g.position.z;
-            const wpGoal = computeRouteGoal(curX, curZ, gx, gz);
-            const targetX = wpGoal.x;
-            const targetZ = wpGoal.z;
-            const dx = targetX - curX;
-            const dz = targetZ - curZ;
-            const dist = Math.hypot(dx, dz);
-            if (dist > 0.34 || targetX !== gx || targetZ !== gz) {
-              if (dist > 0.05) {
-                const step = Math.min(dist, spd * dt);
-                const rawX = curX + (dx / dist) * step;
-                const rawZ = curZ + (dz / dist) * step;
-                const nx = resolveStaticCollision(rawX, rawZ, 0.34, true, ignoreTag, undefined, curX, curZ);
-                careActor.g.position.x = nx.x;
-                careActor.g.position.z = nx.z;
-                careActor.yaw = lerpAngle(careActor.yaw, Math.atan2(dx, dz), 0.18);
+            const otherHuman = careActor === farmerActor
+              ? (caretakerActor && caretakerActor.g.visible ? { x: caretakerActor.g.position.x, z: caretakerActor.g.position.z } : null)
+              : (farmerActor && farmerActor.g.visible ? { x: farmerActor.g.position.x, z: farmerActor.g.position.z } : null);
+            const res = advanceFluidHumanRoute(careActor, gx, gz, spd, dt, t, 0.34, ignoreTag, otherHuman);
+            if (!res.arrived) {
+              if (Math.hypot(res.dx, res.dz) > 0.02) {
+                careActor.yaw = lerpAngle(careActor.yaw, Math.atan2(res.dx, res.dz), 0.18);
                 careActor.g.rotation.y = careActor.yaw;
                 careActor.phase += dt * 7.5;
                 applyWalkArmPose(careActor, Math.sin(careActor.phase) * 0.68, careActor === farmerActor);
@@ -4604,28 +6390,13 @@ export default function Ranch3D({
           }
         } else if (cmd.kind === 'refill_water') {
           const moveActorWater = (gx: number, gz: number, bubbleText: string, spd = 2.8, ignoreTag?: string) => {
-            const curX = careActor.g.position.x;
-            const curZ = careActor.g.position.z;
-            const wpGoal = computeRouteGoal(curX, curZ, gx, gz);
-            const targetX = wpGoal.x;
-            const targetZ = wpGoal.z;
-            const dx = targetX - curX;
-            const dz = targetZ - curZ;
-            const dist = Math.hypot(dx, dz);
-            const inPenNow = hasPen && curX > -half + 0.05 && curX < half - 0.05 && curZ > -half + 0.05 && curZ < half - 0.05;
-            const destInPen = hasPen && gx > -half + 0.05 && gx < half - 0.05 && gz > -half + 0.05 && gz < half - 0.05;
-            if (dist > 0.32 || targetX !== gx || targetZ !== gz) {
-              if (dist > 0.04) {
-                const step = Math.min(dist, spd * dt);
-                const rawNextX = curX + (dx / dist) * step;
-                const rawNextZ = curZ + (dz / dist) * step;
-                // Usa colisão de obstáculos internos apenas quando já está no destino final dentro do cercado (nunca trava fora ou no portão!)
-                const nx = targetX === gx && inPenNow && destInPen
-                  ? resolveStaticCollision(rawNextX, rawNextZ, 0.38, false, ignoreTag)
-                  : { x: rawNextX, z: rawNextZ };
-                careActor.g.position.x = nx.x;
-                careActor.g.position.z = nx.z;
-                careActor.yaw = lerpAngle(careActor.yaw, Math.atan2(dx, dz), 0.18);
+            const otherHuman = careActor === farmerActor
+              ? (caretakerActor && caretakerActor.g.visible ? { x: caretakerActor.g.position.x, z: caretakerActor.g.position.z } : null)
+              : (farmerActor && farmerActor.g.visible ? { x: farmerActor.g.position.x, z: farmerActor.g.position.z } : null);
+            const res = advanceFluidHumanRoute(careActor, gx, gz, spd, dt, t, 0.34, ignoreTag, otherHuman);
+            if (!res.arrived) {
+              if (Math.hypot(res.dx, res.dz) > 0.02) {
+                careActor.yaw = lerpAngle(careActor.yaw, Math.atan2(res.dx, res.dz), 0.18);
                 careActor.g.rotation.y = careActor.yaw;
                 careActor.phase += dt * 7.5;
                 const a = Math.sin(careActor.phase) * 0.68;
@@ -4707,18 +6478,13 @@ export default function Ranch3D({
             cleanupCareScene();
           } else {
             const walkCareActorTo = (gx: number, gz: number, spd = 2.7, ignoreTag?: string) => {
-              const curX = careActor.g.position.x;
-              const curZ = careActor.g.position.z;
-              const wpGoal = computeRouteGoal(curX, curZ, gx, gz);
-              if (wpGoal.x !== gx || wpGoal.z !== gz) {
-                const wdx = wpGoal.x - curX;
-                const wdz = wpGoal.z - curZ;
-                const wdist = Math.hypot(wdx, wdz);
-                if (wdist > 0.04) {
-                  const step = Math.min(wdist, spd * dt);
-                  careActor.g.position.x += (wdx / wdist) * step;
-                  careActor.g.position.z += (wdz / wdist) * step;
-                  careActor.yaw = lerpAngle(careActor.yaw, Math.atan2(wdx, wdz), 0.18);
+              const otherHuman = careActor === farmerActor
+                ? (caretakerActor && caretakerActor.g.visible ? { x: caretakerActor.g.position.x, z: caretakerActor.g.position.z } : null)
+                : (farmerActor && farmerActor.g.visible ? { x: farmerActor.g.position.x, z: farmerActor.g.position.z } : null);
+              const res = advanceFluidHumanRoute(careActor, gx, gz, spd, dt, t, 0.34, ignoreTag, otherHuman);
+              if (!res.arrived) {
+                if (Math.hypot(res.dx, res.dz) > 0.02) {
+                  careActor.yaw = lerpAngle(careActor.yaw, Math.atan2(res.dx, res.dz), 0.18);
                   careActor.g.rotation.y = careActor.yaw;
                   careActor.phase += dt * 7.5;
                   const a = Math.sin(careActor.phase) * 0.68;
@@ -4726,63 +6492,13 @@ export default function Ranch3D({
                 }
                 return false;
               }
-              const dx = gx - curX;
-              const dz = gz - curZ;
-              const dist = Math.hypot(dx, dz);
-              if (dist > 0.34) {
-                let vx = dx / dist;
-                let vz = dz / dist;
-                if (careActor.careStuckTime > 0.28) {
-                  const side = careActor.stuckSide;
-                  vx = vx * 0.35 + (-vz * side) * 0.85;
-                  vz = vz * 0.35 + (vx * side) * 0.85;
-                  const l = Math.hypot(vx, vz) || 1;
-                  vx /= l; vz /= l;
-                }
-                const step = Math.min(dist, spd * dt);
-                const next = resolveStaticCollision(
-                  curX + vx * step,
-                  curZ + vz * step,
-                  0.42,
-                  curX < -half || gx < -half,
-                  careActor.careStuckTime > 0.2 ? 'hay' : ignoreTag,
-                  undefined,
-                  curX,
-                  curZ
-                );
-                const nextDist = Math.hypot(gx - next.x, gz - next.z);
-                const distImproved = (careActor.careLastDist ?? 999) - nextDist;
-                if (step > 0.005 && distImproved < step * 0.2) {
-                  careActor.careStuckTime += dt;
-                  if (careActor.careStuckTime > 1.0) {
-                    careActor.careStuckTime = 0;
-                    careActor.careLastDist = undefined;
-                    careActor.stuckSide = -careActor.stuckSide;
-                    try { careActor.po.skin.resetJoints(); } catch {}
-                    return true;
-                  }
-                } else {
-                  careActor.careStuckTime = Math.max(0, careActor.careStuckTime - dt * 1.5);
-                  careActor.careLastDist = nextDist;
-                }
-                careActor.g.position.x = next.x;
-                careActor.g.position.z = next.z;
-                careActor.yaw = lerpAngle(careActor.yaw, Math.atan2(vx, vz), 0.18);
-                careActor.g.rotation.y = careActor.yaw;
-                careActor.phase += dt * 7.5;
-                const a = Math.sin(careActor.phase) * 0.68;
-                applyWalkArmPose(careActor, a, careActor === farmerActor);
-                return false;
-              }
-              careActor.careStuckTime = 0;
-              careActor.careLastDist = undefined;
               try { careActor.po.skin.resetJoints(); } catch {}
               return true;
             };
 
             const walkNearPet = (spd = 2.7) => {
               const dToPet = Math.hypot(pet.g.position.x - careActor.g.position.x, pet.g.position.z - careActor.g.position.z);
-              if (dToPet <= 1.42 || ac.elapsed > 3.6) {
+              if (dToPet <= 1.42 || ac.elapsed > 8.5) {
                 careActor.careStuckTime = 0;
                 careActor.careLastDist = undefined;
                 try { careActor.po.skin.resetJoints(); } catch {}
@@ -4939,7 +6655,7 @@ export default function Ranch3D({
                 posAttr.setXYZ(1, pet.g.position.x, 0.72, pet.g.position.z);
                 posAttr.needsUpdate = true;
 
-                if ((arrivedF && arrivedP) || ac.elapsed > 5.5) {
+                if ((arrivedF && arrivedP) || ac.elapsed > 11.0) {
                   leadLine.visible = false;
                   ac.phase = 'drinking';
                   ac.elapsed = 0;
@@ -5036,7 +6752,7 @@ export default function Ranch3D({
                 posAttr.setXYZ(1, pet.g.position.x, 0.72, pet.g.position.z);
                 posAttr.needsUpdate = true;
 
-                if ((arrivedF && arrivedP) || ac.elapsed > 5.5) {
+                if ((arrivedF && arrivedP) || ac.elapsed > 11.0) {
                   leadLine.visible = false;
                   ac.phase = 'bathing';
                   ac.elapsed = 0;
@@ -5143,20 +6859,22 @@ export default function Ranch3D({
           };
 
           const walkAlongBarnRoute = (gx: number, gz: number, spd = 2.5) => {
-            const curX = farmerActor!.g.position.x;
-            const curZ = farmerActor!.g.position.z;
-            const wpGoal = computeRouteGoal(curX, curZ, gx, gz);
-            const goalX = wpGoal.x;
-            const goalZ = wpGoal.z;
-            const dx = goalX - curX;
-            const dz = goalZ - curZ;
-            const d = Math.hypot(dx, dz);
-            if (d > 0.28 || goalX !== gx || goalZ !== gz) {
-              if (d > 0.04) {
-                const step = Math.min(d, spd * moodWorkSpeedRef.current * dt);
-                farmerActor!.g.position.x += (dx / d) * step;
-                farmerActor!.g.position.z += (dz / d) * step;
-                farmerActor!.yaw = lerpAngle(farmerActor!.yaw, Math.atan2(dx, dz), 0.18);
+            const barnIgnore = (farmerActor!.houseState === 'entering_door' || farmerActor!.houseState === 'exiting_door') ? 'barn' : undefined;
+            const carePos = caretakerActor && caretakerActor.g.visible ? { x: caretakerActor.g.position.x, z: caretakerActor.g.position.z } : null;
+            const res = advanceFluidHumanRoute(
+              farmerActor!,
+              gx,
+              gz,
+              spd * moodWorkSpeedRef.current,
+              dt,
+              t,
+              0.30,
+              barnIgnore,
+              carePos
+            );
+            if (!res.arrived) {
+              if (Math.hypot(res.dx, res.dz) > 0.02) {
+                farmerActor!.yaw = lerpAngle(farmerActor!.yaw, Math.atan2(res.dx, res.dz), 0.18);
                 farmerActor!.g.rotation.y = farmerActor!.yaw;
                 farmerActor!.phase += dt * 7.5;
                 const a = Math.sin(farmerActor!.phase) * 0.65;
@@ -5191,8 +6909,16 @@ export default function Ranch3D({
           );
 
           const nightWakeActive = sleepVisualNow.nightWakeActivity !== 'none' || realNowMs < nightWakeUntilMs;
-          // Dispara ida para a casinha depois das 20h00 (respeitando despertar noturno e reclamação na varanda!)
-          if (farmerRoutine.shouldBeInHouse && farmerActor.mode !== 'night_door_complaint' && !nightWakeActive && farmerActor.houseState === 'outside') {
+          const farmerBusyWithWork =
+            farmerActor.mode === 'clean_poop' ||
+            farmerActor.mode === 'carry_poop_compost' ||
+            farmerActor.mode === 'fork' ||
+            farmerActor.mode === 'feed' ||
+            farmerActor.mode === 'pet_interact' ||
+            farmerActor.mode === 'farm_tend_water' ||
+            farmerActor.mode === 'farm_tend_till';
+          // Dispara ida para a casinha depois das 20h00 (aguardando concluir tarefa em andamento para não deixar nada pela metade!)
+          if (farmerRoutine.shouldBeInHouse && !farmerBusyWithWork && farmerActor.mode !== 'night_door_complaint' && !nightWakeActive && farmerActor.houseState === 'outside') {
             clearHeldProps();
             farmerActor.changingToCasual = undefined;
             farmerActor.houseState = 'walking_to_door';
@@ -5200,21 +6926,43 @@ export default function Ranch3D({
             farmerActor.doorTimer = 0;
             farmerActor.speechLine = 'Hora de dormir! 🥱';
           }
-          // Acorda ao amanhecer ou em breve despertar noturno (beber água / banheiro / insônia)
-          if ((!farmerRoutine.shouldBeInHouse || nightWakeActive) && farmerActor.houseState === 'inside') {
+          const curBrDate = new Date(realNowMs - 3 * 3600000).toISOString().slice(0, 10);
+          if (farmerActor.morningDateKey !== curBrDate) {
+            farmerActor.morningDateKey = curBrDate;
+            farmerActor.morningDidCoffee = false;
+            farmerActor.morningDidExercise = false;
+            farmerActor.morningDidBook = false;
+          }
+
+          // Acorda ao amanhecer (rotina realista dentro de casa de pijama -> higiene -> troca de roupa -> assobia/resmunga -> sai) ou breve despertar noturno (NUNCA dispara quando está só descansando em casa de dia via house_chill!)
+          if ((!farmerRoutine.shouldBeInHouse || nightWakeActive) && farmerActor.houseState === 'inside' && farmerActor.mode !== 'house_chill') {
             const isDawnWake = !farmerRoutine.shouldBeInHouse;
             if (isDawnWake) {
               nightDoorStage = 'sleeping';
-              nightDoorLightsOn = false;
-              setFarmerOutfitVis(workOutfitRef.current, false);
+              nightDoorLightsOn = true;
+              setFarmerOutfitVis(false, true);
               onFarmerSleepResumedRef.current?.();
-            }
-            farmerActor.houseState = 'exiting_door';
-            farmerActor.mode = isDawnWake ? 'exiting_home' : 'night_door_complaint';
-            farmerActor.doorTimer = 0;
-            farmerActor.g.visible = true;
-            farmerActor.g.position.set(doorInX, 0, doorInZ);
-            if (!isDawnWake && nightWakeActive) {
+              prefetchAiMorningSpeech({
+                moodScore: moodScoreRef.current,
+                ownerGender,
+                petsCount: petGroups.filter(x => !x.dead && !x.isNeighborStray).length,
+                hasRooster: hasRoosterLive,
+              });
+              const seq = buildMorningWakeSequence(moodScoreRef.current, ownerGender);
+              farmerActor.wakeQueue = seq;
+              farmerActor.wakeIdx = 0;
+              farmerActor.wakeTimer = seq[0]?.duration ?? 2.4;
+              farmerActor.houseState = 'waking_inside';
+              farmerActor.mode = 'inside_house';
+              farmerActor.doorTimer = 0;
+              farmerActor.g.visible = false;
+              setBarnBubble(seq[0]?.text || '🥱 *Espreguiçando...*');
+            } else {
+              farmerActor.houseState = 'exiting_door';
+              farmerActor.mode = 'night_door_complaint';
+              farmerActor.doorTimer = 0;
+              farmerActor.g.visible = true;
+              farmerActor.g.position.set(doorInX, 0, doorInZ);
               setFarmerOutfitVis(false, true);
               nightWakeUntilMs = Math.max(nightWakeUntilMs, realNowMs + 18000);
               farmerActor.speechLine = sleepVisualNow.nightWakeActivity === 'water'
@@ -5226,9 +6974,60 @@ export default function Ranch3D({
           if (farmerActor.houseState === 'inside') {
             farmerActor.g.visible = false;
             setActorBubble(farmerActor, null, 'thought');
+            if (farmerActor.mode === 'house_chill' && !farmerRoutine.shouldBeInHouse) {
+              farmerActor.timer -= dt;
+              farmerActor.actionElapsed = (farmerActor.actionElapsed || 0) - dt;
+              if (farmerActor.actionElapsed <= 0 || !farmerActor.speechLine) {
+                farmerActor.speechLine = pickOwnerHouseActivity(moodScoreRef.current, ownerGender);
+                farmerActor.actionElapsed = 7.5;
+              }
+              setBarnBubble(farmerActor.speechLine);
+              if (farmerActor.timer <= 0 || !caretakerSupervising) {
+                setBarnBubble(null);
+                farmerActor.houseState = 'exiting_door';
+                farmerActor.mode = 'exiting_home';
+                farmerActor.doorTimer = 0;
+                farmerActor.g.visible = true;
+                farmerActor.g.position.set(doorInX, 0, doorInZ);
+                farmerActor.speechLine = 'Voltando pra dar uma volta fora! ☀️🌿';
+              }
+            }
+          } else if (farmerActor.houseState === 'waking_inside') {
+            farmerActor.g.visible = false;
+            setActorBubble(farmerActor, null, 'thought');
+            const wq = farmerActor.wakeQueue || [];
+            const wi = farmerActor.wakeIdx || 0;
+            farmerActor.wakeTimer = (farmerActor.wakeTimer || 0) - dt;
+            if (wq[wi]) {
+              setBarnBubble(wq[wi].text);
+            }
+            if ((farmerActor.wakeTimer || 0) <= 0) {
+              const nextIdx = wi + 1;
+              if (nextIdx < wq.length) {
+                farmerActor.wakeIdx = nextIdx;
+                farmerActor.wakeTimer = wq[nextIdx].duration;
+                setBarnBubble(wq[nextIdx].text);
+              } else {
+                setBarnBubble(null);
+                setFarmerOutfitVis(workOutfitRef.current, false);
+                farmerActor.houseState = 'exiting_door';
+                farmerActor.mode = 'exiting_home';
+                farmerActor.doorTimer = 0;
+                farmerActor.g.visible = true;
+                farmerActor.g.position.set(doorInX, 0, doorInZ);
+                farmerActor.speechLine = pickFarmerGreeting(getLivingRanchPetRefs(), hasRoosterLive, true, moodScoreRef.current);
+              }
+            }
           } else if (farmerActor.houseState === 'walking_to_door') {
             setActorBubble(farmerActor, farmerActor.speechLine || 'Indo para casa... 🏡', 'speech');
-            if (walkAlongBarnRoute(porchX, porchZ, 2.5)) {
+            const bdx = farmerActor.g.position.x - houseOv.x;
+            const bdz = farmerActor.g.position.z - barnZ;
+            const bLx = bdx * cosHRef - bdz * sinHRef;
+            const bLz = bdx * sinHRef + bdz * cosHRef;
+            const doorApproach = (showLegacyBarn && bLz < 1.55)
+              ? toBarnWorld(bLx < 0 ? -2.85 : 2.85, 2.25)
+              : { x: porchX, z: porchZ };
+            if (walkAlongBarnRoute(doorApproach.x, doorApproach.z, 2.5) && doorApproach.x === porchX && doorApproach.z === porchZ) {
               farmerActor.houseState = 'entering_door';
               farmerActor.doorTimer = 0;
             }
@@ -5243,7 +7042,9 @@ export default function Ranch3D({
                   ? 'Vou vestir roupa comum! 👕'
                   : farmerActor.changingToCasual === 'to_work'
                     ? 'Vestindo roupa da roça! 🧑‍🌾'
-                    : 'Boa noite! 🌙',
+                    : farmerActor.mode === 'house_chill'
+                      ? (farmerActor.speechLine || 'Entrando em casa um pouco... 🏡')
+                      : 'Boa noite! 🌙',
               'speech'
             );
             if (farmerActor.doorTimer > 0.45) {
@@ -5254,8 +7055,15 @@ export default function Ranch3D({
                   farmerActor.g.visible = false;
                   setActorBubble(farmerActor, null, 'thought');
                 } else {
+                  const wasHouseChill = farmerActor.mode === 'house_chill';
                   farmerActor.houseState = 'inside';
-                  farmerActor.mode = 'inside_house';
+                  if (!wasHouseChill) {
+                    farmerActor.mode = 'inside_house';
+                  } else {
+                    farmerActor.timer = 32 + Math.random() * 20;
+                    farmerActor.actionElapsed = 0;
+                    farmerActor.speechLine = undefined;
+                  }
                   farmerActor.g.visible = false;
                   setActorBubble(farmerActor, null, 'thought');
                   if (returningPajama) {
@@ -5285,7 +7093,7 @@ export default function Ranch3D({
             }
           } else if (farmerActor.houseState === 'exiting_door') {
             farmerActor.doorTimer += dt;
-            setActorBubble(farmerActor, farmerActor.speechLine || pickFarmerGreeting(getLivingRanchPetRefs(), hasRoosterLive, true), 'speech');
+            setActorBubble(farmerActor, farmerActor.speechLine || pickFarmerGreeting(getLivingRanchPetRefs(), hasRoosterLive, true, moodScoreRef.current), 'speech');
             if (farmerActor.doorTimer > 0.45) {
               const wasNightDoor = farmerActor.mode === 'night_door_complaint';
               // Caminha diretamente pela porta até a varanda sem teleportar para dentro do cercado!
@@ -5298,11 +7106,11 @@ export default function Ranch3D({
                   farmerActor.tz = porchZ;
                 } else {
                   setFarmerOutfitVis(workOutfitRef.current, false);
-                  farmerActor.mode = caretakerSupervising ? 'observe_watch' : farmerRoutine.isMorningChill ? 'morning_coffee' : 'stroll';
+                  farmerActor.mode = caretakerSupervising ? 'observe_watch' : farmerRoutine.isMorningChill ? (!farmerActor.morningDidCoffee ? 'morning_coffee' : 'morning_stroll') : 'stroll';
                   farmerActor.timer = 0.2;
                   farmerActor.tx = caretakerSupervising ? (-half - 2.1) : porchX;
                   farmerActor.tz = caretakerSupervising ? 0.8 : (porchZ + 0.6);
-                  farmerActor.speechLine = undefined;
+                  farmerActor.speechLine = farmerActor.speechLine || undefined;
                 }
               }
             }
@@ -5378,53 +7186,96 @@ export default function Ranch3D({
               farmerActor.g.rotation.y = farmerActor.yaw;
               setActorBubble(farmerActor, 'Fique à vontade para começar! 👍', 'speech');
             }
-          } else if (farmerRoutine.isMorningChill) {
-            // Primeiros 30 min após acordar: toma café, lê livro e faz exercícios antes de começar o batente!
+          } else if (farmerRoutine.isMorningChill && !farmerBusyWithWork) {
+            // Primeiros 30 min após acordar: rotina coerente e sem repetição robótica (café 1x, alongamento 1x, leitura 1x, caminhadas calmas pelo rancho)
             farmerActor.timer -= dt;
-            if (farmerActor.timer <= 0 || !['morning_coffee', 'morning_reading', 'morning_exercise'].includes(farmerActor.mode)) {
+            const chillModes: FarmerMode[] = ['morning_coffee', 'morning_reading', 'morning_exercise', 'morning_stroll'];
+            if (farmerActor.timer <= 0 || !chillModes.includes(farmerActor.mode)) {
               clearHeldProps();
-              const choices: FarmerMode[] = ['morning_coffee', 'morning_reading', 'morning_exercise'];
-              const nextM = choices[(Math.floor(t / 7) + Math.floor(Math.random() * 3)) % choices.length];
+              let nextM: FarmerMode = 'morning_stroll';
+              if (!farmerActor.morningDidCoffee) {
+                nextM = 'morning_coffee';
+                farmerActor.morningDidCoffee = true;
+              } else if (!farmerActor.morningDidExercise && Math.random() < 0.55) {
+                nextM = 'morning_exercise';
+                farmerActor.morningDidExercise = true;
+              } else if (!farmerActor.morningDidBook && Math.random() < 0.65) {
+                nextM = 'morning_reading';
+                farmerActor.morningDidBook = true;
+              } else if (!farmerActor.morningDidExercise) {
+                nextM = 'morning_exercise';
+                farmerActor.morningDidExercise = true;
+              } else if (!farmerActor.morningDidBook) {
+                nextM = 'morning_reading';
+                farmerActor.morningDidBook = true;
+              } else {
+                nextM = 'morning_stroll';
+              }
               farmerActor.mode = nextM;
-              farmerActor.timer = 7.5 + Math.random() * 3.5;
-              farmerActor.tx = (Math.random() - 0.5) * 3.4;
-              farmerActor.tz = porchZ + 0.4 + Math.random() * 0.9;
               if (nextM === 'morning_coffee') {
+                farmerActor.timer = 22.0 + Math.random() * 8.0;
+                farmerActor.tx = porchX + 1.1;
+                farmerActor.tz = porchZ + 0.5;
                 const mug = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.18), new THREE.MeshStandardMaterial({ color: 0xfef3c7 }));
                 farmerActor.heldItemGroup.add(mug);
                 farmerActor.morningProp = 'coffee';
               } else if (nextM === 'morning_reading') {
+                farmerActor.timer = 26.0 + Math.random() * 10.0;
+                farmerActor.tx = houseOv.x + 3.2;
+                farmerActor.tz = porchZ + 0.9;
                 const book = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.24), new THREE.MeshStandardMaterial({ color: 0x3b82f6 }));
                 farmerActor.heldItemGroup.add(book);
                 farmerActor.morningProp = 'book';
+              } else if (nextM === 'morning_exercise') {
+                farmerActor.timer = 22.0 + Math.random() * 8.0;
+                farmerActor.tx = houseOv.x - 2.6;
+                farmerActor.tz = porchZ + 1.3;
+              } else {
+                const spots = [
+                  { x: hasPen ? -half - 2.2 : -3.0, z: 2.5 },
+                  { x: hortaCenterX - 2.2, z: hortaCenterZ + 1.2 },
+                  { x: stockPos.x + 1.3, z: stockPos.z + 1.6 },
+                  { x: porchX - 1.5, z: porchZ + 1.5 },
+                ];
+                const pick = spots[Math.floor(Math.random() * spots.length)];
+                farmerActor.timer = 16.0 + Math.random() * 10.0;
+                farmerActor.tx = pick.x;
+                farmerActor.tz = pick.z;
               }
             }
-            const arrivedChill = walkAlongBarnRoute(farmerActor.tx, farmerActor.tz, 2.4);
+            const arrivedChill = walkAlongBarnRoute(farmerActor.tx, farmerActor.tz, 2.25);
             if (!arrivedChill) {
-              setActorBubble(farmerActor, farmerActor.mode === 'morning_coffee' ? '☕' : farmerActor.mode === 'morning_reading' ? '📖' : '💪', 'thought');
+              setActorBubble(
+                farmerActor,
+                farmerActor.mode === 'morning_coffee' ? '☕' : farmerActor.mode === 'morning_reading' ? '📖' : farmerActor.mode === 'morning_exercise' ? '💪' : '🌿',
+                'thought'
+              );
             } else {
               farmerActor.yaw = lerpAngle(farmerActor.yaw, 0, 0.12);
               farmerActor.g.rotation.y = farmerActor.yaw;
               farmerActor.g.position.y = 0;
               if (farmerActor.mode === 'morning_coffee') {
-                farmerActor.domArm.rotation.x = -0.85 + Math.sin(t * 2.5) * 0.35;
+                farmerActor.domArm.rotation.x = -0.85 + Math.sin(t * 2.2) * 0.3;
                 farmerActor.heldItemGroup.rotation.x = -farmerActor.domArm.rotation.x * 0.85;
-                setActorBubble(farmerActor, 'Café da manhã! ☕🥐', 'speech');
+                setActorBubble(farmerActor, moodScoreRef.current < 0 ? 'Tomando café pra ver se o humor melhora... ☕' : 'Café da manhã quentinho! ☕🥐', 'speech');
               } else if (farmerActor.mode === 'morning_reading') {
                 farmerActor.domArm.rotation.x = -0.95;
                 farmerActor.offArm.rotation.x = -0.85;
                 farmerActor.heldItemGroup.rotation.x = 0.75;
-                farmerActor.po.skin.head.rotation.y = Math.sin(t * 1.8) * 0.18;
-                setActorBubble(farmerActor, 'Lendo antes do trabalho 📖', 'speech');
+                farmerActor.po.skin.head.rotation.y = Math.sin(t * 1.6) * 0.18;
+                setActorBubble(farmerActor, 'Lendo um pouco antes da lida 📖', 'speech');
+              } else if (farmerActor.mode === 'morning_exercise') {
+                const ex = Math.sin(t * 5.8);
+                farmerActor.po.skin.rightArm.rotation.z = -0.55 - Math.abs(ex) * 1.5;
+                farmerActor.po.skin.leftArm.rotation.z = 0.55 + Math.abs(ex) * 1.5;
+                farmerActor.g.position.y = Math.abs(ex) * 0.11;
+                setActorBubble(farmerActor, 'Alongando para começar bem o dia! 💪', 'speech');
               } else {
-                const ex = Math.sin(t * 7);
-                farmerActor.po.skin.rightArm.rotation.z = -0.6 - Math.abs(ex) * 1.8;
-                farmerActor.po.skin.leftArm.rotation.z = 0.6 + Math.abs(ex) * 1.8;
-                farmerActor.g.position.y = Math.abs(ex) * 0.14;
-                setActorBubble(farmerActor, 'Exercícios matinais! 💪🏃', 'speech');
+                farmerActor.po.skin.head.rotation.y = Math.sin(t * 1.1) * 0.28;
+                setActorBubble(farmerActor, moodScoreRef.current < 0 ? null : 'Curtindo o ar fresco da manhã 🌿☀️', 'thought');
               }
             }
-          } else if (farmerRoutine.isLunchBreak) {
+          } else if (farmerRoutine.isLunchBreak && !farmerBusyWithWork) {
             // Pausa de almoço de 1h (aleatória entre 11h00 e 13h00): come algo e descansa longe do trabalho pesado
             farmerActor.timer -= dt;
             if (farmerActor.timer <= 0 || !['lunch_eat', 'lunch_relax'].includes(farmerActor.mode)) {
@@ -5459,8 +7310,8 @@ export default function Ranch3D({
                 setActorBubble(farmerActor, 'Descansando após o almoço 😌🌳', 'speech');
               }
             }
-          } else if (caretakerSupervising) {
-            // Cuidador trabalhando: dono vai à casa vestir roupa comum (se ainda estiver de roça) e fica fora do curral observando / relaxando!
+          } else if (caretakerSupervising && !farmerBusyWithWork) {
+            // Cuidador trabalhando: dono usa roupa comum (sem repetir entrada na casa ao recarregar!), responde ao cuidador e faz atividades variadas no rancho e em casa
             if (workOutfitRef.current) {
               clearHeldProps();
               farmerActor.g.position.y = 0;
@@ -5470,65 +7321,229 @@ export default function Ranch3D({
               farmerActor.doorTimer = 0;
               farmerActor.speechLine = 'O cuidador assumiu! Vou ficar à vontade 👕';
             } else {
+              // Responde SOMENTE se o cuidador falou algo direcionado ao avatar enquanto ele estava próximo e olhando!
+              const cSpeechNow = caretakerActor?.g.visible && caretakerActor.activeBubbleKind === 'speech' ? caretakerActor.activeBubbleText : null;
+              const canPolitelyReply = farmerActor.mode === 'observe_watch' || farmerActor.mode === 'observe_stroll';
+              const replyCdOk = !farmerActor.lastReplyAtMs || (realNowMs - farmerActor.lastReplyAtMs >= 55000);
+              const dCareReply = caretakerActor
+                ? Math.hypot(caretakerActor.g.position.x - farmerActor.g.position.x, caretakerActor.g.position.z - farmerActor.g.position.z)
+                : 999;
+              const ownerFacingCareReply = Boolean(
+                caretakerActor &&
+                dCareReply > 0.01 &&
+                (Math.sin(farmerActor.yaw) * ((caretakerActor.g.position.x - farmerActor.g.position.x) / dCareReply) +
+                  Math.cos(farmerActor.yaw) * ((caretakerActor.g.position.z - farmerActor.g.position.z) / dCareReply)) >= 0.35
+              );
+              if (
+                caretakerActor &&
+                caretakerActor.speechDirectedToOwner &&
+                cSpeechNow &&
+                canPolitelyReply &&
+                replyCdOk &&
+                ownerFacingCareReply &&
+                caretakerActor.taskKind !== 'break_active' &&
+                cSpeechNow !== farmerActor.lastCaretakerBubbleSpoken &&
+                dCareReply <= 4.8
+              ) {
+                farmerActor.lastCaretakerBubbleSpoken = cSpeechNow;
+                farmerActor.lastReplyAtMs = realNowMs;
+                clearHeldProps();
+                farmerActor.mode = 'reply_caretaker';
+                farmerActor.timer = 3.2;
+                farmerActor.replyTargetX = caretakerActor.g.position.x;
+                farmerActor.replyTargetZ = caretakerActor.g.position.z;
+                farmerActor.replySpeechLine = pickOwnerReplyToCaretaker(
+                  workingC?.name || 'Cuidador',
+                  moodScoreRef.current,
+                  cSpeechNow
+                );
+              }
+
               farmerActor.timer -= dt;
-              const obsModes: FarmerMode[] = ['observe_watch', 'observe_coffee', 'observe_book', 'observe_exercise'];
-              const insideNow = hasPen && farmerActor.g.position.x > -half - 0.5 && farmerActor.g.position.x < half + 0.5 && farmerActor.g.position.z > -half - 0.5 && farmerActor.g.position.z < half + 0.5;
+              const obsModes: FarmerMode[] = [
+                'observe_watch', 'observe_stroll', 'observe_coffee', 'observe_book',
+                'observe_exercise', 'house_chill', 'farm_tend_water', 'farm_tend_till',
+                'land_survey', 'reply_caretaker',
+              ];
+              const fLocPen = hasPen ? worldToPenLocal(farmerActor.g.position.x, farmerActor.g.position.z) : { lx: 0, lz: 0 };
+              const insideNow = hasPen && fLocPen.lx > -half + 0.05 && fLocPen.lx < half - 0.05 && Math.abs(fLocPen.lz) < half - 0.05;
               if (farmerActor.timer <= 0 || !obsModes.includes(farmerActor.mode) || insideNow) {
                 clearHeldProps();
-                const nextObs = obsModes[Math.floor(Math.random() * obsModes.length)];
-                farmerActor.mode = nextObs;
-                farmerActor.timer = 6.5 + Math.random() * 4.5;
-                if (hasPen) {
-                  // Fica do lado de fora da cerca observando o curral sem interferir
-                  const southSpot = Math.random() < 0.45;
-                  farmerActor.tx = southSpot ? (-half * 0.4 + Math.random() * half * 0.9) : (-half - 1.65 - Math.random() * 1.35);
-                  farmerActor.tz = southSpot ? (half + 1.55 + Math.random() * 0.9) : (-2.0 + Math.random() * 5.0);
-                } else {
-                  farmerActor.tx = -2.4 + Math.random() * 4.8;
-                  farmerActor.tz = barnZ + 2.5 + Math.random() * 1.6;
+                const slotsNow = (cropSlotsRef.current || []).slice(0, activeHortaCount);
+                const unwateredSlot = hasHorta ? slotsNow.find(sl => sl.state === 'planted' && !sl.watered) : undefined;
+                const rawSlot = hasHorta ? slotsNow.find(sl => sl.state === 'raw') : undefined;
+                const lastObs = farmerActor.lastObserveMode;
+                const canHouseChill = !farmerActor.lastHouseChillAt || (realNowMs - farmerActor.lastHouseChillAt > 105000);
+                const canFarmTend = !farmerActor.lastFarmTendAt || (realNowMs - farmerActor.lastFarmTendAt > 75000);
+
+                // Lista ponderada de atividades variadas com anti-repetição e cooldown para casa/horta
+                const candidates: FarmerMode[] = ['observe_stroll', 'land_survey'];
+                if (lastObs !== 'observe_stroll') candidates.push('observe_stroll');
+                if (lastObs !== 'land_survey') candidates.push('land_survey');
+                if (lastObs !== 'observe_book') candidates.push('observe_book');
+                if (lastObs !== 'observe_watch') candidates.push('observe_watch');
+                if (lastObs !== 'observe_exercise' && Math.random() < 0.45) candidates.push('observe_exercise');
+                if (!farmerActor.morningDidCoffee && lastObs !== 'observe_coffee') candidates.push('observe_coffee');
+                if (canHouseChill && lastObs !== 'house_chill') candidates.push('house_chill');
+                if (hasHorta && canFarmTend && (unwateredSlot || rawSlot) && lastObs !== 'farm_tend_water' && lastObs !== 'farm_tend_till') {
+                  candidates.push(unwateredSlot ? 'farm_tend_water' : 'farm_tend_till');
                 }
-                if (nextObs === 'observe_coffee') {
-                  const mug = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.18), new THREE.MeshStandardMaterial({ color: 0xfef3c7 }));
-                  farmerActor.heldItemGroup.add(mug);
-                  farmerActor.morningProp = 'coffee';
-                } else if (nextObs === 'observe_book') {
-                  const book = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.24), new THREE.MeshStandardMaterial({ color: 0x3b82f6 }));
-                  farmerActor.heldItemGroup.add(book);
-                  farmerActor.morningProp = 'book';
+
+                let nextObs = candidates[Math.floor(Math.random() * candidates.length)] || 'observe_stroll';
+                if (nextObs === lastObs && candidates.length > 1) {
+                  const others = candidates.filter(m => m !== lastObs);
+                  nextObs = others[Math.floor(Math.random() * others.length)];
+                }
+                if (nextObs === 'farm_tend_water' && unwateredSlot) {
+                  farmerActor.tendSlotIndex = unwateredSlot.index;
+                  farmerActor.lastFarmTendAt = realNowMs;
+                } else if (nextObs === 'farm_tend_till' && rawSlot) {
+                  farmerActor.tendSlotIndex = rawSlot.index;
+                  farmerActor.lastFarmTendAt = realNowMs;
+                }
+                if (nextObs === 'observe_coffee') farmerActor.morningDidCoffee = true;
+
+                farmerActor.lastObserveMode = nextObs;
+                farmerActor.mode = nextObs;
+                farmerActor.actionElapsed = 0;
+
+                const approxHa = Math.max(0.5, Number(((ownedHalfMeters * ownedHalfMeters) / 500).toFixed(1)));
+                if (nextObs === 'house_chill') {
+                  farmerActor.lastHouseChillAt = realNowMs;
+                  prefetchAiOwnerThought({ kind: 'house', moodScore: moodScoreRef.current, ownerGender, hectares: approxHa, caretakerName: workingC?.name });
+                  farmerActor.houseState = 'walking_to_door';
+                  farmerActor.doorTimer = 0;
+                  farmerActor.timer = 35 + Math.random() * 20;
+                  farmerActor.speechLine = 'Vou fazer umas coisas lá dentro! 🏡☕';
+                } else if ((nextObs === 'farm_tend_water' || nextObs === 'farm_tend_till') && farmerActor.tendSlotIndex !== undefined) {
+                  const sp = slotWorld(farmerActor.tendSlotIndex);
+                  farmerActor.tx = sp.x + 0.72;
+                  farmerActor.tz = sp.z + 0.65;
+                  farmerActor.timer = 18;
+                  if (nextObs === 'farm_tend_water') {
+                    farmerActor.heldItemGroup.add(createHeldBucketMesh('water'));
+                    farmerActor.morningProp = 'water';
+                  }
+                } else if (nextObs === 'land_survey') {
+                  prefetchAiOwnerThought({ kind: 'land', moodScore: moodScoreRef.current, ownerGender, hectares: approxHa, caretakerName: workingC?.name });
+                  const maxR = Math.max(8, ownedHalfMeters - 2.4);
+                  const ang = Math.random() * Math.PI * 2;
+                  const distSurvey = Math.max(half + 2.8, maxR * (0.45 + Math.random() * 0.45));
+                  const candX = Math.max(-maxR, Math.min(maxR, Math.cos(ang) * distSurvey));
+                  const candZ = Math.max(-maxR, Math.min(maxR, Math.sin(ang) * distSurvey));
+                  const safeLand = resolveStaticCollision(candX, candZ, 0.45, true, undefined, undefined, candX, candZ);
+                  farmerActor.tx = safeLand.x;
+                  farmerActor.tz = safeLand.z;
+                  farmerActor.timer = 18 + Math.random() * 10;
+                  farmerActor.speechLine = pickOwnerLandSurveyLine(approxHa, moodScoreRef.current);
+                } else {
+                  farmerActor.timer = nextObs === 'observe_stroll' ? (16 + Math.random() * 10) : (18 + Math.random() * 12);
+                  if (hasPen) {
+                    const southSpot = nextObs === 'observe_stroll' ? Math.random() < 0.65 : Math.random() < 0.45;
+                    farmerActor.tx = southSpot ? (-half * 0.4 + Math.random() * half * 0.9) : (-half - 1.75 - Math.random() * 1.5);
+                    farmerActor.tz = southSpot ? (half + 1.65 + Math.random() * 1.2) : (-2.0 + Math.random() * 5.0);
+                  } else {
+                    farmerActor.tx = -3.0 + Math.random() * 6.0;
+                    farmerActor.tz = barnZ + 2.5 + Math.random() * 2.0;
+                  }
+                  if (nextObs === 'observe_coffee') {
+                    const mug = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.18), new THREE.MeshStandardMaterial({ color: 0xfef3c7 }));
+                    farmerActor.heldItemGroup.add(mug);
+                    farmerActor.morningProp = 'coffee';
+                  } else if (nextObs === 'observe_book') {
+                    const book = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.24), new THREE.MeshStandardMaterial({ color: 0x3b82f6 }));
+                    farmerActor.heldItemGroup.add(book);
+                    farmerActor.morningProp = 'book';
+                  }
                 }
               }
-              const arrivedObs = walkAlongBarnRoute(farmerActor.tx, farmerActor.tz, 3.0);
-              if (!arrivedObs) {
-                setActorBubble(farmerActor, 'Indo observar lá fora... 🌿', 'thought');
-              } else {
-                const lookTargetX = caretakerActor ? caretakerActor.g.position.x : 0;
-                const lookTargetZ = caretakerActor ? caretakerActor.g.position.z : 0;
-                farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(lookTargetX - farmerActor.g.position.x, lookTargetZ - farmerActor.g.position.z), 0.12);
-                farmerActor.g.rotation.y = farmerActor.yaw;
-                farmerActor.g.position.y = 0;
-                if (farmerActor.mode === 'observe_coffee') {
-                  farmerActor.domArm.rotation.x = -0.85 + Math.sin(t * 2.4) * 0.35;
-                  farmerActor.heldItemGroup.rotation.x = -farmerActor.domArm.rotation.x * 0.85;
-                  setActorBubble(farmerActor, pickFarmerWatchPhrase(getLivingRanchPetRefs()), 'speech');
-                } else if (farmerActor.mode === 'observe_book') {
-                  farmerActor.domArm.rotation.x = -0.95;
-                  farmerActor.offArm.rotation.x = -0.85;
-                  farmerActor.heldItemGroup.rotation.x = 0.75;
-                  farmerActor.po.skin.head.rotation.y = Math.sin(t * 1.6) * 0.16;
-                  setActorBubble(farmerActor, 'Lendo um livro de fora 📖😌', 'speech');
-                } else if (farmerActor.mode === 'observe_exercise') {
-                  const ex = Math.sin(t * 6.5);
-                  farmerActor.po.skin.rightArm.rotation.z = -0.55 - Math.abs(ex) * 1.6;
-                  farmerActor.po.skin.leftArm.rotation.z = 0.55 + Math.abs(ex) * 1.6;
-                  farmerActor.g.position.y = Math.abs(ex) * 0.12;
-                  setActorBubble(farmerActor, 'Exercícios ao ar livre 💪🌿', 'speech');
+
+              if (farmerActor.mode === 'reply_caretaker') {
+                const rx = farmerActor.replyTargetX ?? (caretakerActor ? caretakerActor.g.position.x : 0);
+                const rz = farmerActor.replyTargetZ ?? (caretakerActor ? caretakerActor.g.position.z : 0);
+                const dToC = Math.hypot(rx - farmerActor.g.position.x, rz - farmerActor.g.position.z);
+                if (dToC > 3.6) {
+                  walkAlongBarnRoute(rx + 1.35, rz + 1.15, 2.3);
                 } else {
-                  farmerActor.po.skin.head.rotation.y = Math.sin(t * 1.2) * 0.25;
-                  setActorBubble(farmerActor, `Observando ${workingC?.name || 'o rancho'} trabalhar 👀✨`, 'speech');
+                  try { farmerActor.po.skin.resetJoints(); } catch {}
+                  farmerActor.g.position.y = 0;
+                  farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(rx - farmerActor.g.position.x, rz - farmerActor.g.position.z), 0.16);
+                  farmerActor.g.rotation.y = farmerActor.yaw;
+                  farmerActor.domArm.rotation.x = -0.85 + Math.sin(t * 7.5) * 0.26;
+                  farmerActor.po.skin.head.rotation.x = Math.sin(t * 4.5) * 0.08;
+                }
+                setActorBubble(farmerActor, farmerActor.replySpeechLine || 'Combinado! 👍', 'speech');
+              } else if (farmerActor.mode === 'farm_tend_water' || farmerActor.mode === 'farm_tend_till') {
+                const arrivedFarm = walkAlongBarnRoute(farmerActor.tx, farmerActor.tz, 2.45);
+                if (!arrivedFarm) {
+                  setActorBubble(farmerActor, farmerActor.mode === 'farm_tend_water' ? '💧 Indo regar a horta...' : '🪴 Indo arar a terra...', 'thought');
+                } else {
+                  farmerActor.actionElapsed += dt;
+                  const sIdx = farmerActor.tendSlotIndex ?? 0;
+                  const sp = slotWorld(sIdx);
+                  farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(sp.x - farmerActor.g.position.x, sp.z - farmerActor.g.position.z), 0.18);
+                  farmerActor.g.rotation.y = farmerActor.yaw;
+                  farmerActor.domArm.rotation.x = -0.8 + Math.sin(t * 9) * 0.35;
+                  setActorBubble(farmerActor, farmerActor.mode === 'farm_tend_water' ? 'Regando as mudinhas! 💧🌱' : 'Arando e preparando o solo! 🌾🪴', 'speech');
+                  if (farmerActor.actionElapsed >= 2.4) {
+                    const tendKind = farmerActor.mode === 'farm_tend_water' ? 'water' : 'till';
+                    onOwnerFarmTendRef.current?.(tendKind, sIdx);
+                    clearHeldProps();
+                    farmerActor.timer = 0;
+                  }
+                }
+              } else if (farmerActor.mode !== 'house_chill') {
+                const arrivedObs = walkAlongBarnRoute(farmerActor.tx, farmerActor.tz, 2.35);
+                if (!arrivedObs) {
+                  setActorBubble(
+                    farmerActor,
+                    farmerActor.mode === 'land_survey'
+                      ? '🗺️ Explorando o terreno...'
+                      : farmerActor.mode === 'observe_stroll'
+                        ? '🌿'
+                        : '👀',
+                    'thought'
+                  );
+                } else {
+                  farmerActor.g.position.y = 0;
+                  if (farmerActor.mode === 'land_survey') {
+                    farmerActor.yaw = lerpAngle(farmerActor.yaw, farmerActor.yaw + Math.sin(t * 0.45) * 0.04, 0.15);
+                    farmerActor.g.rotation.y = farmerActor.yaw;
+                    farmerActor.po.skin.head.rotation.y = Math.sin(t * 1.1) * 0.36;
+                    setActorBubble(farmerActor, farmerActor.speechLine || pickOwnerLandSurveyLine(Math.max(0.5, Number(((ownedHalfMeters * ownedHalfMeters) / 500).toFixed(1))), moodScoreRef.current), 'speech');
+                  } else {
+                    const lookTargetX = caretakerActor ? caretakerActor.g.position.x : 0;
+                    const lookTargetZ = caretakerActor ? caretakerActor.g.position.z : 0;
+                    farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(lookTargetX - farmerActor.g.position.x, lookTargetZ - farmerActor.g.position.z), 0.12);
+                    farmerActor.g.rotation.y = farmerActor.yaw;
+                    if (farmerActor.mode === 'observe_coffee') {
+                      farmerActor.domArm.rotation.x = -0.85 + Math.sin(t * 2.4) * 0.35;
+                      farmerActor.heldItemGroup.rotation.x = -farmerActor.domArm.rotation.x * 0.85;
+                      setActorBubble(farmerActor, pickFarmerWatchPhrase(getLivingRanchPetRefs()), 'speech');
+                    } else if (farmerActor.mode === 'observe_book') {
+                      farmerActor.domArm.rotation.x = -0.95;
+                      farmerActor.offArm.rotation.x = -0.85;
+                      farmerActor.heldItemGroup.rotation.x = 0.75;
+                      farmerActor.po.skin.head.rotation.y = Math.sin(t * 1.6) * 0.16;
+                      setActorBubble(farmerActor, 'Lendo um livro de fora 📖😌', 'speech');
+                    } else if (farmerActor.mode === 'observe_exercise') {
+                      const ex = Math.sin(t * 6.5);
+                      farmerActor.po.skin.rightArm.rotation.z = -0.55 - Math.abs(ex) * 1.6;
+                      farmerActor.po.skin.leftArm.rotation.z = 0.55 + Math.abs(ex) * 1.6;
+                      farmerActor.g.position.y = Math.abs(ex) * 0.12;
+                      setActorBubble(farmerActor, 'Alongando ao ar livre 💪🌿', 'speech');
+                    } else if (farmerActor.mode === 'observe_stroll') {
+                      farmerActor.po.skin.head.rotation.y = Math.sin(t * 1.1) * 0.28;
+                      setActorBubble(farmerActor, 'Dando uma volta pelo sítio 🏡🌿', 'thought');
+                    } else {
+                      farmerActor.po.skin.head.rotation.y = Math.sin(t * 1.2) * 0.25;
+                      setActorBubble(farmerActor, `Dando uma olhada no serviço de ${workingC?.name || 'quem cuida'} 👀`, 'speech');
+                    }
+                  }
                 }
               }
             }
-          } else if (farmerActor.autoSwappedCasual && !workOutfitRef.current && !visitorNameRef.current) {
+          } else if (farmerActor.autoSwappedCasual && !workOutfitRef.current && !visitorNameRef.current && !(workingC && careStNow?.onDuty)) {
             clearHeldProps();
             farmerActor.g.position.y = 0;
             farmerActor.changingToCasual = 'to_work';
@@ -5537,11 +7552,17 @@ export default function Ranch3D({
             farmerActor.doorTimer = 0;
             farmerActor.speechLine = 'Cuidador saiu! Voltando pra lida 🧑‍🌾';
           } else {
-            if (farmerActor.morningProp) clearHeldProps();
+            if (farmerActor.morningProp && !farmerBusyWithWork) clearHeldProps();
             farmerActor.g.position.y = 0;
-            // Modo autônomo normal do fazendeiro (caminhada natural e animada)
-            farmerActor.timer -= dt;
-            if (farmerActor.timer <= 0 && farmerActor.mode !== 'carry_poop_compost' && (!hasPen || farmerActor.g.position.x > -half + 0.35)) {
+            // Modo autônomo normal do fazendeiro: nunca cancela tarefa de trabalho no meio do caminho!
+            const autoWorkLocked =
+              farmerActor.mode === 'clean_poop' ||
+              farmerActor.mode === 'carry_poop_compost' ||
+              farmerActor.mode === 'fork' ||
+              farmerActor.mode === 'feed' ||
+              farmerActor.mode === 'pet_interact';
+            if (!autoWorkLocked) farmerActor.timer -= dt;
+            if (!autoWorkLocked && farmerActor.timer <= 0 && (!hasPen || farmerActor.g.position.x > -half + 0.35)) {
               const living = petGroups.filter(x => !x.dead && !x.isNeighborStray);
               const lonelyPet = living.find(x => (x.interaction < 80 || x.sad) && x.mode !== 'sleep');
               const hungryPet = living.find(x => x.hunger < 80);
@@ -5557,7 +7578,7 @@ export default function Ranch3D({
                 farmerActor.targetPoop = pp;
                 farmerActor.tx = cleanTarget.x;
                 farmerActor.tz = cleanTarget.z;
-                farmerActor.timer = 6.0;
+                farmerActor.timer = 12.0;
                 farmerActor.speechLine = hasCompost
                   ? ['Coletando p/ composteira! ♻️', 'Levando à composteira!'][Math.floor(Math.random() * 2)]
                   : ['Limpando o cercado! 🧹', 'Deixando tudo limpo!'][Math.floor(Math.random() * 2)];
@@ -5566,7 +7587,7 @@ export default function Ranch3D({
                 farmerActor.mode = 'fork';
                 farmerActor.tx = forkTarget.x;
                 farmerActor.tz = forkTarget.z;
-                farmerActor.timer = 4.2;
+                farmerActor.timer = 8.0;
                 farmerActor.speechLine = ['Arrumando a palha! 🌾', 'Cama fofinha de novo!'][Math.floor(Math.random() * 2)];
               } else if (lonelyPet) {
                 const lTerms = petGenderTerms(lonelyPet);
@@ -5576,17 +7597,17 @@ export default function Ranch3D({
                 farmerActor.targetPetId = lonelyPet.id;
                 farmerActor.tx = petSpot.x;
                 farmerActor.tz = petSpot.z;
-                farmerActor.timer = 4.2;
+                farmerActor.timer = 8.0;
                 farmerActor.speechLine = [
                   `Carinho ${lTerms.toTarget}! 💚`,
                   `Estou aqui, ${lTerms.callName}!`,
                 ][Math.floor(Math.random() * 2)];
               } else if (hungryPet && hasFood && foodLevelRef.current > 5) {
-                const feedSpot = findClearSpotNear(foodPos.x, foodPos.z + 1.05 * obsScale, 0.45);
+                const feedSpot = findClearSpotNear(foodPos.x, foodPos.z + 1.05 * obsScale, 0.45, 'food');
                 farmerActor.mode = 'feed';
                 farmerActor.tx = feedSpot.x;
                 farmerActor.tz = feedSpot.z;
-                farmerActor.timer = 3.8;
+                farmerActor.timer = 8.0;
                 farmerActor.speechLine = ['Repondo a ração! 🥣', 'Comida fresquinha!'][Math.floor(Math.random() * 2)];
               } else if (living.length > 0 && Math.random() < 0.55) {
                 const targetPet = living[Math.floor(Math.random() * living.length)];
@@ -5596,7 +7617,7 @@ export default function Ranch3D({
                 farmerActor.targetPetId = targetPet.id;
                 farmerActor.tx = petSpot.x;
                 farmerActor.tz = petSpot.z;
-                farmerActor.timer = 3.8 + Math.random() * 1.5;
+                farmerActor.timer = 8.0;
                 farmerActor.speechLine = pickFarmerAffectionLine(targetPet, Boolean(dayNightRef.current?.isSleepingHours), visitorNameRef.current);
               } else {
                 const p = placeAt();
@@ -5605,17 +7626,17 @@ export default function Ranch3D({
               }
             }
             const isCompostTrip = farmerActor.mode === 'carry_poop_compost';
-            const autoGoal = computeRouteGoal(farmerActor.g.position.x, farmerActor.g.position.z, farmerActor.tx, farmerActor.tz);
-            const autoGoalX = autoGoal.x;
-            const autoGoalZ = autoGoal.z;
-            const crossingGate = autoGoalX !== farmerActor.tx || autoGoalZ !== farmerActor.tz;
-            const fdx = autoGoalX - farmerActor.g.position.x;
-            const fdz = autoGoalZ - farmerActor.g.position.z;
-            const fdist = Math.hypot(fdx, fdz);
             const interactPet = farmerActor.targetPetId ? petGroups.find(p => p.id === farmerActor!.targetPetId) : null;
+            if (farmerActor.mode === 'pet_interact' && interactPet && !interactPet.dead && Math.hypot(interactPet.g.position.x - farmerActor.tx, interactPet.g.position.z - farmerActor.tz) > 1.35) {
+              const pOut = hasPen && (interactPet.g.position.x < -half || Math.abs(interactPet.g.position.z) > half);
+              const nextPSpot = findClearSpotNear(interactPet.g.position.x, interactPet.g.position.z, 0.45, 'hay', undefined, pOut);
+              farmerActor.tx = nextPSpot.x;
+              farmerActor.tz = nextPSpot.z;
+            }
             const closeToTargetPet = Boolean(
               farmerActor.mode === 'pet_interact' &&
               interactPet &&
+              !interactPet.dead &&
               Math.hypot(interactPet.g.position.x - farmerActor.g.position.x, interactPet.g.position.z - farmerActor.g.position.z) <= 1.48
             );
             const closeToPoop = Boolean(
@@ -5623,74 +7644,29 @@ export default function Ranch3D({
               farmerActor.targetPoop &&
               Math.hypot(farmerActor.targetPoop.x - farmerActor.g.position.x, farmerActor.targetPoop.z - farmerActor.g.position.z) <= 1.55
             );
-            const fMoving = (fdist > 0.34 && !closeToTargetPet && !closeToPoop) || crossingGate;
-            if (fMoving) {
-              farmerActor.curSpeed = THREE.MathUtils.lerp(farmerActor.curSpeed, isCompostTrip ? 4.0 : 3.2, 0.16);
-              let fvx = fdx / Math.max(0.01, fdist);
-              let fvz = fdz / Math.max(0.01, fdist);
-              // Reduz repulsão de pets quando o fazendeiro está indo cumprir tarefa, e desliga se estiver tentando desviar!
-              if (farmerActor.stuckTime <= 0.25) {
-                const isTaskMode = farmerActor.mode !== 'stroll';
-                const fMinDist = isTaskMode ? 0.68 : 1.05;
-                const pushWeight = isTaskMode ? 0.35 : 0.85;
-                for (const pg of petGroups) {
-                  if (pg.dead) continue;
-                  if (pg.id === farmerActor.targetPetId) continue;
-                  const ox = farmerActor.g.position.x - pg.g.position.x;
-                  const oz = farmerActor.g.position.z - pg.g.position.z;
-                  const od = Math.hypot(ox, oz);
-                  if (od > 0.001 && od < fMinDist) {
-                    const push = (fMinDist - od) / fMinDist;
-                    fvx += (ox / od) * push * pushWeight - (oz / od) * push * 0.45;
-                    fvz += (oz / od) * push * pushWeight + (ox / od) * push * 0.45;
-                  }
-                }
+            const fIgnoreTag = isCompostTrip ? 'compost' : farmerActor.mode === 'feed' ? 'food' : (farmerActor.mode === 'pet_interact' || farmerActor.mode === 'clean_poop' || farmerActor.mode === 'fork') ? 'hay' : undefined;
+            const carePosF = caretakerActor && caretakerActor.g.visible ? { x: caretakerActor.g.position.x, z: caretakerActor.g.position.z } : null;
+            const routeResF = (closeToTargetPet || closeToPoop)
+              ? { arrived: true, dx: 0, dz: 0 }
+              : advanceFluidHumanRoute(
+                  farmerActor,
+                  farmerActor.tx,
+                  farmerActor.tz,
+                  (isCompostTrip ? 3.85 : 3.05) * moodWorkSpeedRef.current,
+                  dt,
+                  t,
+                  0.34,
+                  fIgnoreTag,
+                  carePosF
+                );
+            if (!routeResF.arrived) {
+              if (Math.hypot(routeResF.dx, routeResF.dz) > 0.02) {
+                farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(routeResF.dx, routeResF.dz), 0.16);
+                farmerActor.g.rotation.y = farmerActor.yaw;
+                farmerActor.phase += dt * 7.5;
+                const a = Math.sin(farmerActor.phase) * 0.65;
+                applyWalkArmPose(farmerActor, a, true);
               }
-              if (farmerActor.stuckTime > 0.28) {
-                const side = farmerActor.stuckSide;
-                const tx = -fvz * side;
-                const tz = fvx * side;
-                fvx = fvx * 0.35 + tx * 0.85;
-                fvz = fvz * 0.35 + tz * 0.85;
-              }
-              const fvLen = Math.hypot(fvx, fvz) || 1;
-              fvx /= fvLen; fvz /= fvLen;
-              const step = Math.min(Math.max(0.05, fdist), farmerActor.curSpeed * dt);
-              const rawFX = farmerActor.g.position.x + fvx * step;
-              const rawFZ = farmerActor.g.position.z + fvz * step;
-              const nextF = crossingGate
-                ? { x: rawFX, z: rawFZ }
-                : resolveStaticCollision(rawFX, rawFZ, 0.42, isCompostTrip || farmerActor.g.position.x < -half, (farmerActor.mode === 'pet_interact' || farmerActor.mode === 'clean_poop' || farmerActor.mode === 'fork' || farmerActor.stuckTime > 0.2) ? 'hay' : undefined);
-              const nextDist = Math.hypot(autoGoalX - nextF.x, autoGoalZ - nextF.z);
-              const distImproved = (farmerActor.lastGoalDist ?? 999) - nextDist;
-              if (!crossingGate && step > 0.005 && distImproved < step * 0.18) {
-                farmerActor.stuckTime += dt;
-                if (farmerActor.stuckTime > 0.85) {
-                  farmerActor.stuckTime = 0;
-                  farmerActor.lastGoalDist = undefined;
-                  farmerActor.stuckSide = -farmerActor.stuckSide;
-                  if (fdist < 2.2 && (farmerActor.mode === 'pet_interact' || farmerActor.mode === 'clean_poop' || farmerActor.mode === 'fork' || farmerActor.mode === 'feed')) {
-                    farmerActor.tx = nextF.x;
-                    farmerActor.tz = nextF.z;
-                  } else if (!isCompostTrip) {
-                    const np = placeAt();
-                    farmerActor.mode = 'stroll';
-                    farmerActor.tx = np.x;
-                    farmerActor.tz = np.z;
-                    farmerActor.timer = 2.0;
-                  }
-                }
-              } else {
-                farmerActor.stuckTime = Math.max(0, farmerActor.stuckTime - dt * 1.5);
-                farmerActor.lastGoalDist = nextDist;
-              }
-              farmerActor.g.position.x = nextF.x;
-              farmerActor.g.position.z = nextF.z;
-              farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(fvx, fvz), 0.16);
-              farmerActor.g.rotation.y = farmerActor.yaw;
-              farmerActor.phase += dt * 7.5;
-              const a = Math.sin(farmerActor.phase) * 0.65;
-              applyWalkArmPose(farmerActor, a, true);
               setActorBubble(farmerActor, isCompostTrip ? '♻️🪣' : farmerActor.mode === 'clean_poop' ? '🧹' : farmerActor.mode === 'fork' ? '🌾' : farmerActor.mode === 'feed' ? '🥣' : null, 'thought');
             } else {
               farmerActor.stuckTime = 0;
@@ -5708,7 +7684,11 @@ export default function Ranch3D({
                   farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(farmerActor.targetPoop.x - farmerActor.g.position.x, farmerActor.targetPoop.z - farmerActor.g.position.z), 0.16);
                   farmerActor.g.rotation.y = farmerActor.yaw;
                   const idxP = poopList.indexOf(farmerActor.targetPoop);
-                  if (idxP !== -1 && farmerActor.actionElapsed >= 0.75) {
+                  if (idxP === -1) {
+                    farmerActor.targetPoop = null;
+                    farmerActor.mode = 'stroll';
+                    farmerActor.timer = 1.6;
+                  } else if (farmerActor.actionElapsed >= 0.75) {
                     scene.remove(farmerActor.targetPoop.mesh);
                     poopList.splice(idxP, 1);
                     farmerActor.targetPoop = null;
@@ -5723,12 +7703,15 @@ export default function Ranch3D({
                       farmerActor.mode = 'carry_poop_compost';
                       farmerActor.tx = compostPos.x;
                       farmerActor.tz = compostPos.z + 1.15 * obsScale;
-                      farmerActor.timer = 11.0;
+                      farmerActor.timer = 15.0;
                     } else {
                       farmerActor.mode = 'stroll';
                       farmerActor.timer = 2.0;
                     }
                   }
+                } else {
+                  farmerActor.mode = 'stroll';
+                  farmerActor.timer = 1.6;
                 }
               } else if (farmerActor.mode === 'carry_poop_compost') {
                 farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(compostPos.x - farmerActor.g.position.x, compostPos.z - farmerActor.g.position.z), 0.2);
@@ -5762,15 +7745,23 @@ export default function Ranch3D({
                 farmerActor.offArm.rotation.x = -0.48 + thrust * 0.34;
                 farmerActor.offArm.rotation.z = -0.45 * armSign;
                 setActorBubble(farmerActor, farmerActor.speechLine || 'Arrumando a palha! 🌾', 'speech');
-                if (hayMessy && farmerActor.timer < 2.6) {
+                if (hayMessy && farmerActor.actionElapsed >= 1.1) {
                   hayMessy = false;
                   onHayTidiedRef.current?.();
+                }
+                if (farmerActor.actionElapsed >= 1.8) {
+                  farmerActor.mode = 'stroll';
+                  farmerActor.timer = 2.0;
                 }
               } else if (farmerActor.mode === 'feed') {
                 farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(foodPos.x - farmerActor.g.position.x, foodPos.z - farmerActor.g.position.z), 0.14);
                 farmerActor.g.rotation.y = farmerActor.yaw;
                 farmerActor.domArm.rotation.x = -0.6 + Math.sin(t * 8) * 0.35;
                 setActorBubble(farmerActor, farmerActor.speechLine || 'Ração fresquinha! 🥣', 'speech');
+                if (farmerActor.actionElapsed >= 1.6) {
+                  farmerActor.mode = 'stroll';
+                  farmerActor.timer = 2.0;
+                }
               } else if (farmerActor.mode === 'pet_interact') {
                 if (interactPet) {
                   farmerActor.yaw = lerpAngle(farmerActor.yaw, Math.atan2(interactPet.g.position.x - farmerActor.g.position.x, interactPet.g.position.z - farmerActor.g.position.z), 0.16);
@@ -5778,6 +7769,10 @@ export default function Ranch3D({
                 }
                 farmerActor.domArm.rotation.x = -0.8 + Math.sin(t * 9) * 0.25;
                 setActorBubble(farmerActor, farmerActor.speechLine || 'Que fofura! 💚', 'speech');
+                if (farmerActor.actionElapsed >= 1.7) {
+                  farmerActor.mode = 'stroll';
+                  farmerActor.timer = 2.0;
+                }
               } else {
                 setActorBubble(farmerActor, Math.sin(t * 0.6) > 0.3 ? '🦋' : '👀', 'thought');
               }
@@ -5827,6 +7822,7 @@ export default function Ranch3D({
             cg.add(cPo);
             const cHand = attachHeldToHand(cPo, sc, curCaretaker.avatarConfig);
             const cHeld = cHand.held;
+            const cFaceRig = attachAvatarFaceRig(cPo, curCaretaker.avatarConfig);
             const subTag = primaryCaretaker?.medicalLeave ? ` (Subst.)` : '';
             const nameBadge = drawBadgeCanvas(`🧑‍🌾 ${curCaretaker.name}${subTag}`, primaryCaretaker?.medicalLeave ? '#f59e0b' : '#10b981');
             const nameSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameBadge.tex, transparent: true, depthTest: false }));
@@ -5840,10 +7836,87 @@ export default function Ranch3D({
             cg.add(cBubble);
 
             const needsIntro = !isCaretakerIntroduced(primaryCaretaker);
-            const st0 = getCaretakerWorkStatus(primaryCaretaker || curCaretaker, getRealUtcMs());
-            const spawnZ = (st0.onDuty && !needsIntro) ? 1.5 : (penLimit + 22);
-            const spawnX = (st0.onDuty && !needsIntro) ? 2.4 : (hasPen ? -half - 1.5 : -1.5);
+            const nowMsInit = getRealUtcMs();
+            const st0 = getCaretakerWorkStatus(primaryCaretaker || curCaretaker, nowMsInit);
+            const liveDayKey = new Date(nowMsInit - 3 * 3600000).toISOString().slice(0, 10);
+            const freshSnap = getRanchSession(sessionOwnerId);
+            const savedCare = freshSnap?.caretaker;
+            const snapAgeSec = freshSnap?.savedAt ? Math.max(0, (Date.now() - freshSnap.savedAt) / 1000) : 99999;
+            const canResumeSameDay = Boolean(st0.onDuty && !needsIntro && savedCare && savedCare.id === curCaretaker.id && savedCare.dayKey === liveDayKey && savedCare.onboardPhase === 'done');
+            const resumeExact = Boolean(canResumeSameDay && snapAgeSec < 900);
+            const hiredMs0 = primaryCaretaker?.contract?.hiredAt ? Date.parse(primaryCaretaker.contract.hiredAt) : NaN;
+            const pastMorningWindow = Number.isFinite(hiredMs0) && (nowMsInit - hiredMs0) > 20 * 60 * 1000;
+            const resumeMidShift = Boolean(st0.onDuty && !needsIntro && !resumeExact && (canResumeSameDay || pastMorningWindow));
+
+            const farHorizonZ = Math.max(penLimit + 38, ownedHalfMeters + 16);
+            const farHorizonX = hasPen ? -half - 2.0 : -2.0;
+            const midSpot = hasPen ? findClearSpotNear(Math.random() < 0.55 ? 0 : -half - 1.5, 1.4, 0.45, undefined, undefined, true) : { x: 0.8, z: 2.2 };
+
+            let spawnX = (st0.onDuty && !needsIntro) ? (hasPen ? -half - 2.2 : -2.2) : farHorizonX;
+            let spawnZ = (st0.onDuty && !needsIntro) ? (penLimit + 10) : farHorizonZ;
+            let initTx = needsIntro ? (hasPen ? -half - 1.3 : -1.4) : (hasPen ? -half - 1.2 : 1.2);
+            let initTz = needsIntro ? 4.2 : 2.2;
+            let initYaw = Math.PI;
+            let initTaskKind = needsIntro ? 'onboarding' : 'idle';
+            let initTaskTimer = 1.5;
+            let initTargetPetId: string | undefined;
+            let initTargetSlotIndex: number | undefined;
+            let initBathReturnAfter: boolean | undefined;
+            let initPendingProp: 'none' | 'crate' | 'bucket_empty' | 'bucket_full' | 'bucket_poop' | undefined;
+            let initSpeechLine = needsIntro
+              ? pickCaretakerTaskLine('arriving_horizon', st0.personality, '', curCaretaker.gender, ownerGender)
+              : (st0.onDuty ? pickCaretakerMorningLine(getLivingRanchPetRefs(), st0.isLateType, st0.personality, curCaretaker.gender, getCaretakerOverallFamiliarity(primaryCaretaker, curCaretaker, nowMsInit)) : undefined);
+
+            if (resumeExact && savedCare) {
+              spawnX = savedCare.x;
+              spawnZ = savedCare.z;
+              initYaw = savedCare.yaw;
+              initTx = savedCare.tx;
+              initTz = savedCare.tz;
+              initTaskTimer = Math.max(0.2, savedCare.taskTimer || 1.5);
+              initTargetPetId = savedCare.targetPetId;
+              initTargetSlotIndex = savedCare.targetSlotIndex;
+              initBathReturnAfter = savedCare.bathReturnAfter;
+              initTaskKind = savedCare.taskKind || 'idle';
+              initSpeechLine = savedCare.speechLine;
+              if (savedCare.heldProp && ['crate', 'bucket_empty', 'bucket_full', 'bucket_poop'].includes(savedCare.heldProp)) {
+                initPendingProp = savedCare.heldProp as any;
+              }
+              if (savedCare.didCheckOpenGate) caretakerDidCheckOpenGate = true;
+              // Valida se o pet alvo ainda existe e está vivo ao retomar ação em andamento (usa petsRef para evitar race no carregamento)
+              const needsPetKinds = ['feed_pet', 'water_pet', 'interact_pet', 'bottle_orphan', 'bath_pet_fetch', 'bath_pet_lead', 'bath_pet_scrub', 'bath_pet_return'];
+              if (needsPetKinds.includes(initTaskKind)) {
+                const tpRef = initTargetPetId ? petsRef.current.find(p => p.id === initTargetPetId && p.state !== 'dead') : null;
+                if (!tpRef) {
+                  initTaskKind = 'idle';
+                  initTargetPetId = undefined;
+                  initTaskTimer = 1.0;
+                  initSpeechLine = undefined;
+                } else if (initTaskKind === 'bath_pet_lead' || initTaskKind === 'bath_pet_scrub' || initTaskKind === 'bath_pet_return') {
+                  const tpActor = petGroups.find(p => p.id === initTargetPetId && !p.dead);
+                  if (tpActor) {
+                    tpActor.mode = 'care_hold';
+                    if (initTaskKind === 'bath_pet_scrub') tpActor.g.position.set(bathPos.x, 0, bathPos.z);
+                  }
+                }
+              }
+            } else if (resumeMidShift) {
+              spawnX = midSpot.x;
+              spawnZ = midSpot.z;
+              initTx = midSpot.x;
+              initTz = midSpot.z;
+              initTaskKind = 'idle';
+              initTaskTimer = 1.2;
+              caretakerDidCheckOpenGate = Boolean(savedCare?.didCheckOpenGate ?? true);
+              initSpeechLine = pickCaretakerTaskLine('idle', st0.personality, '', curCaretaker.gender, ownerGender, {
+                pets: getLivingRanchPetRefs(),
+                familiarity: getCaretakerOverallFamiliarity(primaryCaretaker, curCaretaker, nowMsInit),
+                traits: curCaretaker.traits,
+              });
+            }
+
             cg.position.set(spawnX, 0, spawnZ);
+            cg.rotation.y = initYaw;
             cg.visible = st0.onDuty;
             scene.add(cg);
 
@@ -5855,19 +7928,26 @@ export default function Ranch3D({
               domArm: cHand.domArm,
               offArm: cHand.offArm,
               heldItemGroup: cHeld,
+              faceRig: cFaceRig,
+              pendingHeldProp: initPendingProp,
               bubble: cBubble,
+              stuckTime: 0,
+              stuckSide: 1,
               onboardPhase: needsIntro ? 'horizon_approach' : 'done',
               onboardTimer: 0,
               onboardPetIds: [],
               onboardPetIdx: 0,
               pumpTimer: 0,
-              tx: needsIntro ? (hasPen ? -half - 1.3 : -1.4) : 1.5,
-              tz: needsIntro ? 4.2 : 1.2,
-              yaw: Math.PI,
+              tx: initTx,
+              tz: initTz,
+              yaw: initYaw,
               phase: 0,
-              taskTimer: 1.5,
-              taskKind: needsIntro ? 'onboarding' : 'idle',
-              speechLine: needsIntro ? `Chegando do horizonte... 🚶` : (st0.onDuty ? 'Estou cuidando de tudo! 💪' : undefined),
+              taskTimer: initTaskTimer,
+              taskKind: initTaskKind,
+              targetPetId: initTargetPetId,
+              targetSlotIndex: initTargetSlotIndex,
+              bathReturnAfter: initBathReturnAfter,
+              speechLine: initSpeechLine,
               wasOnDuty: st0.onDuty,
             };
           } catch { /* noop */ }
@@ -5882,6 +7962,8 @@ export default function Ranch3D({
         const cSt = getCaretakerWorkStatus(primaryCaretaker || curCaretaker, realNowMs);
         const setCBubble = (text: string | null, kind: 'thought' | 'speech' = 'speech') => {
           if (!caretakerActor) return;
+          caretakerActor.activeBubbleText = text;
+          caretakerActor.activeBubbleKind = kind;
           if (!text) { caretakerActor.bubble.visible = false; caretakerActor.lastBubbleKey = undefined; return; }
           const key = `${kind}:${text}`;
           if (caretakerActor.lastBubbleKey === key) { caretakerActor.bubble.visible = true; return; }
@@ -5898,7 +7980,7 @@ export default function Ranch3D({
           pumpLeverPivot.rotation.z = THREE.MathUtils.lerp(pumpLeverPivot.rotation.z, 0, 0.15);
         }
 
-        const setCaretakerProp = (kind: 'none' | 'crate' | 'bucket_empty' | 'bucket_full' | 'bucket_poop') => {
+        const setCaretakerProp = (kind: 'none' | 'crate' | 'bucket_empty' | 'bucket_full' | 'bucket_poop' | 'coffee_mug' | 'lunch_plate' | 'book') => {
           if (!caretakerActor || caretakerActor.heldProp === kind) return;
           caretakerActor.heldProp = kind;
           while (caretakerActor.heldItemGroup.children.length > 0) {
@@ -5919,26 +8001,44 @@ export default function Ranch3D({
           } else if (kind === 'bucket_empty' || kind === 'bucket_full' || kind === 'bucket_poop') {
             const contents = kind === 'bucket_full' ? 'water' : kind === 'bucket_poop' ? 'poop' : 'empty';
             caretakerActor.heldItemGroup.add(createHeldBucketMesh(contents));
+          } else if (kind === 'coffee_mug') {
+            const mug = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.16), new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.7 }));
+            caretakerActor.heldItemGroup.add(mug);
+          } else if (kind === 'lunch_plate') {
+            const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.07, 0.24), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 }));
+            const food = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.14), new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.85 }));
+            food.position.y = 0.06;
+            plate.add(food);
+            caretakerActor.heldItemGroup.add(plate);
+          } else if (kind === 'book') {
+            const book = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.22), new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.8 }));
+            caretakerActor.heldItemGroup.add(book);
           }
         };
+        if (caretakerActor.pendingHeldProp) {
+          setCaretakerProp(caretakerActor.pendingHeldProp);
+          caretakerActor.pendingHeldProp = undefined;
+        }
 
         const stepCaretakerAlongRoute = (gx: number, gz: number, spd: number) => {
           if (!caretakerActor) return true;
-          const curX = caretakerActor.g.position.x;
-          const curZ = caretakerActor.g.position.z;
-          const wpGoal = computeRouteGoal(curX, curZ, gx, gz);
-          const goalX = wpGoal.x;
-          const goalZ = wpGoal.z;
-          const dx = goalX - curX;
-          const dz = goalZ - curZ;
-          const d = Math.hypot(dx, dz);
           const cPers = cSt.personality;
-          if (d > 0.42 || goalX !== gx || goalZ !== gz) {
-            if (d > 0.04) {
-              const stepC = Math.min(d, spd * dt);
-              caretakerActor.g.position.x += (dx / d) * stepC;
-              caretakerActor.g.position.z += (dz / d) * stepC;
-              caretakerActor.yaw = lerpAngle(caretakerActor.yaw, Math.atan2(dx, dz), 0.16);
+          const tk = caretakerActor.taskKind;
+          const ignoreTag =
+            tk === 'deliver_food_trough' ? 'food'
+              : tk === 'deliver_water_bucket' ? 'water'
+                : tk === 'fetch_water_pump' ? 'pump'
+                  : (tk === 'bath_pet_lead' || tk === 'bath_pet_scrub') ? 'bath'
+                    : (tk === 'fetch_food_stock' || tk === 'deliver_harvest_stock') ? 'stock'
+                      : (tk === 'deliver_spoiled_compost' || tk === 'deliver_poop_compost') ? 'compost'
+                        : tk === 'tidy_hay' ? 'hay'
+                          : undefined;
+          const farmPos = farmerActor && farmerActor.g.visible ? { x: farmerActor.g.position.x, z: farmerActor.g.position.z } : null;
+          const res = advanceFluidHumanRoute(caretakerActor, gx, gz, spd, dt, t, 0.42, ignoreTag, farmPos);
+
+          if (!res.arrived) {
+            if (Math.hypot(res.dx, res.dz) > 0.02) {
+              caretakerActor.yaw = lerpAngle(caretakerActor.yaw, Math.atan2(res.dx, res.dz), 0.16);
               caretakerActor.g.rotation.y = caretakerActor.yaw;
               caretakerActor.g.rotation.z = cSt.hasMissingLeg ? Math.sin(t * 7.5) * 0.08 : THREE.MathUtils.lerp(caretakerActor.g.rotation.z, 0, 0.2);
               // Jeito de andar distinto conforme a personalidade do cuidador
@@ -5965,25 +8065,69 @@ export default function Ranch3D({
           return true;
         };
 
-        if (cSt.onDuty) {
+        const isForgetfulCaretaker = curCaretaker.traits.includes('esquecido') || curCaretaker.traits.includes('distraido');
+        const activeBusyTasks = [
+          'fetch_water_pump', 'fetch_water_store', 'deliver_water_bucket',
+          'fetch_food_stock', 'deliver_food_trough', 'harvest_crop', 'deliver_harvest_stock',
+          'clear_spoiled_crop', 'deliver_spoiled_compost', 'clean_poop', 'deliver_poop_compost',
+          'feed_pet', 'water_pet', 'interact_pet', 'bottle_orphan', 'tidy_hay', 'water_crop',
+          'bath_pet_fetch', 'bath_pet_lead', 'bath_pet_scrub', 'bath_pet_return',
+          'break_walk', 'break_active',
+        ];
+        const isCriticalWorkTask = activeBusyTasks.includes(caretakerActor.taskKind) && caretakerActor.taskKind !== 'break_walk' && caretakerActor.taskKind !== 'break_active';
+        const finishPendingShiftTask = Boolean(
+          caretakerActor.wasOnDuty &&
+          isCriticalWorkTask &&
+          (!isForgetfulCaretaker || ['deliver_poop_compost', 'deliver_harvest_stock', 'deliver_spoiled_compost', 'deliver_water_bucket', 'deliver_food_trough', 'bath_pet_lead', 'bath_pet_scrub', 'bath_pet_return'].includes(caretakerActor.taskKind))
+        );
+
+        const ownerOutsideReady = Boolean(
+          farmerActor &&
+          farmerActor.g.visible &&
+          farmerActor.houseState === 'outside' &&
+          !['going_home', 'night_door_complaint'].includes(farmerActor.mode)
+        );
+        const distOwnerCare = ownerOutsideReady && farmerActor
+          ? Math.hypot(farmerActor.g.position.x - caretakerActor.g.position.x, farmerActor.g.position.z - caretakerActor.g.position.z)
+          : 999;
+        const ownerFacingCare = Boolean(
+          ownerOutsideReady &&
+          farmerActor &&
+          distOwnerCare > 0.01 &&
+          (Math.sin(farmerActor.yaw) * ((caretakerActor.g.position.x - farmerActor.g.position.x) / distOwnerCare) +
+            Math.cos(farmerActor.yaw) * ((caretakerActor.g.position.z - farmerActor.g.position.z) / distOwnerCare)) >= 0.35
+        );
+        const ownerNearAndLooking = Boolean(ownerOutsideReady && distOwnerCare <= 5.2 && ownerFacingCare);
+
+        if (cSt.onDuty || finishPendingShiftTask) {
           if (!caretakerActor.wasOnDuty) {
             caretakerActor.wasOnDuty = true;
             caretakerActor.g.visible = true;
             const needsIntro = !isCaretakerIntroduced(primaryCaretaker);
-            caretakerActor.g.position.set(hasPen ? -half - 1.5 : -1.5, 0, needsIntro ? penLimit + 22 : penLimit + 10);
+            const farZ = Math.max(penLimit + 38, ownedHalfMeters + 16);
+            caretakerActor.g.position.set(hasPen ? -half - 2.0 : -2.0, 0, farZ);
             if (needsIntro) {
               caretakerActor.onboardPhase = 'horizon_approach';
               caretakerActor.onboardTimer = 0;
               caretakerActor.onboardPetIds = [];
               caretakerActor.onboardPetIdx = 0;
               caretakerActor.taskKind = 'onboarding';
-              caretakerActor.speechLine = pickCaretakerTaskLine('arriving_horizon', cSt.personality, '', curCaretaker.gender);
+              caretakerActor.speechLine = pickCaretakerTaskLine('arriving_horizon', cSt.personality, '', curCaretaker.gender, ownerGender);
+              caretakerActor.speechDirectedToOwner = false;
             } else {
-              caretakerActor.tx = 1.2;
-              caretakerActor.tz = 1.0;
+              caretakerActor.tx = hasPen ? -half - 1.2 : 1.2;
+              caretakerActor.tz = 2.0;
               caretakerActor.taskKind = 'arriving';
               caretakerActor.taskTimer = 2.6;
-              caretakerActor.speechLine = pickCaretakerMorningLine(getLivingRanchPetRefs(), cSt.isLateType, cSt.personality, curCaretaker.gender);
+              caretakerActor.speechLine = pickCaretakerMorningLine(
+                getLivingRanchPetRefs(),
+                cSt.isLateType,
+                cSt.personality,
+                curCaretaker.gender,
+                getCaretakerOverallFamiliarity(primaryCaretaker, curCaretaker, realNowMs),
+                ownerNearAndLooking
+              );
+              caretakerActor.speechDirectedToOwner = ownerNearAndLooking && isCaretakerSpeechDirectedToOwner(caretakerActor.speechLine);
             }
           }
           caretakerActor.g.visible = true;
@@ -6033,11 +8177,11 @@ export default function Ranch3D({
             setCaretakerProp('none');
             const op = caretakerActor.onboardPhase;
             if (op === 'horizon_approach') {
-              const meetX = farmerActor && farmerActor.houseState === 'outside' ? farmerActor.g.position.x + 1.05 : (hasPen ? -half - 1.2 : -1.2);
-              const meetZ = farmerActor && farmerActor.houseState === 'outside' ? farmerActor.g.position.z + 1.05 : 3.4;
-              const arrivedMeet = stepCaretakerAlongRoute(meetX, meetZ, 2.5 * cSt.walkPaceMult);
-              setCBubble(pickCaretakerTaskLine('arriving_horizon', cSt.personality, '', curCaretaker.gender), 'speech');
-              if (arrivedMeet || caretakerActor.g.position.z <= 4.3) {
+              const meetX = farmerActor && farmerActor.houseState === 'outside' ? farmerActor.g.position.x + 1.15 : (hasPen ? -half - 1.3 : -1.3);
+              const meetZ = farmerActor && farmerActor.houseState === 'outside' ? farmerActor.g.position.z + 1.15 : 3.6;
+              const arrivedMeet = stepCaretakerAlongRoute(meetX, meetZ, 2.55 * cSt.walkPaceMult);
+              setCBubble(pickCaretakerTaskLine('arriving_horizon', cSt.personality, '', curCaretaker.gender, ownerGender), 'speech');
+              if (arrivedMeet) {
                 caretakerActor.onboardPhase = 'greeting_player';
                 caretakerActor.onboardTimer = 0;
               }
@@ -6051,7 +8195,7 @@ export default function Ranch3D({
               caretakerActor.domArm.rotation.x = -0.85 + Math.sin(t * 6.5) * 0.3;
               setCBubble(
                 caretakerActor.onboardTimer < 2.7
-                  ? pickCaretakerTaskLine('greet', cSt.personality, curCaretaker.name, curCaretaker.gender)
+                  ? pickCaretakerTaskLine('greet', cSt.personality, curCaretaker.name, curCaretaker.gender, ownerGender)
                   : (cSt.personality === 'simples'
                       ? 'Vamo lá vê os bichinho du rancho! 🐾'
                       : cSt.personality === 'culto'
@@ -6081,13 +8225,19 @@ export default function Ranch3D({
                 const pSpot = findClearSpotNear(targetPet.g.position.x + 0.9, targetPet.g.position.z + 0.55, 0.45, 'hay');
                 const arrivedPet = stepCaretakerAlongRoute(pSpot.x, pSpot.z, 2.4);
                 if (!arrivedPet) {
-                  setCBubble(`Indo conhecer ${targetPet.name}... 🐾`, 'speech');
+                  setCBubble(`Indo conhecer ${petGenderTerms(targetPet).directName}... 🐾`, 'speech');
                 } else {
+                  if (caretakerActor.onboardTimer === 0) {
+                    bumpCaretakerPetFamiliarity(curCaretaker.id, targetPet.id, 0.16, curCaretaker.traits);
+                  }
                   caretakerActor.onboardTimer += dt;
                   caretakerActor.yaw = lerpAngle(caretakerActor.yaw, Math.atan2(targetPet.g.position.x - caretakerActor.g.position.x, targetPet.g.position.z - caretakerActor.g.position.z), 0.18);
                   caretakerActor.g.rotation.y = caretakerActor.yaw;
                   caretakerActor.domArm.rotation.x = -0.75 + Math.sin(t * 7) * 0.25;
-                  setCBubble(`Oi ${targetPet.name}, muito prazer! 🤗`, 'speech');
+                  setCBubble(
+                    pickCaretakerIntroPetLine(targetPet, cSt.personality, curCaretaker.gender, curCaretaker.traits),
+                    'speech'
+                  );
                   setActorBubble(targetPet, '❤️✨', 'thought');
                   if (caretakerActor.onboardTimer < 0.2) {
                     playPetSound(targetPet, 'grunt', 0.45, 2500, true);
@@ -6125,19 +8275,130 @@ export default function Ranch3D({
             }
           } else {
             // CUIDADOR EM SERVIÇO ATIVO
-            const multiStepBusy = ['fetch_water_pump', 'fetch_water_store', 'deliver_water_bucket', 'fetch_food_stock', 'deliver_food_trough', 'harvest_crop', 'deliver_harvest_stock', 'clear_spoiled_crop', 'deliver_spoiled_compost', 'deliver_poop_compost'].includes(caretakerActor.taskKind);
-            if (!multiStepBusy) caretakerActor.taskTimer -= dt;
-            if (!multiStepBusy && caretakerActor.taskTimer <= 0) {
+            const brMinToday = ((Math.floor((realNowMs - 3 * 3600000) / 60000) % 1440) + 1440) % 1440;
+            const brDateToday = new Date(realNowMs - 3 * 3600000).toISOString().slice(0, 10);
+            if (caretakerActor.breakDayKey !== brDateToday) {
+              caretakerActor.breakDayKey = brDateToday;
+              caretakerActor.didLunchBreak = false;
+              caretakerActor.didAfternoonCoffeeBreak = false;
+              caretakerActor.extraBreaksCount = 0;
+            }
+            const resetCareProgress = () => {
+              if (!caretakerActor) return;
+              caretakerActor.taskStuckElapsed = 0;
+              caretakerActor.taskLastProgressDist = undefined;
+              caretakerActor.taskGhostAttempts = 0;
+            };
+            const multiStepBusy = activeBusyTasks.includes(caretakerActor.taskKind);
+            if (multiStepBusy && caretakerActor.taskKind !== 'break_active') {
+              const curDestDist = Math.hypot(caretakerActor.tx - caretakerActor.g.position.x, caretakerActor.tz - caretakerActor.g.position.z);
+              if (curDestDist <= 0.48) {
+                caretakerActor.taskStuckElapsed = 0;
+                caretakerActor.taskLastProgressDist = curDestDist;
+              } else if ((caretakerActor.taskLastProgressDist ?? 999) - curDestDist < 0.015) {
+                caretakerActor.taskStuckElapsed = (caretakerActor.taskStuckElapsed || 0) + dt;
+                if (caretakerActor.taskStuckElapsed > 4.2) {
+                  caretakerActor.taskStuckElapsed = 0;
+                  caretakerActor.taskGhostAttempts = (caretakerActor.taskGhostAttempts || 0) + 1;
+                  if (isForgetfulCaretaker && caretakerActor.taskGhostAttempts >= 3) {
+                    // Apenas perfis esquecidos/distraídos podem desistir após travamento prolongado, sem sumir com itens recolhidos!
+                    if (caretakerActor.taskKind === 'deliver_poop_compost') {
+                      spawnPoop(hasPen ? Math.max(-half + 0.8, Math.min(half - 0.8, caretakerActor.g.position.x)) : caretakerActor.g.position.x, hasPen ? Math.max(-half + 0.8, Math.min(half - 0.8, caretakerActor.g.position.z)) : caretakerActor.g.position.z);
+                    }
+                    if (!activeCare) {
+                      leadLine.visible = false;
+                      sprayDrops.forEach(d => { d.mesh.visible = false; });
+                    }
+                    const stuckPet = caretakerActor.targetPetId ? petGroups.find(p => p.id === caretakerActor!.targetPetId) : null;
+                    if (stuckPet && stuckPet.mode === 'care_hold') stuckPet.mode = 'pause';
+                    caretakerActor.taskKind = 'idle';
+                    caretakerActor.taskTimer = 2.5;
+                    caretakerActor.speechLine = pickCaretakerTaskLine('forgot', cSt.personality, '', curCaretaker.gender, ownerGender);
+                    setCaretakerProp('none');
+                    resetCareProgress();
+                  } else {
+                    // Perfis não-esquecidos NUNCA cancelam a ação pela metade: ativa desvio direto temporário e conclui o trajeto!
+                    const curRt = caretakerActor.routeState;
+                    caretakerActor.routeState = {
+                      destX: caretakerActor.tx,
+                      destZ: caretakerActor.tz,
+                      waypoints: (caretakerActor.taskGhostAttempts || 0) >= 2 ? [{ x: caretakerActor.tx, z: caretakerActor.tz }] : (curRt?.waypoints?.length ? curRt.waypoints : [{ x: caretakerActor.tx, z: caretakerActor.tz }]),
+                      traveledDist: 0,
+                      startDistToGoal: curDestDist,
+                      lastRerouteAt: t,
+                      rerouteCount: 0,
+                      ghostUntil: t + 3.0,
+                      ghostCenterX: caretakerActor.g.position.x,
+                      ghostCenterZ: caretakerActor.g.position.z,
+                    };
+                  }
+                }
+              } else {
+                caretakerActor.taskLastProgressDist = curDestDist;
+                caretakerActor.taskStuckElapsed = Math.max(0, (caretakerActor.taskStuckElapsed || 0) - dt * 2.5);
+              }
+            } else {
+              resetCareProgress();
+              if (caretakerActor.taskKind !== 'break_walk') {
+                caretakerActor.taskTimer -= dt;
+              }
+            }
+            if (!multiStepBusy && caretakerActor.taskTimer <= 0 && cSt.onDuty) {
               setCaretakerProp('none');
+              resetCareProgress();
               const forgot = Math.random() < cSt.skipChance;
-              if (cSt.isLazy && Math.random() < 0.42) {
-                caretakerActor.taskKind = 'slack';
-                caretakerActor.taskTimer = 4.2 + Math.random() * 2.5;
-                caretakerActor.tx = (Math.random() - 0.5) * Math.max(2, penLimit * 1.1);
-                caretakerActor.tz = (Math.random() - 0.5) * Math.max(2, penLimit * 1.1);
-                caretakerActor.speechLine = Math.random() < 0.5
-                  ? pickCaretakerTaskLine('idle', cSt.personality, '', curCaretaker.gender)
-                  : '☕ Fazendo uma pausa...';
+              const breakCooldownOk = !caretakerActor.lastBreakEndAtMs || (realNowMs - caretakerActor.lastBreakEndAtMs >= 240000);
+              const wantLunchNow = !caretakerActor.didLunchBreak && brMinToday >= 11 * 60 + 30 && brMinToday <= 13 * 60 + 15;
+              const wantAfternoonCoffee = !caretakerActor.didAfternoonCoffeeBreak && brMinToday >= 15 * 60 && brMinToday <= 16 * 60 + 45;
+              const maxExtraBreaks = curCaretaker.traits.includes('preguicoso') ? 2 : 1;
+              const wantExtraBreak =
+                cSt.isLazy &&
+                breakCooldownOk &&
+                (caretakerActor.extraBreaksCount || 0) < maxExtraBreaks &&
+                t > 120 &&
+                Math.random() < 0.22;
+
+              if (wantLunchNow || wantAfternoonCoffee || wantExtraBreak) {
+                let act: 'lunch' | 'coffee' | 'book' | 'exercise' | 'stroll' = 'coffee';
+                let dur = 24 + Math.random() * 12;
+                if (wantLunchNow) {
+                  caretakerActor.didLunchBreak = true;
+                  act = 'lunch';
+                  dur = 30 + Math.random() * 14;
+                } else if (wantAfternoonCoffee) {
+                  caretakerActor.didAfternoonCoffeeBreak = true;
+                  act = 'coffee';
+                  dur = 22 + Math.random() * 12;
+                } else {
+                  caretakerActor.extraBreaksCount = (caretakerActor.extraBreaksCount || 0) + 1;
+                  const pool: Array<'coffee' | 'book' | 'exercise' | 'stroll'> = ['coffee', 'book', 'exercise', 'stroll'];
+                  act = pool[Math.floor(Math.random() * pool.length)];
+                  dur = 20 + Math.random() * 12;
+                }
+                caretakerActor.breakActivity = act;
+                caretakerActor.breakDuration = dur;
+                caretakerActor.taskKind = 'break_walk';
+                // Caminha para fora do cercado (sombra das árvores / varanda / cantinho tranquilo do terreno) para fazer a pausa de verdade!
+                const porchFront = toBarnWorld(Math.random() < 0.5 ? -2.2 : 2.2, 2.6);
+                const breakSpots = [
+                  porchFront,
+                  { x: Math.max(-ownedHalfMeters + 2, -half - 4.5), z: half + 2.8 },
+                  { x: Math.min(ownedHalfMeters - 2, half + 4.2), z: -half + 1.5 },
+                  { x: -half - 3.6, z: -half - 1.5 },
+                ];
+                const spot = breakSpots[Math.floor(Math.random() * breakSpots.length)];
+                const safeSpot = findClearSpotNear(spot.x, spot.z, 0.45, undefined, undefined, true);
+                caretakerActor.tx = safeSpot.x;
+                caretakerActor.tz = safeSpot.z;
+                caretakerActor.speechLine = act === 'lunch'
+                  ? '🍽️ Saindo pro horário de almoço regulamentado!'
+                  : act === 'coffee'
+                    ? '☕ Indo tomar um cafezinho na sombra!'
+                    : act === 'book'
+                      ? '📖 Indo ler um pouco no meu intervalo!'
+                      : act === 'exercise'
+                        ? '🤸 Vou ali fora alongar as costas!'
+                        : '🌿 Dando uma volta pra arejar a cabeça!';
               } else if (!forgot) {
                 const bns = cSt.needThresholdBonus || 0;
                 const hungerTh = Math.min(84, 65 + bns);
@@ -6175,41 +8436,44 @@ export default function Ranch3D({
                   : undefined;
                 const unwateredCrop = slotsNow.find((s, idx) => hasHorta && idx < hortaSlotsCount && s.state === 'planted' && !s.watered);
 
+                const livePetRefs = getLivingRanchPetRefs();
+                const overallFam = getCaretakerOverallFamiliarity(primaryCaretaker, curCaretaker, realNowMs);
+                const cBaseCtx = { pets: livePetRefs, familiarity: overallFam, traits: curCaretaker.traits, ownerNearAndLooking };
+                caretakerActor.speechDirectedToOwner = false;
                 if (orphan) {
                   caretakerActor.taskKind = 'bottle_orphan';
                   caretakerActor.targetPetId = orphan.id;
                   caretakerActor.tx = orphan.g.position.x + 0.7;
                   caretakerActor.tz = orphan.g.position.z + 0.5;
-                  caretakerActor.taskTimer = 5.5;
-                  caretakerActor.speechLine = `🍼 Cuidando ${petGenderTerms(orphan).ofTarget}!`;
+                  caretakerActor.speechLine = `🍼 Cuidando de ${petGenderTerms(orphan).directName} com todo carinho!`;
                 } else if (caretakerSupervisingGraze) {
                   const grazingOut = petGroups.find(p => !p.dead && !p.isNeighborStray && p.g.position.x < -half - 0.5);
                   caretakerActor.taskKind = 'idle';
                   caretakerActor.tx = grazingOut ? grazingOut.g.position.x + 1.5 : (-half - 2.4);
                   caretakerActor.tz = grazingOut ? grazingOut.g.position.z + 0.8 : (half + 2.2);
-                  caretakerActor.taskTimer = 4.5;
-                  caretakerActor.speechLine = '👀 Supervisionando o pasto lá fora! 🌿';
+                  caretakerActor.taskTimer = 6.5;
+                  caretakerActor.speechLine = grazingOut
+                    ? `👀 De olho em ${petGenderTerms(grazingOut).directName} pastando lá fora! 🌿`
+                    : '👀 Supervisionando o pasto lá fora! 🌿';
                 } else if (poopList.length > 0) {
                   const pp = poopList[0];
+                  const cleanTarget = findClearSpotNear(pp.x, pp.z, 0.45, 'hay');
                   caretakerActor.taskKind = 'clean_poop';
-                  caretakerActor.tx = pp.x;
-                  caretakerActor.tz = pp.z;
-                  caretakerActor.taskTimer = 5.0;
-                  caretakerActor.speechLine = pickCaretakerTaskLine('clean_poop', cSt.personality, '', curCaretaker.gender);
+                  caretakerActor.tx = cleanTarget.x;
+                  caretakerActor.tz = cleanTarget.z;
+                  caretakerActor.speechLine = pickCaretakerTaskLine('clean_poop', cSt.personality, '', curCaretaker.gender, ownerGender, cBaseCtx);
                 } else if (hasFood && foodLevelRef.current < foodTh) {
                   if (hasStock && harvestStockCountRef.current > 0) {
                     caretakerActor.taskKind = 'fetch_food_stock';
                     caretakerActor.tx = stockPos.x;
                     caretakerActor.tz = stockPos.z + 1.15;
-                    caretakerActor.taskTimer = 14.0;
-                    caretakerActor.speechLine = pickCaretakerTaskLine('refill_food', cSt.personality, '', curCaretaker.gender);
+                    caretakerActor.speechLine = pickCaretakerTaskLine('refill_food', cSt.personality, '', curCaretaker.gender, ownerGender, cBaseCtx);
                   } else {
                     caretakerActor.taskKind = 'deliver_food_trough';
                     caretakerActor.tx = foodPos.x;
                     caretakerActor.tz = foodPos.z + 0.9;
-                    caretakerActor.taskTimer = 8.0;
                     setCaretakerProp('crate');
-                    caretakerActor.speechLine = pickCaretakerTaskLine('refill_food', cSt.personality, '', curCaretaker.gender);
+                    caretakerActor.speechLine = pickCaretakerTaskLine('refill_food', cSt.personality, '', curCaretaker.gender, ownerGender, cBaseCtx);
                   }
                 } else if (hasWater && waterLevelRef.current <= waterTh) {
                   if (hasWaterPumpRef.current) {
@@ -6217,103 +8481,359 @@ export default function Ranch3D({
                     caretakerActor.pumpTimer = 0;
                     caretakerActor.tx = pumpPos.x - 0.62;
                     caretakerActor.tz = pumpPos.z + 0.65;
-                    caretakerActor.taskTimer = 14.0;
                     setCaretakerProp('none');
-                    caretakerActor.speechLine = pickCaretakerTaskLine('fetch_water_pump', cSt.personality, '', curCaretaker.gender);
+                    caretakerActor.speechLine = pickCaretakerTaskLine('fetch_water_pump', cSt.personality, '', curCaretaker.gender, ownerGender, cBaseCtx);
                   } else {
                     caretakerActor.taskKind = 'fetch_water_store';
                     caretakerActor.tx = hasPen ? -half - 1.8 : -1.8;
                     caretakerActor.tz = penLimit + 9.5;
-                    caretakerActor.taskTimer = 16.0;
                     setCaretakerProp('bucket_empty');
-                    caretakerActor.speechLine = pickCaretakerTaskLine('fetch_water_store', cSt.personality, '', curCaretaker.gender);
+                    caretakerActor.speechLine = pickCaretakerTaskLine('fetch_water_store', cSt.personality, '', curCaretaker.gender, ownerGender, cBaseCtx);
                   }
                 } else if (hungryPet) {
                   caretakerActor.taskKind = 'feed_pet';
                   caretakerActor.targetPetId = hungryPet.id;
                   caretakerActor.tx = hungryPet.g.position.x + 0.8;
                   caretakerActor.tz = hungryPet.g.position.z + 0.5;
-                  caretakerActor.taskTimer = 5.0;
-                  caretakerActor.speechLine = pickCaretakerTaskLine('feed_pet', cSt.personality, petGenderTerms(hungryPet).subjectWithArticle, curCaretaker.gender);
+                  caretakerActor.speechLine = pickCaretakerTaskLine('feed_pet', cSt.personality, petGenderTerms(hungryPet).directName, curCaretaker.gender, ownerGender, {
+                    ...cBaseCtx,
+                    pet: hungryPet,
+                    familiarity: getCaretakerPetFamiliarity(primaryCaretaker, curCaretaker, hungryPet.id, realNowMs),
+                  });
                 } else if (thirstyPet) {
                   caretakerActor.taskKind = 'water_pet';
                   caretakerActor.targetPetId = thirstyPet.id;
                   caretakerActor.tx = thirstyPet.g.position.x + 0.8;
                   caretakerActor.tz = thirstyPet.g.position.z + 0.5;
-                  caretakerActor.taskTimer = 5.0;
-                  caretakerActor.speechLine = pickCaretakerTaskLine('water_pet', cSt.personality, petGenderTerms(thirstyPet).toTarget, curCaretaker.gender);
+                  caretakerActor.speechLine = pickCaretakerTaskLine('water_pet', cSt.personality, petGenderTerms(thirstyPet).directName, curCaretaker.gender, ownerGender, {
+                    ...cBaseCtx,
+                    pet: thirstyPet,
+                    familiarity: getCaretakerPetFamiliarity(primaryCaretaker, curCaretaker, thirstyPet.id, realNowMs),
+                  });
                 } else if (dirtyPet && hasBath) {
-                  caretakerActor.taskKind = 'bath_pet';
+                  caretakerActor.taskKind = 'bath_pet_fetch';
                   caretakerActor.targetPetId = dirtyPet.id;
-                  caretakerActor.tx = dirtyPet.g.position.x + 0.8;
-                  caretakerActor.tz = dirtyPet.g.position.z + 0.5;
-                  caretakerActor.taskTimer = 5.2;
-                  caretakerActor.speechLine = pickCaretakerTaskLine('bath_pet', cSt.personality, petGenderTerms(dirtyPet).subjectWithArticle, curCaretaker.gender);
+                  caretakerActor.tx = dirtyPet.g.position.x + 0.78;
+                  caretakerActor.tz = dirtyPet.g.position.z + 0.48;
+                  caretakerActor.bathReturnAfter = Boolean(hasPen && !gateOpenRef.current);
+                  caretakerActor.speechLine = pickCaretakerTaskLine('bath_pet', cSt.personality, petGenderTerms(dirtyPet).directName, curCaretaker.gender, ownerGender, {
+                    ...cBaseCtx,
+                    pet: dirtyPet,
+                    familiarity: getCaretakerPetFamiliarity(primaryCaretaker, curCaretaker, dirtyPet.id, realNowMs),
+                  });
                 } else if (lonelyPet) {
                   caretakerActor.taskKind = 'interact_pet';
                   caretakerActor.targetPetId = lonelyPet.id;
                   caretakerActor.tx = lonelyPet.g.position.x + 0.8;
                   caretakerActor.tz = lonelyPet.g.position.z + 0.5;
-                  caretakerActor.taskTimer = 4.8;
-                  caretakerActor.speechLine = pickCaretakerTaskLine('interact_pet', cSt.personality, petGenderTerms(lonelyPet).subjectWithArticle, curCaretaker.gender);
+                  caretakerActor.speechLine = pickCaretakerTaskLine('interact_pet', cSt.personality, petGenderTerms(lonelyPet).directName, curCaretaker.gender, ownerGender, {
+                    ...cBaseCtx,
+                    pet: lonelyPet,
+                    familiarity: getCaretakerPetFamiliarity(primaryCaretaker, curCaretaker, lonelyPet.id, realNowMs),
+                  });
                 } else if (harvestableCrop) {
                   const hp = slotWorld(harvestableCrop.index);
                   caretakerActor.taskKind = 'harvest_crop';
                   caretakerActor.targetSlotIndex = harvestableCrop.index;
                   caretakerActor.tx = hp.x + 0.85;
                   caretakerActor.tz = hp.z;
-                  caretakerActor.taskTimer = 14.0;
                   setCaretakerProp('crate');
-                  caretakerActor.speechLine = pickCaretakerTaskLine('harvest_crop', cSt.personality, harvestableCrop.itemTitle || `lote #${harvestableCrop.index + 1}`, curCaretaker.gender);
+                  caretakerActor.speechLine = pickCaretakerTaskLine('harvest_crop', cSt.personality, harvestableCrop.itemTitle || `lote #${harvestableCrop.index + 1}`, curCaretaker.gender, ownerGender, cBaseCtx);
                 } else if (spoiledCrop) {
                   const sp = slotWorld(spoiledCrop.index);
                   caretakerActor.taskKind = 'clear_spoiled_crop';
                   caretakerActor.targetSlotIndex = spoiledCrop.index;
                   caretakerActor.tx = sp.x + 0.85;
                   caretakerActor.tz = sp.z;
-                  caretakerActor.taskTimer = 14.0;
                   setCaretakerProp('crate');
-                  caretakerActor.speechLine = pickCaretakerTaskLine('clear_spoiled', cSt.personality, `#${spoiledCrop.index + 1}`, curCaretaker.gender);
-                } else if (hayMessy && hasHay) {
+                  caretakerActor.speechLine = pickCaretakerTaskLine('clear_spoiled', cSt.personality, `#${spoiledCrop.index + 1}`, curCaretaker.gender, ownerGender, cBaseCtx);
+                } else if (hayMessy && hasHay && realNowMs - lastHayTidyAt > 55000) {
+                  lastHayTidyAt = realNowMs;
                   caretakerActor.taskKind = 'tidy_hay';
                   caretakerActor.tx = hayPos.x - 0.9;
                   caretakerActor.tz = hayPos.z + 0.6;
-                  caretakerActor.taskTimer = 4.5;
-                  caretakerActor.speechLine = pickCaretakerTaskLine('tidy_hay', cSt.personality, '', curCaretaker.gender);
+                  caretakerActor.speechLine = pickCaretakerTaskLine('tidy_hay', cSt.personality, '', curCaretaker.gender, ownerGender, cBaseCtx);
                 } else if (unwateredCrop) {
                   const wp = slotWorld(unwateredCrop.index);
                   caretakerActor.taskKind = 'water_crop';
                   caretakerActor.targetSlotIndex = unwateredCrop.index;
                   caretakerActor.tx = wp.x;
                   caretakerActor.tz = wp.z + 0.7;
-                  caretakerActor.taskTimer = 6.5;
                   setCaretakerProp('bucket_full');
-                  caretakerActor.speechLine = pickCaretakerTaskLine('water_crop', cSt.personality, `#${unwateredCrop.index + 1}`, curCaretaker.gender);
+                  caretakerActor.speechLine = pickCaretakerTaskLine('water_crop', cSt.personality, `#${unwateredCrop.index + 1}`, curCaretaker.gender, ownerGender, cBaseCtx);
                 } else {
+                  const patrolSpots = [
+                    { x: foodPos.x + 0.9, z: foodPos.z + 1.1 },
+                    { x: waterPos.x - 0.9, z: waterPos.z + 1.1 },
+                    ...(hasHorta ? [{ x: hortaCenterX - 1.6, z: hortaCenterZ + 1.2 }] : []),
+                    ...(hasPen ? [{ x: -half - 1.4, z: 2.2 }, { x: 0, z: half + 1.5 }] : []),
+                    ...(hasBath ? [{ x: bathPos.x + 0.9, z: bathPos.z + 0.9 }] : []),
+                  ];
+                  const nextSpot = patrolSpots[Math.floor(Math.random() * patrolSpots.length)];
                   caretakerActor.taskKind = 'idle';
-                  caretakerActor.tx = (Math.random() - 0.5) * Math.max(2, penLimit * 1.1);
-                  caretakerActor.tz = (Math.random() - 0.5) * Math.max(2, penLimit * 1.1);
-                  caretakerActor.taskTimer = cSt.hasPositiveMajority ? 2.4 : 4.0;
-                  caretakerActor.speechLine = pickCaretakerTaskLine('idle', cSt.personality, '', curCaretaker.gender);
+                  caretakerActor.tx = nextSpot.x;
+                  caretakerActor.tz = nextSpot.z;
+                  caretakerActor.taskTimer = cSt.hasPositiveMajority ? 11.0 : 14.5;
+                  caretakerActor.idleSpokeFlag = !caretakerActor.idleSpokeFlag;
+                  if (caretakerActor.idleSpokeFlag) {
+                    const line = pickCaretakerTaskLine('idle', cSt.personality, '', curCaretaker.gender, ownerGender, {
+                      ...cBaseCtx,
+                      ownerNearAndLooking,
+                    });
+                    caretakerActor.speechLine = line;
+                    caretakerActor.speechDirectedToOwner = ownerNearAndLooking && isCaretakerSpeechDirectedToOwner(line);
+                  } else {
+                    caretakerActor.speechLine = undefined;
+                    caretakerActor.speechDirectedToOwner = false;
+                  }
                 }
               } else {
                 caretakerActor.taskKind = 'idle';
                 caretakerActor.tx = (Math.random() - 0.5) * 3;
                 caretakerActor.tz = (Math.random() - 0.5) * 3;
-                caretakerActor.taskTimer = 4.5;
-                caretakerActor.speechLine = pickCaretakerTaskLine('forgot', cSt.personality, '', curCaretaker.gender);
+                caretakerActor.taskTimer = 7.0;
+                caretakerActor.speechLine = pickCaretakerTaskLine('forgot', cSt.personality, '', curCaretaker.gender, ownerGender);
+                caretakerActor.speechDirectedToOwner = false;
               }
             }
 
-            const arrivedCare = stepCaretakerAlongRoute(caretakerActor.tx, caretakerActor.tz, 2.4 * cSt.speedMult);
-            setCBubble(caretakerActor.speechLine || null, 'speech');
+            // Acompanha pet conduzido em coleira durante banho na Estação de Banho (mesmo fora do cercado!)
+            if (caretakerActor.taskKind === 'bath_pet_lead' || caretakerActor.taskKind === 'bath_pet_return') {
+              const bathPet = caretakerActor.targetPetId ? petGroups.find(p => p.id === caretakerActor!.targetPetId) : null;
+              if (bathPet && !bathPet.dead) {
+                bathPet.mode = 'care_hold';
+                const trailX = caretakerActor.g.position.x - Math.sin(caretakerActor.yaw) * 1.1;
+                const trailZ = caretakerActor.g.position.z - Math.cos(caretakerActor.yaw) * 1.1;
+                const bGoal = hasPen ? computeRouteGoal(bathPet.g.position.x, bathPet.g.position.z, trailX, trailZ) : { x: trailX, z: trailZ };
+                const bdx = bGoal.x - bathPet.g.position.x;
+                const bdz = bGoal.z - bathPet.g.position.z;
+                const bdist = Math.hypot(bdx, bdz);
+                if (bdist > 0.16) {
+                  const bStep = Math.min(bdist, 2.55 * dt);
+                  bathPet.g.position.x += (bdx / bdist) * bStep;
+                  bathPet.g.position.z += (bdz / bdist) * bStep;
+                  bathPet.yaw = lerpAngle(bathPet.yaw, Math.atan2(bdx, bdz), 0.18);
+                  bathPet.g.rotation.y = bathPet.yaw;
+                  bathPet.base.rotation.x = 0;
+                  bathPet.g.position.y = bathPet.legs ? 0 : Math.abs(Math.sin(t * 9)) * 0.05;
+                  if (bathPet.legs) {
+                    bathPet.legPhase += dt * 7;
+                    const la = Math.sin(bathPet.legPhase) * 0.6;
+                    bathPet.legs.skin.leftLeg.rotation.x = la;
+                    bathPet.legs.skin.rightLeg.rotation.x = -la;
+                  }
+                }
+                if (!activeCare) {
+                  const lpPos = leadLine.geometry.attributes.position as THREE.BufferAttribute;
+                  lpPos.setXYZ(0, caretakerActor.g.position.x, 1.05, caretakerActor.g.position.z);
+                  lpPos.setXYZ(1, bathPet.g.position.x, 0.72, bathPet.g.position.z);
+                  lpPos.needsUpdate = true;
+                  leadLine.visible = true;
+                }
+              }
+            }
+
+            // Atualiza alvo caso o pet ande enquanto o cuidador caminha até ele (para não concluir ação no ar!)
+            let petApproachClose = false;
+            if (['feed_pet', 'water_pet', 'interact_pet', 'bottle_orphan', 'bath_pet_fetch'].includes(caretakerActor.taskKind) && caretakerActor.targetPetId) {
+              const approachPet = petGroups.find(p => p.id === caretakerActor!.targetPetId && !p.dead);
+              if (!approachPet) {
+                caretakerActor.taskKind = 'idle';
+                caretakerActor.taskTimer = 1.5;
+                caretakerActor.targetPetId = undefined;
+                setCaretakerProp('none');
+              } else {
+                const distToPetNow = Math.hypot(approachPet.g.position.x - caretakerActor.g.position.x, approachPet.g.position.z - caretakerActor.g.position.z);
+                if (distToPetNow <= 1.38) {
+                  petApproachClose = true;
+                } else if (Math.hypot(approachPet.g.position.x - caretakerActor.tx, approachPet.g.position.z - caretakerActor.tz) > 1.35) {
+                  const pOut = hasPen && (approachPet.g.position.x < -half || Math.abs(approachPet.g.position.z) > half);
+                  const followSpot = findClearSpotNear(approachPet.g.position.x, approachPet.g.position.z, 0.45, 'hay', undefined, pOut);
+                  caretakerActor.tx = followSpot.x;
+                  caretakerActor.tz = followSpot.z;
+                }
+              }
+            }
+
+            const arrivedCare = petApproachClose || stepCaretakerAlongRoute(caretakerActor.tx, caretakerActor.tz, 2.4 * cSt.speedMult);
+            // Se o dono entrou em casa, se afastou ou virou de costas, cancela fala que era direcionada ao dono!
+            if (caretakerActor.speechDirectedToOwner && !ownerNearAndLooking && caretakerActor.onboardPhase === 'done') {
+              caretakerActor.speechDirectedToOwner = false;
+              if (caretakerActor.taskKind === 'idle') {
+                caretakerActor.speechLine = undefined;
+              }
+            }
+
+            if (caretakerActor.taskKind === 'break_active') {
+              caretakerActor.speechDirectedToOwner = false;
+              const act = caretakerActor.breakActivity || 'coffee';
+              if (act === 'coffee' || act === 'lunch') {
+                caretakerActor.domArm.rotation.x = -0.82 + Math.sin(t * 2.8) * 0.32;
+                caretakerActor.heldItemGroup.rotation.x = -caretakerActor.domArm.rotation.x * 0.85;
+                setCBubble(act === 'lunch' ? '🍽️ Almoçando tranquilo na sombra...' : '☕ Tomando café no intervalo...', 'thought');
+              } else if (act === 'book') {
+                caretakerActor.domArm.rotation.x = -0.95;
+                caretakerActor.offArm.rotation.x = -0.85;
+                caretakerActor.heldItemGroup.rotation.x = 0.75;
+                caretakerActor.po.skin.head.rotation.y = Math.sin(t * 1.5) * 0.16;
+                setCBubble('📖 Lendo no horário de descanso...', 'thought');
+              } else if (act === 'exercise') {
+                const ex = Math.sin(t * 6.0);
+                caretakerActor.po.skin.rightArm.rotation.z = -0.55 - Math.abs(ex) * 1.5;
+                caretakerActor.po.skin.leftArm.rotation.z = 0.55 + Math.abs(ex) * 1.5;
+                caretakerActor.g.position.y = Math.abs(ex) * 0.1;
+                setCBubble('🤸 Alongando no intervalo...', 'thought');
+              } else {
+                caretakerActor.po.skin.head.rotation.y = Math.sin(t * 1.2) * 0.3;
+                setCBubble('🌿 Aproveitando a pausa ao ar livre...', 'thought');
+              }
+            } else if (caretakerActor.taskKind === 'idle' && !caretakerActor.speechLine) {
+              setCBubble(arrivedCare ? '🌿' : '👀', 'thought');
+            } else if (caretakerActor.speechLine && /^[🎵🎶💭👀📝🌿🌾]/.test(caretakerActor.speechLine) && !caretakerActor.speechDirectedToOwner) {
+              setCBubble(caretakerActor.speechLine, 'thought');
+            } else {
+              if (arrivedCare && caretakerActor.taskKind === 'idle' && caretakerActor.speechDirectedToOwner && ownerNearAndLooking && farmerActor) {
+                caretakerActor.yaw = lerpAngle(caretakerActor.yaw, Math.atan2(farmerActor.g.position.x - caretakerActor.g.position.x, farmerActor.g.position.z - caretakerActor.g.position.z), 0.14);
+                caretakerActor.g.rotation.y = caretakerActor.yaw;
+              }
+              setCBubble(caretakerActor.speechLine || null, 'speech');
+            }
 
             if (arrivedCare) {
+              if (caretakerActor.taskKind === 'break_walk') {
+                const act = caretakerActor.breakActivity || 'coffee';
+                caretakerActor.taskKind = 'break_active';
+                caretakerActor.taskTimer = caretakerActor.breakDuration || 24;
+                setCaretakerProp(act === 'lunch' ? 'lunch_plate' : act === 'coffee' ? 'coffee_mug' : act === 'book' ? 'book' : 'none');
+              } else if (caretakerActor.taskKind === 'break_active') {
+                if (caretakerActor.taskTimer <= 0) {
+                  setCaretakerProp('none');
+                  caretakerActor.g.position.y = 0;
+                  caretakerActor.lastBreakEndAtMs = realNowMs;
+                  caretakerActor.taskKind = 'idle';
+                  caretakerActor.taskTimer = 1.5;
+                  caretakerActor.speechLine = 'Intervalo encerrado! Voltando ao serviço 💪';
+                }
+              } else {
               caretakerActor.domArm.rotation.x = -0.7 + Math.sin(t * 9) * 0.35;
               const tk = caretakerActor.taskKind;
-              if (tk === 'fetch_food_stock') {
+              if (tk === 'bath_pet_fetch') {
+                const bathPet = caretakerActor.targetPetId ? petGroups.find(p => p.id === caretakerActor!.targetPetId) : null;
+                if (!bathPet || bathPet.dead) {
+                  caretakerActor.taskKind = 'idle';
+                  caretakerActor.taskTimer = 2.0;
+                } else {
+                  bathPet.mode = 'care_hold';
+                  caretakerActor.taskKind = 'bath_pet_lead';
+                  caretakerActor.taskStuckElapsed = 0;
+                  caretakerActor.tx = bathPos.x + 0.85;
+                  caretakerActor.tz = bathPos.z + 0.85;
+                  caretakerActor.speechLine = pickCaretakerBathStageLine(
+                    'lead',
+                    bathPet,
+                    cSt.personality,
+                    curCaretaker.gender,
+                    {
+                      pet: bathPet,
+                      familiarity: getCaretakerPetFamiliarity(primaryCaretaker, curCaretaker, bathPet.id, realNowMs),
+                      traits: curCaretaker.traits,
+                    }
+                  );
+                }
+              } else if (tk === 'bath_pet_lead') {
+                const bathPet = caretakerActor.targetPetId ? petGroups.find(p => p.id === caretakerActor!.targetPetId) : null;
+                if (!bathPet || bathPet.dead) {
+                  leadLine.visible = false;
+                  caretakerActor.taskKind = 'idle';
+                  caretakerActor.taskTimer = 2.0;
+                } else {
+                  leadLine.visible = false;
+                  bathPet.g.position.set(bathPos.x, 0, bathPos.z);
+                  caretakerActor.taskKind = 'bath_pet_scrub';
+                  caretakerActor.taskTimer = 3.6;
+                  caretakerActor.taskStuckElapsed = 0;
+                  caretakerActor.speechLine = pickCaretakerBathStageLine(
+                    'scrub',
+                    bathPet,
+                    cSt.personality,
+                    curCaretaker.gender,
+                    {
+                      pet: bathPet,
+                      familiarity: getCaretakerPetFamiliarity(primaryCaretaker, curCaretaker, bathPet.id, realNowMs),
+                      traits: curCaretaker.traits,
+                    }
+                  );
+                }
+              } else if (tk === 'bath_pet_scrub') {
+                const bathPet = caretakerActor.targetPetId ? petGroups.find(p => p.id === caretakerActor!.targetPetId) : null;
+                caretakerActor.taskTimer -= dt;
+                if (bathPet && !bathPet.dead) {
+                  caretakerActor.yaw = lerpAngle(caretakerActor.yaw, Math.atan2(bathPos.x - caretakerActor.g.position.x, bathPos.z - caretakerActor.g.position.z), 0.2);
+                  caretakerActor.g.rotation.y = caretakerActor.yaw;
+                  caretakerActor.domArm.rotation.x = -0.9 + Math.sin(t * 14) * 0.45;
+                  bathPet.g.position.set(bathPos.x, 0, bathPos.z);
+                  bathPet.g.rotation.y = t * 1.4;
+                  setActorBubble(bathPet, '🫧🛁', 'thought');
+                  if (!activeCare) {
+                    sprayDrops.forEach((d, di) => {
+                      d.mesh.visible = true;
+                      d.life += dt * 2.2;
+                      if (d.life > 1) d.life = 0;
+                      const ang = (di / sprayDrops.length) * Math.PI * 2 + t * 2;
+                      d.mesh.position.set(
+                        bathPos.x + Math.cos(ang) * 0.42 * d.life,
+                        0.95 - d.life * 0.85,
+                        bathPos.z + Math.sin(ang) * 0.42 * d.life
+                      );
+                    });
+                  }
+                }
+                if (caretakerActor.taskTimer <= 0) {
+                  if (!activeCare) sprayDrops.forEach(d => { d.mesh.visible = false; });
+                  if (bathPet) {
+                    bumpCaretakerPetFamiliarity(curCaretaker.id, bathPet.id, 0.1, curCaretaker.traits);
+                    onCaretakerActionRef.current?.({
+                      kind: 'bath_pet',
+                      petId: bathPet.id,
+                      bonusMult: cSt.careBonusMult,
+                    });
+                  }
+                  if (caretakerActor.bathReturnAfter && hasPen && bathPet && !bathPet.dead) {
+                    const insideBack = placeAt();
+                    caretakerActor.taskKind = 'bath_pet_return';
+                    caretakerActor.taskStuckElapsed = 0;
+                    caretakerActor.tx = insideBack.x;
+                    caretakerActor.tz = insideBack.z;
+                    caretakerActor.speechLine = pickCaretakerBathStageLine(
+                      'return',
+                      bathPet,
+                      cSt.personality,
+                      curCaretaker.gender,
+                      {
+                        pet: bathPet,
+                        familiarity: getCaretakerPetFamiliarity(primaryCaretaker, curCaretaker, bathPet.id, realNowMs),
+                        traits: curCaretaker.traits,
+                      }
+                    );
+                  } else {
+                    if (bathPet && bathPet.mode === 'care_hold') bathPet.mode = 'pause';
+                    caretakerActor.taskKind = 'idle';
+                    caretakerActor.taskTimer = cSt.hasPositiveMajority ? 1.5 : 2.5;
+                  }
+                }
+              } else if (tk === 'bath_pet_return') {
+                const bathPet = caretakerActor.targetPetId ? petGroups.find(p => p.id === caretakerActor!.targetPetId) : null;
+                leadLine.visible = false;
+                if (bathPet && bathPet.mode === 'care_hold') {
+                  bathPet.mode = 'pause';
+                  bathPet.modeTimer = 2.0;
+                }
+                caretakerActor.taskKind = 'idle';
+                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 1.6 : 2.6;
+              } else if (tk === 'fetch_food_stock') {
                 setCaretakerProp('crate');
                 caretakerActor.taskKind = 'deliver_food_trough';
+                resetCareProgress();
                 caretakerActor.tx = foodPos.x;
                 caretakerActor.tz = foodPos.z + 0.9;
                 caretakerActor.speechLine = '🥣 Levando alimento do Estoque pro cocho!';
@@ -6321,7 +8841,7 @@ export default function Ranch3D({
                 setCaretakerProp('none');
                 onCaretakerActionRef.current?.({ kind: 'refill_food', bonusMult: cSt.careBonusMult });
                 caretakerActor.taskKind = 'idle';
-                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 0.9 : 1.8;
+                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 2.2 : 3.5;
               } else if (tk === 'fetch_water_pump') {
                 setCaretakerProp('bucket_empty');
                 caretakerActor.pumpTimer += dt;
@@ -6336,6 +8856,7 @@ export default function Ranch3D({
                   if (pumpLeverPivot) pumpLeverPivot.rotation.z = 0;
                   setCaretakerProp('bucket_full');
                   caretakerActor.taskKind = 'deliver_water_bucket';
+                  resetCareProgress();
                   caretakerActor.tx = waterPos.x;
                   caretakerActor.tz = waterPos.z + 0.9;
                   caretakerActor.speechLine = '💧 Levando água da bomba pro bebedouro!';
@@ -6343,6 +8864,7 @@ export default function Ranch3D({
               } else if (tk === 'fetch_water_store') {
                 setCaretakerProp('bucket_full');
                 caretakerActor.taskKind = 'deliver_water_bucket';
+                resetCareProgress();
                 caretakerActor.tx = waterPos.x;
                 caretakerActor.tz = waterPos.z + 0.9;
                 caretakerActor.speechLine = '💧 Trazendo água da Loja Oficial!';
@@ -6350,11 +8872,12 @@ export default function Ranch3D({
                 setCaretakerProp('none');
                 onCaretakerActionRef.current?.({ kind: 'refill_water', bonusMult: cSt.careBonusMult });
                 caretakerActor.taskKind = 'idle';
-                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 0.9 : 1.8;
+                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 2.2 : 3.5;
               } else if (tk === 'harvest_crop') {
                 if (hasStock) {
                   setCaretakerProp('crate');
                   caretakerActor.taskKind = 'deliver_harvest_stock';
+                  resetCareProgress();
                   caretakerActor.tx = stockPos.x;
                   caretakerActor.tz = stockPos.z + 1.18;
                   caretakerActor.speechLine = '📦 Guardando colheita no Armazém!';
@@ -6366,7 +8889,7 @@ export default function Ranch3D({
                     bonusMult: cSt.careBonusMult,
                   });
                   caretakerActor.taskKind = 'idle';
-                  caretakerActor.taskTimer = cSt.hasPositiveMajority ? 1.0 : 1.9;
+                  caretakerActor.taskTimer = cSt.hasPositiveMajority ? 2.2 : 3.5;
                 }
               } else if (tk === 'deliver_harvest_stock') {
                 setCaretakerProp('none');
@@ -6376,11 +8899,12 @@ export default function Ranch3D({
                   bonusMult: cSt.careBonusMult,
                 });
                 caretakerActor.taskKind = 'idle';
-                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 0.9 : 1.8;
+                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 2.2 : 3.5;
               } else if (tk === 'clear_spoiled_crop') {
                 if (hasCompost) {
                   setCaretakerProp('crate');
                   caretakerActor.taskKind = 'deliver_spoiled_compost';
+                  resetCareProgress();
                   caretakerActor.tx = compostPos.x;
                   caretakerActor.tz = compostPos.z + 1.15;
                   caretakerActor.speechLine = '♻️ Levando restos à Composteira!';
@@ -6392,7 +8916,7 @@ export default function Ranch3D({
                     bonusMult: cSt.careBonusMult,
                   });
                   caretakerActor.taskKind = 'idle';
-                  caretakerActor.taskTimer = cSt.hasPositiveMajority ? 1.0 : 1.9;
+                  caretakerActor.taskTimer = cSt.hasPositiveMajority ? 2.2 : 3.5;
                 }
               } else if (tk === 'deliver_spoiled_compost') {
                 setCaretakerProp('none');
@@ -6402,64 +8926,74 @@ export default function Ranch3D({
                   bonusMult: cSt.careBonusMult,
                 });
                 caretakerActor.taskKind = 'idle';
-                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 0.9 : 1.8;
+                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 2.2 : 3.5;
               } else if (tk === 'deliver_poop_compost') {
                 setCaretakerProp('none');
                 onCaretakerActionRef.current?.({ kind: 'clean_poop', bonusMult: cSt.careBonusMult });
                 caretakerActor.taskKind = 'idle';
-                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 0.9 : 1.8;
-              } else if (tk && tk !== 'idle' && tk !== 'slack' && tk !== 'arriving' && tk !== 'leaving') {
-                if (tk === 'clean_poop' && poopList.length > 0) {
-                  const rm = poopList.shift();
-                  if (rm) scene.remove(rm.mesh);
-                  onPetCleanRef.current?.();
-                  if (hasCompost) {
-                    setCaretakerProp('bucket_poop');
-                    caretakerActor.taskKind = 'deliver_poop_compost';
-                    caretakerActor.tx = compostPos.x;
-                    caretakerActor.tz = compostPos.z + 1.15;
-                    caretakerActor.taskTimer = 14.0;
-                    caretakerActor.speechLine = '🪣 Levando balde à Composteira!';
-                    return;
+                caretakerActor.taskTimer = cSt.hasPositiveMajority ? 2.2 : 3.5;
+              } else if (tk && tk !== 'idle' && tk !== 'slack' && tk !== 'arriving' && tk !== 'leaving' && tk !== 'break_walk' && tk !== 'break_active') {
+                if (tk === 'clean_poop') {
+                  if (poopList.length > 0) {
+                    const rm = poopList.shift();
+                    if (rm) scene.remove(rm.mesh);
+                    onPetCleanRef.current?.();
+                    if (hasCompost) {
+                      setCaretakerProp('bucket_poop');
+                      caretakerActor.taskKind = 'deliver_poop_compost';
+                      resetCareProgress();
+                      caretakerActor.tx = compostPos.x;
+                      caretakerActor.tz = compostPos.z + 1.15;
+                      caretakerActor.speechLine = '🪣 Levando balde à Composteira!';
+                    } else {
+                      setCaretakerProp('none');
+                      onCaretakerActionRef.current?.({ kind: 'clean_poop', bonusMult: cSt.careBonusMult });
+                      caretakerActor.taskKind = 'idle';
+                      caretakerActor.taskTimer = cSt.hasPositiveMajority ? 2.2 : 3.5;
+                    }
+                  } else {
+                    setCaretakerProp('none');
+                    caretakerActor.taskKind = 'idle';
+                    caretakerActor.taskTimer = 1.5;
                   }
-                  setCaretakerProp('none');
-                  onCaretakerActionRef.current?.({ kind: 'clean_poop', bonusMult: cSt.careBonusMult });
-                  caretakerActor.taskKind = 'idle';
-                  caretakerActor.taskTimer = cSt.hasPositiveMajority ? 0.9 : 1.8;
-                  return;
-                }
-                setCaretakerProp('none');
-                if (tk === 'tidy_hay') {
-                  hayMessy = false;
-                  onCaretakerActionRef.current?.({ kind: 'tidy_hay', bonusMult: cSt.careBonusMult });
                 } else {
-                  const isPetTask = ['feed_pet', 'water_pet', 'interact_pet', 'bath_pet', 'bottle_orphan'].includes(tk);
-                  let bittenByAnimal: string | undefined;
-                  if (isPetTask && caretakerActor.targetPetId && realNowMs - (caretakerActor.lastBiteCheckAt || 0) > 45000) {
-                    caretakerActor.lastBiteCheckAt = realNowMs;
-                    const targetPet = petGroups.find(p => p.id === caretakerActor!.targetPetId);
-                    if (targetPet && !targetPet.dead) {
-                      const agitated = targetPet.angry || targetPet.sad || targetPet.hunger < 25;
-                      const biteProb = Math.min(0.18, 0.025 * cSt.biteRiskMult * (agitated ? 2.2 : 1.0));
-                      if (Math.random() < biteProb) {
-                        bittenByAnimal = targetPet.name || 'animal';
-                        playPetSound(targetPet, 'attack', 0.65, 1500, true);
-                        setActorBubble(targetPet, '💢🦷', 'thought');
-                        caretakerActor.speechLine = 'Ai! Fui mordido(a)! 🤕';
-                        setCBubble(caretakerActor.speechLine, 'speech');
+                  setCaretakerProp('none');
+                  if (tk === 'tidy_hay') {
+                    hayMessy = false;
+                    onCaretakerActionRef.current?.({ kind: 'tidy_hay', bonusMult: cSt.careBonusMult });
+                  } else {
+                    const isPetTask = ['feed_pet', 'water_pet', 'interact_pet', 'bottle_orphan'].includes(tk);
+                    if (isPetTask && caretakerActor.targetPetId) {
+                      bumpCaretakerPetFamiliarity(curCaretaker.id, caretakerActor.targetPetId, 0.09, curCaretaker.traits);
+                    }
+                    let bittenByAnimal: string | undefined;
+                    if (isPetTask && caretakerActor.targetPetId && realNowMs - (caretakerActor.lastBiteCheckAt || 0) > 45000) {
+                      caretakerActor.lastBiteCheckAt = realNowMs;
+                      const targetPet = petGroups.find(p => p.id === caretakerActor!.targetPetId);
+                      if (targetPet && !targetPet.dead) {
+                        const agitated = targetPet.angry || targetPet.sad || targetPet.hunger < 25;
+                        const biteProb = Math.min(0.18, 0.025 * cSt.biteRiskMult * (agitated ? 2.2 : 1.0));
+                        if (Math.random() < biteProb) {
+                          bittenByAnimal = targetPet.name || 'animal';
+                          playPetSound(targetPet, 'attack', 0.65, 1500, true);
+                          setActorBubble(targetPet, '💢🦷', 'thought');
+                          caretakerActor.speechLine = 'Ai! Fui mordido(a)! 🤕';
+                          setCBubble(caretakerActor.speechLine, 'speech');
+                        }
                       }
                     }
+                    onCaretakerActionRef.current?.({
+                      kind: tk as any,
+                      petId: caretakerActor.targetPetId,
+                      slotIndex: caretakerActor.targetSlotIndex,
+                      bonusMult: cSt.careBonusMult,
+                      bittenByAnimal,
+                    });
                   }
-                  onCaretakerActionRef.current?.({
-                    kind: tk as any,
-                    petId: caretakerActor.targetPetId,
-                    slotIndex: caretakerActor.targetSlotIndex,
-                    bonusMult: cSt.careBonusMult,
-                    bittenByAnimal,
-                  });
+                  caretakerActor.taskKind = 'idle';
+                  caretakerActor.taskTimer = cSt.isLazy ? 5.5 : (cSt.hasPositiveMajority ? 2.5 : 4.0);
                 }
-                caretakerActor.taskKind = 'idle';
-                caretakerActor.taskTimer = cSt.isLazy ? 3.5 : (cSt.hasPositiveMajority ? 0.9 : 1.6);
+              }
               }
             }
           }
@@ -6471,10 +9005,24 @@ export default function Ranch3D({
           }
           if (caretakerActor.g.visible) {
             setCaretakerProp('none');
-            caretakerActor.speechLine = pickCaretakerNightLine(getLivingRanchPetRefs(), cSt.isLateType, cSt.personality, curCaretaker.gender);
+            if (!activeCare) {
+              leadLine.visible = false;
+              sprayDrops.forEach(d => { d.mesh.visible = false; });
+              petGroups.forEach(pg => { if (pg.mode === 'care_hold') pg.mode = 'pause'; });
+            }
+            caretakerActor.speechLine = pickCaretakerNightLine(
+              getLivingRanchPetRefs(),
+              cSt.isLateType,
+              cSt.personality,
+              curCaretaker.gender,
+              ownerGender,
+              getCaretakerOverallFamiliarity(primaryCaretaker, curCaretaker, realNowMs),
+              ownerNearAndLooking
+            );
+            caretakerActor.speechDirectedToOwner = ownerNearAndLooking && isCaretakerSpeechDirectedToOwner(caretakerActor.speechLine);
             setCBubble(caretakerActor.speechLine, 'speech');
-            const exitX = hasPen ? -half - 1.5 : -1.5;
-            const exitZ = penLimit + 18;
+            const exitX = hasPen ? -half - 2.0 : -2.0;
+            const exitZ = Math.max(penLimit + 34, ownedHalfMeters + 14);
             if (stepCaretakerAlongRoute(exitX, exitZ, 2.2 * cSt.walkPaceMult)) {
               caretakerActor.g.visible = false;
               caretakerActor.wasOnDuty = false;
@@ -6557,6 +9105,8 @@ export default function Ranch3D({
       };
 
       const renderActorBubbleCustom = (va: VisitorAvatarActor, text: string | null, kind: 'thought' | 'speech' = 'speech') => {
+        va.activeBubbleText = text;
+        va.activeBubbleKind = kind;
         if (!text) { va.bubble.visible = false; va.lastBubbleKey = undefined; return; }
         const key = `${kind}:${text}`;
         if (va.lastBubbleKey === key) { va.bubble.visible = true; return; }
@@ -6743,44 +9293,57 @@ export default function Ranch3D({
         }
       }
 
+      // Expressões faciais dinâmicas e piscada de olhos para dono, cuidador e visitantes
+      if (farmerActor?.g.visible) {
+        updateAvatarFaceRig(farmerActor.faceRig, dt, t, {
+          activeBubbleText: farmerActor.activeBubbleText,
+          activeBubbleKind: farmerActor.activeBubbleKind,
+          moodScore: moodScoreRef.current,
+          isTired: moodScoreRef.current < -3 || Boolean(workOutfitGroupRef.current?.nightPajama),
+          sleeping: Boolean(workOutfitGroupRef.current?.nightPajama),
+        });
+      }
+      if (caretakerActor?.g.visible) {
+        const cWorking = resolveWorkingCaretakerNpc(activeCaretakerRef.current);
+        const cMoodFallback = cWorking?.personality === 'resmungao' ? -2 : cWorking?.personality === 'alegre' ? 9 : 6;
+        updateAvatarFaceRig(caretakerActor.faceRig, dt, t, {
+          activeBubbleText: caretakerActor.activeBubbleText,
+          activeBubbleKind: caretakerActor.activeBubbleKind,
+          moodScore: cMoodFallback,
+        });
+      }
+      if (selfVisitorActor?.g.visible) {
+        updateAvatarFaceRig(selfVisitorActor.faceRig, dt, t, {
+          activeBubbleText: selfVisitorActor.activeBubbleText,
+          activeBubbleKind: selfVisitorActor.activeBubbleKind,
+          moodScore: 8,
+        });
+      }
+      for (const va of remoteVisitorActors.values()) {
+        if (va.g.visible) {
+          updateAvatarFaceRig(va.faceRig, dt, t, {
+            activeBubbleText: va.activeBubbleText,
+            activeBubbleKind: va.activeBubbleKind,
+            moodScore: 8,
+          });
+        }
+      }
+
       renderer.render(scene, camera);
-      raf = requestAnimationFrame(loop);
+      } catch (err) {
+        console.error('[Ranch3D] frame error:', err);
+      } finally {
+        if (!disposed) raf = requestAnimationFrame(loop);
+      }
     };
     raf = requestAnimationFrame(loop);
 
     return () => {
       disposed = true;
       ro.disconnect();
-      if (sessionOwnerId && !visitorModeRef.current) {
-        const petsSnap: Record<string, any> = {};
-        for (const pg of petGroups) {
-          if (pg.isNeighborStray) continue;
-          petsSnap[pg.id] = {
-            id: pg.id,
-            x: pg.g.position.x,
-            z: pg.g.position.z,
-            yaw: pg.yaw,
-            mode: (pg.mode === 'care_hold' || pg.mode === 'herd' || pg.mode === 'herd_return' || pg.mode === 'crop_raid') ? 'pause' : pg.mode,
-            modeTimer: pg.modeTimer,
-            tx: pg.tx,
-            tz: pg.tz,
-          };
-        }
-        saveRanchSession(sessionOwnerId, {
-          pets: petsSnap,
-          farmer: farmerActor ? {
-            x: farmerActor.g.position.x,
-            z: farmerActor.g.position.z,
-            yaw: farmerActor.yaw,
-            mode: (farmerActor.mode === 'care_script' || farmerActor.mode === 'carry_poop_compost') ? 'stroll' : farmerActor.mode,
-            timer: farmerActor.timer,
-            tx: farmerActor.tx,
-            tz: farmerActor.tz,
-          } : null,
-          poops: poopList.map(pp => ({ x: pp.x, z: pp.z })),
-          hayMessy,
-        });
-      }
+      persistLiveSceneSnapshot();
+      window.removeEventListener('beforeunload', onUnloadPersist);
+      window.removeEventListener('pagehide', onUnloadPersist);
       clearStructVisualHighlight();
       if (!visitorModeRef.current && onCameraTargetChangeRef.current) {
         onCameraTargetChangeRef.current({ x: camTarget.x, y: camTarget.y, z: camTarget.z });

@@ -20,29 +20,19 @@ export const RANCH_TOUR_STEPS: RanchTourStep[] = [
     placement: 'bottom',
     title: '🏡 Bem-vindo(a) ao seu Rancho 3D!',
     description:
-      'Este é o seu Rancho vivo! Aqui seus animais domesticados caminham, comem, bebem água, dormem, brincam e convivem com o seu avatar em tempo real, seguindo o horário real de Brasília (dia e noite).',
-    tip: 'Arraste a cena 3D com o mouse (ou dedo) para girar a câmera e use a rodinha do mouse para aproximar ou afastar. Clique em qualquer animal para selecioná-lo!',
-    interactiveHint: 'Experimente girar um pouco o Rancho 3D ou clique em "Próximo".',
-  },
-  {
-    id: 'camera-tabs',
-    targetId: 'tour-camera-tabs',
-    section: 'ranch',
-    placement: 'bottom',
-    title: '🎥 Visões da Câmera: Cercado, Horta e Geral',
-    description:
-      'Use estes 3 botões no topo para mover a câmera rapidamente entre o Cercado dos animais (🏠 Cercado), a área de plantações (🌱 Horta) ou a visão completa de toda a fazenda (🗺️ Geral).',
-    interactiveHint: 'Clique em qualquer um dos botões de visão acima ou em "Próximo".',
+      'Este é o seu Rancho vivo! Tudo aqui é interativo diretamente no cenário 3D: clique em um Animal para ver suas necessidades e cuidar dele, clique em qualquer Objeto (Cocho, Bebedouro, Bomba d\'Água, Palha, Composteira, Horta, Armazém) para abrir suas ações, reparar seu HP ou evoluir de nível, clique na Porteira para abrir/fechar, clique no seu Avatar para ver Humor/Roupa/Terras, e clique no vazio para fechar!',
+    tip: 'Arraste com o botão direito (ou toque) para girar a câmera, use WASD/Setas para percorrer toda a terra e scroll para dar zoom.',
+    interactiveHint: 'Experimente girar a cena ou clicar em um animal/objeto e clique em "Próximo".',
   },
   {
     id: 'classifieds',
     targetId: 'tour-classifieds',
     section: 'ranch',
     placement: 'bottom',
-    title: '📰 Classificados — Contrate um(a) Cuidador(a)',
+    title: '🧑‍🌾 Classificados, Cuidador(a) & Horário',
     description:
-      'Precisa de ajuda? Nos Classificados você contrata cuidadores por hora ou por diária recorrente! Eles cuidam dos bichos, limpam o curral, enchem os cochos, regam e até colhem sua horta guardando tudo no Armazém — mesmo enquanto você estiver offline.',
-    tip: 'Leia os traços de cada candidato antes de contratar: cuidadores dedicados são ótimos, mas os desajeitados podem até levar mordidas e precisar de licença médica com substituto!',
+      'Precisa de ajuda? Nos Classificados você contrata cuidadores por diária recorrente! Eles cuidam dos bichos, limpam o curral, enchem os cochos, regam e colhem sua horta guardando tudo no Armazém. Depois de contratado, o nome e o horário de expediente (05h30–19h30) ficam aqui no topo e você pode clicar nele ou no avatar 3D do cuidador para ver detalhes!',
+    tip: 'Leia a carta em 1ª pessoa e os traços de cada candidato: cuidadores desajeitados podem até se ferir ou atrasar no expediente!',
   },
   {
     id: 'agro',
@@ -53,91 +43,62 @@ export const RANCH_TOUR_STEPS: RanchTourStep[] = [
       'Como você já tem um Rancho ativo, foi desbloqueada uma guia exclusiva "🌾 Bolsa Agro" dentro do Banco do Aluno! Lá você vê os gráficos completos dos fundos agrícolas e pecuários e investe suas moedas conforme a estação e o clima.',
   },
   {
-    id: 'horta-btn',
-    targetId: 'tour-horta-btn',
-    section: 'crops',
-    placement: 'bottom',
-    title: '🌱 Horta Externa & Colheitas',
-    description:
-      'Este botão abre e fecha o painel da sua Horta Externa. Lá ficam seus canteiros, sementes compradas ou achadas em labirintos, o nível de Habilidade Agrícola, o Adubo Orgânico e o seu Armazém (Estoque) de colheitas.',
-    interactiveHint: 'Veja como o painel da Horta abriu logo abaixo!',
-  },
-  {
     id: 'farm-panel',
     targetId: 'tour-farm-panel',
     section: 'crops',
     placement: 'top',
-    title: '🌾 Plantar, Adubar, Colher & Armazém',
+    title: '🌱 Horta Externa, Composteira & Armazém',
     description:
-      'Cada canteiro funciona individualmente: clique em "⛏️ Arar", escolha uma semente compatível com a estação atual, clique em "🌱 Plantar", depois em "💧 Regar" e "♻️ Adubar". A partir de 80% já dá para "🧺 Colher" antes que estrague!',
-    tip: 'Plantas de chão voltam a precisar arar após colher; já as árvores frutíferas continuam plantadas para novas safras! Tudo que você colhe vai para o Armazém para alimentar os bichos ou vender na Loja/Bazar.',
-  },
-  {
-    id: 'outfit-fullscreen',
-    targetId: 'tour-outfit',
-    section: 'ranch',
-    placement: 'bottom',
-    title: '🧑‍🌾 Roupa da Roça, Rotina & Tela Cheia',
-    description:
-      'Alterne entre roupa da roça (🧑‍🌾) e roupa comum (👕). À noite (após 20h) e na hora do almoço seu avatar descansa; pedidos feitos fora do expediente entram na Fila para ele fazer assim que voltar ao trabalho! Ao lado há o botão de Tela Cheia.',
+      'Clique diretamente na Horta ou no Armazém dentro do cenário 3D para abrir este painel completo! Prepare cada lote individualmente (**Arar → Plantar Semente → Regar → Adubar**), respeitando a estação real do ano. Você também pode clicar na Composteira 3D para transformar fezes/restos em Adubo e adubar os lotes direto dali!',
+    tip: 'Colha a partir de 80% antes que a janela expire e estrague! Plantas de chão precisam ser aradas de novo após colher; árvores continuam de pé dando novas safras.',
   },
   {
     id: 'status-strip',
     targetId: 'tour-status-strip',
     section: 'ranch',
     placement: 'bottom',
-    title: '🏗️ Estruturas, Relógio, Estação & Clima',
+    title: '⏱️ Painel Limpo, Relógio, Estação & Integridade (HP)',
     description:
-      'Aqui você acompanha o horário oficial, estação do ano, chuva/seca e o nível de todas as estruturas que comprar na Loja Oficial (guia Rancho): Cocho de Comida, Bebedouro, Bomba d\'Água, Palha, Cercado, Estação de Banho, Horta, Silo/Armazém, Composteira e Ninho/Maternidade.',
-    tip: 'Você precisa ter pelo menos Cocho de Comida, Bebedouro e Palha instalados no Rancho para conseguir domesticar animais nas missões!',
-  },
-  {
-    id: 'refill-actions',
-    targetId: 'tour-refill-actions',
-    section: 'ranch',
-    placement: 'bottom',
-    title: '🚰 Bomba d\'Água, Encher Cochos & Instalar Itens',
-    description:
-      'Use os botões rápidos desta barra sempre que precisar: "🍽️ Encher Cocho" (com ração/colheita), "🚰 Encher Bebedouro (Bomba d\'Água)" (usando a bomba que você instalou!), "🌾 Trocar Palha" quando ela ficar velha e seca, ou clique nos itens novos comprados na Loja para instalá-los no Rancho.',
-    tip: 'Se você já instalou a Bomba d\'Água, também pode clicar diretamente nela dentro do cenário 3D para mandar seu avatar bombear água e encher o bebedouro!',
+      'A barra mantém visível apenas o essencial: horário oficial de Brasília, estação do ano, clima (chuva/seca), níveis dos cochos/água/palha e seus materiais (🪵🪨🌿🌾). Todas as estruturas expostas ao tempo têm barra de Integridade (HP): clique em qualquer objeto no 3D para ver a descrição, reparar antes que chegue a 0 HP ou evoluir até o Nv.3!',
+    tip: 'Você precisa ter Cocho de Comida, Bebedouro e Palha instalados para domesticar animais. À noite (após 20h00), clique na porta da casa no 3D caso precise chamar seu avatar (cuidado: interromper o sono pesa no Humor!).',
   },
   {
     id: 'pet-list',
     targetId: 'tour-pet-list',
     section: 'ranch',
     placement: 'right',
-    title: '🐾 Lista dos seus Animais',
+    title: '🐾 Gestão dos Animais',
     description:
-      'Aqui aparecem todos os seus animais do Rancho com nível, idade, ícones de humor (😠 irritado, 😢 triste, 🏃 risco de fuga), filhotes órfãos e mães amamentando. Clique em qualquer um para ver os detalhes e cuidar dele.',
+      'Na lista de animais você confere nível, idade, genética e estado de humor. Tanto no 3D quanto em Tela Cheia, as barras de necessidades e os botões de cuidado só aparecem quando você clica explicitamente em um animal ativo — mantendo a visão do rancho sempre limpa!',
   },
   {
     id: 'pet-bars',
     targetId: 'tour-pet-bars',
     section: 'ranch',
     placement: 'right',
-    title: '📊 Necessidades, Estresse & Relacionamento',
+    title: '📊 Necessidades, Estresse & Surto (Fúria)',
     description:
-      'Fique de olho nas barras: Relacionamento, Fome, Sede, Interação, Energia, Higiene, Fisiológico e Estresse. Se faltarem comida, água ou carinho por muito tempo, você receberá avisos dos vizinhos na Caixa de Correio e o bicho pode fugir!',
-    tip: 'Evite insistir quando o animal recusar comida/água estando com a barra cheia — isso reduz o Relacionamento!',
+      'Fique de olho nas barras (com setinhas estilo The Sims < em vermelho ao cair e > em verde ao subir). Se os animais passarem fome, sede, solidão ou ficarem muito estressados com palha seca, eles podem entrar em SURTO, golpear cercas e objetos reduzindo o HP deles — e até quebrar o cercado para fugir!',
+    tip: 'Evite insistir em alimentar/dar água/banho quando a barra já estiver cheia — isso diminui o Relacionamento.',
   },
   {
     id: 'pet-actions',
     targetId: 'tour-pet-actions',
     section: 'ranch',
     placement: 'top',
-    title: '🎬 Cuidar na Prática, Treinar & Equipar Companheiro',
+    title: '🎬 Cuidar na Prática, Treinar & Equipar',
     description:
-      'Cada ação ganha vida no 3D: "Alimentar" oferece comida na mão, "Dar água" guia o pet até o bebedouro, "Interagir" conversa/brinca e "Dar banho" liga a mangueira! Em "Treinar" você responde desafios de matemática para desbloquear habilidades, e "Equipar" faz o pet acompanhar você nas missões e coletar drops!',
+      'Clique no animal no 3D para abrir suas ações exclusivas: "Alimentar" oferece comida na mão, "Dar água" guia ao bebedouro, "Interagir" conversa/brinca e "Dar banho" liga a mangueira! Em "Treinar" você responde desafios matemáticos, e "Equipar" leva o pet como companheiro nas missões!',
   },
   {
     id: 'pet-right',
     targetId: 'tour-pet-right',
     section: 'ranch',
     placement: 'left',
-    title: '🧶 Produção, Reprodução, Bazar & Visual 3D',
+    title: '🧶 Produção, Reprodução, Bazar & Skin 3D',
     description:
-      'Na coluna da direita você coleta itens produzidos pelos animais (lã, leite, esterco), cruza casais férteis no Ninho/Maternidade para gerar filhotes com herança genética, anuncia pets no Bazar e personaliza a cor da pelagem e acessórios 3D sob medida!',
-    tip: 'Você pode abrir este tutorial novamente a qualquer momento clicando no botão "📖 Tutorial" no topo do Rancho.',
+      'Aqui você coleta itens produzidos pelos animais (lã, leite, refinos), cruza casais férteis na Maternidade para gerar filhotes com herança genética, anuncia pets no Bazar e personaliza a cor da pelagem e acessórios 3D!',
+    tip: 'Você pode abrir este tutorial novamente a qualquer momento clicando no botão "Tutorial" no topo do Rancho.',
   },
 ];
 

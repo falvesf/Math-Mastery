@@ -180,13 +180,7 @@ export default function Dashboard() {
   if (!userData) return null;
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('quests');
-  useEffect(() => {
-    try {
-      (window as any).__MM_ASSISTANT_SECTION__ = activeTab;
-      window.dispatchEvent(new CustomEvent('mm-assistant-context', { detail: { section: activeTab } }));
-    } catch {}
-  }, [activeTab]);
-  const [bankInitialSubTab, setBankInitialSubTab] = useState<'overview' | 'card'>('overview');
+  const [bankInitialSubTab, setBankInitialSubTab] = useState<'overview' | 'card' | 'agro' | 'crypto' | 'invest'>('overview');
   const [bazarUnseenCount, setBazarUnseenCount] = useState<number>(0);
   const [isMailboxOpen, setIsMailboxOpen] = useState(false);
   const [unreadMailboxCount, setUnreadMailboxCount] = useState(0);
@@ -534,12 +528,73 @@ export default function Dashboard() {
   // Avatar State
   const [isCustomizingAvatar, setIsCustomizingAvatar] = useState(false);
   const [ranchOpen, setRanchOpen] = useState(false);
+  useEffect(() => {
+    try {
+      const sec = ranchOpen ? 'ranch' : activeTab;
+      (window as any).__MM_ASSISTANT_SECTION__ = sec;
+      window.dispatchEvent(new CustomEvent('mm-assistant-context', { detail: { section: sec } }));
+    } catch {}
+  }, [activeTab, ranchOpen]);
   const ranchUnlocked = isRanchUnlocked(userData);
   useEffect(() => {
     const onOpenRanch = () => setRanchOpen(true);
     window.addEventListener('open-ranch-modal', onOpenRanch);
     return () => window.removeEventListener('open-ranch-modal', onOpenRanch);
   }, []);
+
+  useEffect(() => {
+    const onAssistantAction = (ev: Event) => {
+      const actionId = (ev as CustomEvent)?.detail?.actionId as string | undefined;
+      if (!actionId) return;
+      if (actionId === 'open_ranch') {
+        if (ranchUnlocked) setRanchOpen(true);
+        else {
+          try { (window as any).__MM_PENDING_STORE_NAV__ = { tab: 'official', category: 'ranch' }; } catch {}
+          setActiveTab('store');
+          window.dispatchEvent(new CustomEvent('mm-assistant-store-nav', { detail: { tab: 'official', category: 'ranch' } }));
+        }
+        return;
+      }
+      if (actionId.startsWith('ranch_')) {
+        if (!ranchOpen) {
+          if (ranchUnlocked) {
+            setRanchOpen(true);
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('mm-assistant-action', { detail: { actionId } }));
+            }, 260);
+          } else {
+            try { (window as any).__MM_PENDING_STORE_NAV__ = { tab: 'official', category: 'ranch' }; } catch {}
+            setActiveTab('store');
+            window.dispatchEvent(new CustomEvent('mm-assistant-store-nav', { detail: { tab: 'official', category: 'ranch' } }));
+          }
+        }
+        return;
+      }
+      if (actionId === 'open_store_ranch') {
+        setRanchOpen(false);
+        try { (window as any).__MM_PENDING_STORE_NAV__ = { tab: 'official', category: 'ranch' }; } catch {}
+        setActiveTab('store');
+        window.dispatchEvent(new CustomEvent('mm-assistant-store-nav', { detail: { tab: 'official', category: 'ranch' } }));
+        return;
+      }
+      if (actionId === 'open_bazar') {
+        setRanchOpen(false);
+        try { (window as any).__MM_PENDING_STORE_NAV__ = { tab: 'market' }; } catch {}
+        setActiveTab('store');
+        window.dispatchEvent(new CustomEvent('mm-assistant-store-nav', { detail: { tab: 'market' } }));
+        return;
+      }
+      if (actionId === 'open_forge') { setRanchOpen(false); setActiveTab('forge'); return; }
+      if (actionId === 'open_bank') { setRanchOpen(false); setBankInitialSubTab('overview'); setActiveTab('bank'); return; }
+      if (actionId === 'open_bank_card') { setRanchOpen(false); setBankInitialSubTab('card'); setActiveTab('bank'); return; }
+      if (actionId === 'open_bank_agro') { setRanchOpen(false); setBankInitialSubTab('agro'); setActiveTab('bank'); return; }
+      if (actionId === 'open_mailbox') { setIsMailboxOpen(true); return; }
+      if (actionId === 'open_profile') { setRanchOpen(false); setActiveTab('profile'); return; }
+      if (actionId === 'open_quests') { setRanchOpen(false); setActiveTab('quests'); return; }
+    };
+    window.addEventListener('mm-assistant-action', onAssistantAction);
+    return () => window.removeEventListener('mm-assistant-action', onAssistantAction);
+  }, [ranchOpen, ranchUnlocked]);
   const [equippedRanchPet, setEquippedRanchPet] = useState<{
     id: string;
     name?: string;

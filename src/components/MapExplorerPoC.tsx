@@ -3993,6 +3993,11 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
           const gltf: any = await new GLTFLoader().loadAsync(modelUrl);
           if (disposed) return;
           const m = gltf.scene as THREE.Group;
+          const fwd = modelCfg?.modelForward || 'z';
+          const modelRotY = modelCfg?.customRotY != null
+            ? (Number(modelCfg.customRotY) * Math.PI) / 180
+            : (fwd === '-z' ? Math.PI : fwd === 'x' ? -Math.PI / 2 : fwd === '-x' ? Math.PI / 2 : 0);
+          m.rotation.y = modelRotY;
           m.updateMatrixWorld(true);
           const box = new THREE.Box3().setFromObject(m);
           const sz = new THREE.Vector3(); box.getSize(sz);
@@ -4002,12 +4007,10 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
           const sc = targetH / maxDim;
           m.scale.setScalar(sc);
           m.position.set(-ctr.x * sc, -box.min.y * sc, -ctr.z * sc);
+          cRoot.add(m);
           if (eqApp?.coatColor) applyPetCoatColor(m, eqApp.coatColor);
           if (eqApp) attachPetAccessories(m, eqApp);
-          const fwd = modelCfg?.modelForward || 'z';
-          faceOffset = modelCfg?.customRotY != null
-            ? (Number(modelCfg.customRotY) * Math.PI) / 180
-            : (fwd === '-z' ? Math.PI : fwd === 'x' ? -Math.PI / 2 : fwd === '-x' ? Math.PI / 2 : 0);
+          faceOffset = 0;
           visualObj = m;
           const anims: THREE.AnimationClip[] = gltf.animations || [];
           if (anims.length > 0) {
@@ -4017,7 +4020,7 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
           }
         }
         if (!visualObj || disposed) return;
-        cRoot.add(visualObj);
+        if (!visualObj.parent) cRoot.add(visualObj);
         const petLabel = eqPet.name || eqPet.species_name || 'Pet';
         const lbl = makeLabelSprite(`${petLabel} 🐾`);
         lbl.position.set(0, 1.15, 0);

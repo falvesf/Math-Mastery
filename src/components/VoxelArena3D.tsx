@@ -2656,6 +2656,7 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
                   const box = new THREE.Box3().setFromObject(m); const size = new THREE.Vector3(); box.getSize(size); const c = new THREE.Vector3(); box.getCenter(c);
                   const md = Math.max(0.001, Math.max(size.x, size.y, size.z)); const sc = (UNIFIED_ENTITY_HEIGHT * 0.40) / md;
                   m.scale.setScalar(sc); m.position.set(-c.x * sc, -box.min.y * sc, -c.z * sc);
+                  petGroup.add(m);
                   if (petAppearance?.coatColor) applyPetCoatColor(m, petAppearance.coatColor);
                   if (petAppearance) attachPetAccessories(m, petAppearance);
                   petObj = m;
@@ -2667,7 +2668,7 @@ export const VoxelArena3D: React.FC<VoxelArena3DProps> = ({
                 const po = (pv as any).playerObject; fitEntityToGround(po, UNIFIED_ENTITY_HEIGHT * 0.45); petObj = po;
               }
               if (petObj && !disposed) {
-                petGroup.add(petObj);
+                if (!petObj.parent) petGroup.add(petObj);
                 petGroup.position.set(-2.35, 0.51, 1.35); petGroup.rotation.y = 0.85;
                 scene.add(petGroup); petGroupRef.current = petGroup;
                 if (petName) { const ng = makeNameGroup(); ng.add(makeNameSprite(`${petName} 🐾`, { color: '#fbbf24' })); ng.position.set(-2.35, 0.51 + UNIFIED_ENTITY_HEIGHT * 0.45 + 0.32, 1.35); scene.add(ng); }

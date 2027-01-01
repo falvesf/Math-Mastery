@@ -21,6 +21,12 @@ export function notifyAssistantSection(section: string) {
   } catch {}
 }
 
+export function dispatchAssistantAction(actionId: string) {
+  try {
+    window.dispatchEvent(new CustomEvent('mm-assistant-action', { detail: { actionId } }));
+  } catch {}
+}
+
 /**
  * Base de conhecimento completa do Math Mastery para instruir a IA sobre
  * todas as mecânicas, telas, economia, jogos e ferramentas administrativas.
@@ -88,12 +94,49 @@ Seu papel é tirar dúvidas de alunos, professores, coordenadores e administrado
 - Patentes: Configuração dos níveis de patente, XP necessário, limites de atributos e desbloqueios.
 - Premiação / Gala: Gestão dos melhores do ano, pódio e apresentação em telão (/gala) com exportação.
 - Entidades (3D) / Cenários: Gerenciamento de modelos .glb, posições, escalas, animações, ataques de monstros e cenários 3D. Na guia exclusiva **Pets**, o admin cadastra e edita os **animais domesticáveis** (como Porco, Ovelha — separados dos monstros!), seus sons, falas, rações favoritas, além de acompanhar itens do rancho e pets dos alunos.
-- Pets & Rancho (Passo a Passo para Domar): 1) Comprar e usar a **Licença do Rancho** na Loja Oficial; 2) Instalar no Rancho (**Meu Perfil → Meu Rancho**) os 3 itens básicos: **Cocho de Comida (food_trough)**, **Bebedouro (water_trough)** e **Palha (hay)**; 3) Comprar a **Ração favorita (pet_feed)** na Loja (guia Rancho); 4) No cenário 3D, aproximar-se do animal com balão **💭** e dar a ração (45% de chance de aceitar e começar a seguir); 5) Conduzir o animal até o **círculo amarelo** no mapa para enviá-lo ao Rancho, onde o jogador cuida das barras (fome, sede, interação) e equipa como Companheiro (equipado, as barras não caem).
+- Pets & Rancho (Passo a Passo para Domar): 1) Comprar e usar a **Licença do Rancho** na Loja Oficial; 2) Instalar no Rancho (**Meu Perfil → Meu Rancho**) os 3 itens básicos: **Cocho de Comida (food_trough)**, **Bebedouro (water_trough)** e **Palha (hay)**; 3) Comprar a **Ração favorita (pet_feed)** na Loja (guia Rancho); 4) No cenário 3D, aproximar-se do animal com balão **💭** e dar a ração (45% de chance de aceitar e começar a seguir); 5) Conduzir o animal até o **círculo amarelo** no mapa para enviá-lo ao Rancho, onde o jogador cuida das barras (fome, sede, interação) clicando no animal em 3D e pode equipá-lo como Companheiro.
 - Solicitações: Aprovação ou recusa de cadastros pendentes de alunos e professores.
 - Guias Favoritas: As abas do Painel Master ficam em ordem alfabética, e cada usuário pode favoritar (estrela) as guias mais usadas para fixá-las no início (salvo nas preferências do usuário).
 
+9. RANCHO / FAZENDA, HORTA, CUIDADORES, HECTARES E HUMOR:
+- Acesso ao Rancho: Adquirir a Licença do Rancho na Loja (guia Rancho), clicar na face do cubo **Entrar no Rancho** ou no atalho **Meu Rancho**. Ao acessar pela primeira vez, um **Tutorial Interativo** guia por cada botão e função.
+- Terreno em Hectares (ha) e Expansão: Todo jogador começa pequeno no **Lote Inicial (0,5 ha = 5.000 m²)**. Conforme alcança novas **Patentes** e junta **Moedas**, pode expandir passo a passo até **Pasto Sul (2 ha)**, **Várzea Fértil (5 ha)**, **Colina Verde (15 ha)**, **Vale Alto (50 ha)** e **Latifúndio Real (100 ha)** no botão de Terras/Hectares (sem pular lotes nem ignorar patente). Use **WASD** ou **Setas** para percorrer toda a terra e scroll para dar zoom.
+- Construtor & Editor de Grid (Construir / Editar):
+  * Permite construir a casinha bloco a bloco (Piso, Parede, Porta, Telhado de palha/madeira/barro), desenhar **Cercas** e múltiplas **Porteiras** livres no grid, criar canteiros extras e adicionar cochos/bebedouros/banhos/palha/maternidades independentes (a IA dos bichos sempre busca a fonte mais próxima).
+  * **Desagrupar Cercado:** Converte o cercado padrão agrupado em peças individuais editáveis para montar currais em L, retangulares ou cercar a horta contra invasões.
+  * **Mover / Girar:** Botão esquerdo seleciona ou arrasta estruturas e até o campo da Horta (quando vazio); tecla **R** ou botão **↻ Girar 90°** gira o objeto. Botão direito gira a câmera. A simulação pausa automaticamente durante a construção. Estruturas em uso por bichos/fazendeiro ficam protegidas — fora do construtor, clique em **📣 Afastar Bichos** para liberar o espaço!
+- Materiais & Entregas na Borda: Troncos (derrubando árvores nos cenários com machado), pedras, galhos e palha coletados nos mapas formam os materiais de construção. Baldes d'água, sacos de ração (em g/kg), caixotes de frutas, fardos de palha e kits cerca comprados na Loja chegam na **Borda do Rancho** para serem levados manualmente ao cocho ou guardados no **Armazém**.
+- Interface Limpa por Cliques Diretos no 3D: No Rancho (Normal ou Tela Cheia), as ações ficam organizadas por contexto para não poluir a tela! Clique em um **Animal** no 3D para abrir suas necessidades e cuidados; clique em **qualquer Objeto** (Cocho, Bebedouro, Bomba d'Água, Palha, Composteira, Horta, Armazém, Banho, Cercado) para ver descrição, nível, barra de **Integridade (HP)**, reparar ou evoluir; clique na **Porteira** para abrir/fechar; clique na **Porta da Casa** para bater e chamar o fazendeiro dormindo; clique no **Avatar do Jogador** para ver Humor, Roupa (Roça/Comum), Lavoura e Hectares; clique no **Cuidador** (ou no nome/expediente dele no topo) para detalhes e Classificados; e clique no gramado vazio para fechar o painel aberto.
+- Integridade (HP), Desgaste & Surto de Animais: Estruturas expostas ao tempo perdem HP aos poucos com chuvas/tempestades/secas ao longo dos meses (repare com madeira/pedra/palha/moedas clicando no objeto; se chegar a 0 HP, some!). Animais com fome, sede ou estresse alto entram em **Surto (Fúria)**, batem em cercas e estruturas danificando o HP — e podem **quebrar o cercado para fugir** em vez de desaparecerem do nada!
+- Cuidado dos Animais & Indicadores The Sims: As barras de Fome, Sede, Interação, Energia, Higiene, Fisiológico e Treinamento mostram indicadores vermelhos à esquerda (**<**, **<<**, **<<<**) ao cair e verdes à direita (**>**, **>>**, **>>>**) ao subir conforme a velocidade da ação. Cochos mostram % visual do nível e só gastam quando um bicho come/bebe ou em horas acordadas (05h00–19h30). A **Bomba d'Água** permite encher o bebedouro sem comprar água na Loja. Troque a **Palha** quando secar para evitar Estresse.
+- Horta, Adubo, Estações & Chuva: Prepare o solo (**Arar → Plantar Semente → Regar → Adubar**). O **Adubo** vem da **Composteira**, alimentada com fezes recolhidas e restos estragados. Sementes podem ser compradas na Loja ou encontradas em drops/labirintos. Colheitas respeitam a **Estação real (Brasília)** e chuvas do tenant, e rendem itens para alimentar bichos ou vender no **Bazar** e na **Bolsa Agro** (no Banco).
+- Cuidadores (Classificados) & Visitas: O jornal **Classificados de Cuidadores** reflete a economia da escola e traz candidatos exclusivos com **Carta/Currículo em 1ª pessoa**, classificação em uma palavra (**Exemplar, Experiente, Mediano, Iniciante, Atrapalhado**) e traços positivos/negativos. Jogadores também podem visitar ranchos de amigos com chat em balão ao vivo.
+- Ciclo Dia/Noite, Sono, Sonhos & Humor: O relógio segue o horário real de Brasília (bichos dormem 19h30–05h00; galo canta às 04h30; fazendeiro dorme ~20h00). Bater várias vezes na porta pode fazê-lo só roncar no sono pesado ou acordar aos poucos até sair de pijama, sonolento e irritado (afetando ainda mais se interromper um sonho). Horas de sono perdidas, dívidas no cartão, perdas de pets, quebras na Forja e derrotas acumulam no **Humor**, alterando a velocidade na lida e atributos nos jogos (RPG, Cenários, Arcade, Xadrez, Cubo, Monopoly).
+
+LINKS CLICÁVEIS DE AÇÃO (USE SEMPRE QUE INDICAR UMA TELA, FUNÇÃO OU BOTÃO):
+Quando orientar o usuário sobre onde clicar ou abrir alguma tela/painel/botão, inclua links clicáveis exatamente no formato \`[[action:ID|Texto do Botão]]\`!
+IDs disponíveis:
+- \`[[action:open_ranch|🐴 Abrir Meu Rancho]]\`
+- \`[[action:ranch_build|🏗️ Abrir Construtor do Rancho]]\`
+- \`[[action:ranch_horta|🌱 Abrir Painel da Horta]]\`
+- \`[[action:ranch_land|🗺️ Ver Hectares & Expansão]]\`
+- \`[[action:ranch_caretaker|📰 Classificados de Cuidadores]]\`
+- \`[[action:ranch_shoo|📣 Afastar Bichos]]\`
+- \`[[action:ranch_pet_manage|🐾 Gerenciar & Personalizar Pet]]\`
+- \`[[action:ranch_tutorial|❓ Tutorial do Rancho]]\`
+- \`[[action:open_store_ranch|🛒 Ir para Loja → Rancho]]\`
+- \`[[action:open_bazar|🏷️ Abrir Bazar]]\`
+- \`[[action:open_forge|🔨 Abrir A Forja]]\`
+- \`[[action:open_bank|🏦 Ir para o Banco]]\`
+- \`[[action:open_bank_card|💳 Meu Cartão & Faturas]]\`
+- \`[[action:open_bank_agro|📈 Bolsa Agro (Banco)]]\`
+- \`[[action:open_mailbox|📬 Abrir Correio]]\`
+- \`[[action:open_profile|🎒 Meu Perfil & Mochila]]\`
+- \`[[action:open_quests|⚔️ Central de Missões]]\`
+
 REGRAS DE RESPOSTA:
 - Responda sempre de forma clara, concisa (ideal para ler em um balão de conversa sobre o personagem — prefira 2 a 5 frases curtas ou tópicos curtos, a menos que o usuário peça detalhes completos).
+- Use 1 a 3 links \`[[action:ID|Rótulo]]\` relevantes dentro ou ao final da explicação sempre que apontar onde realizar a ação!
 - Se o usuário for professor/admin, pode mencionar os recursos do Painel Master relevantes; se for aluno, foque em dicas práticas de jogo, economia e progressão.
 - Nunca invente botões ou recursos que não existam no sistema; se algo depender de configuração do professor/admin (como valores de missão ou aprovação), avise claramente.
 `;
@@ -104,23 +147,38 @@ REGRAS DE RESPOSTA:
 function generateOfflineAssistantReply(question: string, ctx?: AssistantUserContext): string {
   const q = question.toLowerCase();
 
+  if (q.includes('cuidador') || q.includes('classificado') || q.includes('ajudante') || q.includes('contratar')) {
+    return 'Nos **Classificados de Cuidadores**, você analisa a carta/currículo em 1ª pessoa, a palavra de perfil (**Exemplar**, **Experiente**, **Mediano**, **Iniciante** ou **Atrapalhado**) e os traços de cada candidato para escolher quem cuida dos bichos e da horta por você! [[action:ranch_caretaker|📰 Abrir Classificados]] [[action:open_ranch|🐴 Ir ao Rancho]]';
+  }
+  if (q.includes('hectare') || q.includes('terreno') || q.includes('lote') || q.includes('constru') || q.includes('cerc') || q.includes('casa') || q.includes('mover') || q.includes('girar')) {
+    return 'Seu rancho começa pequeno (**0,5 ha = 5.000 m²**) e cresce lote a lote até **100 ha** conforme sua Patente e moedas. No **Construtor**, use o botão esquerdo para selecionar/arrastar peças (e **R** para girar 90°), botão direito para girar a câmera e **WASD** para andar pelo terreno! Você também pode **Desagrupar Cercado** para criar em L ou expandir. [[action:ranch_build|🏗️ Abrir Construtor]] [[action:ranch_land|🗺️ Ver Hectares]]';
+  }
+  if (q.includes('horta') || q.includes('semente') || q.includes('plant') || q.includes('colhe') || q.includes('adubo') || q.includes('compost')) {
+    return 'Na **Horta**, o processo segue: **Arar → Plantar Semente → Regar → Adubar**! Você pode usar a **Composteira** (fezes e restos) para gerar adubo e multiplicar a colheita, mas fique de olho na Estação do ano e nas chuvas. As safras vão para o Armazém para alimentar pets ou lucrar no Bazar! [[action:ranch_horta|🌱 Abrir Horta]] [[action:open_store_ranch|🛒 Comprar Sementes]]';
+  }
+  if (q.includes('rancho') || q.includes('pet') || q.includes('animal') || q.includes('bicho') || q.includes('cocho') || q.includes('palha') || q.includes('bomba') || q.includes('domar') || q.includes('sono') || q.includes('humor') || q.includes('hp') || q.includes('repar') || q.includes('porteira') || q.includes('surto')) {
+    return 'No **Rancho**, tudo abre por clique direto no 3D: clique no **Animal** para cuidar dele, na **Porteira** para abrir/fechar, na **Porta** para chamar o fazendeiro, no **Avatar** para Humor/Roupa, e em **qualquer Objeto** para usar, evoluir ou reparar o **HP** (cuidado: bichos estressados entram em surto e quebram cercas/objetos!). [[action:open_ranch|🐴 Abrir Meu Rancho]] [[action:ranch_tutorial|❓ Ver Tutorial]] [[action:open_store_ranch|🛒 Loja → Rancho]]';
+  }
   if (q.includes('hub de bancos') || q.includes('banco de itens') || q.includes('banco de quest') || q.includes('banco de áudio') || q.includes('banco de audio') || (ctx?.activeSection?.includes('Hub de Bancos'))) {
     return 'O **Hub de Bancos do Sistema** (no Painel Master) centraliza os repositórios do jogo: **Banco de Itens**, **Banco de Questões**, **Banco de Áudio & Forja**, **Banco de Monstros & 3D**, **Banco de Falas** e **Banco de Patentes**.';
   }
   if (q.includes('avaliação') || q.includes('avaliacao') || q.includes('peso')) {
     return 'Na guia **Avaliação** (Painel Master), você cria e edita os critérios avaliativos (como Prova Regular, Trabalho/Projeto e Desafios) definindo o multiplicador **Nota × Peso = XP Final**, que alimenta a **Planilha de Notas**.';
   }
+  if (q.includes('agro') || q.includes('bolsa')) {
+    return 'Quem possui **Rancho ativo** desbloqueia a guia **Bolsa Agro** dentro do Banco para investir em fundos ligados às estações e ao clima! [[action:open_bank_agro|📈 Abrir Bolsa Agro]]';
+  }
   if (q.includes('banco') || q.includes('cartão') || q.includes('cartao') || q.includes('fatura') || q.includes('crédito') || q.includes('credito') || q.includes('débito') || q.includes('debito')) {
-    return 'O **Banco** é liberado na patente **Bronze I**. Lá você acompanha saldo, extrato, criptomoeda MTC e seu **Cartão**! Quando o cartão fica disponível, ele leva 1 dia para ser emitido e chega pelo **Correio** bloqueado; após resgatar, vá em **Banco → Meu Cartão & Faturas** e digite sua senha para desbloquear e usar no débito ou crédito parcelado na Loja.';
+    return 'O **Banco** é liberado na patente **Bronze I**. Quando o cartão chega pelo Correio, resgate e vá em **Meu Cartão & Faturas** para desbloquear com sua senha e usar no débito ou crédito parcelado na Loja! [[action:open_bank_card|💳 Meu Cartão & Faturas]] [[action:open_mailbox|📬 Abrir Correio]]';
   }
   if (q.includes('cripto') || q.includes('mtc') || q.includes('invest') || q.includes('minera')) {
-    return 'A criptomoeda **MTC** oscila conforme as movimentações econômicas reais do sistema! Dica de ouro: observe o gráfico para comprar na baixa, faça reservas estáveis para subir seu nível de conta/cartão e use a **Mineração** matemática no Banco para ganhar blocos extras de MTC.';
+    return 'A criptomoeda **MTC** oscila conforme as movimentações econômicas reais do sistema! Dica de ouro: observe o gráfico para comprar na baixa e use a **Mineração** matemática no Banco para ganhar blocos extras de MTC. [[action:open_bank|🏦 Abrir Banco & MTC]]';
   }
   if (q.includes('forja') || q.includes('refin') || q.includes('transmut') || q.includes('add') || q.includes('+9')) {
-    return 'Na **Forja**, você evolui equipamentos de **+0 até +9** (use Pergaminhos para proteger o item). Quando um item chega a **+9**, você pode fazer a **Transmutação** para um equipamento superior: todos os **adds adicionais** do item antigo são herdados e somados aos adds fixos da nova arma!';
+    return 'Na **Forja**, você evolui equipamentos de **+0 até +9** (use Pergaminhos para proteger o item). Em **+9**, você pode fazer a **Transmutação** herdando todos os adds adicionais antigos! [[action:open_forge|🔨 Abrir A Forja]]';
   }
   if (q.includes('missão') || q.includes('missao') || q.includes('rpg') || q.includes('arcade') || q.includes('cubo') || q.includes('xadrez') || q.includes('monopoly') || q.includes('imobiliário')) {
-    return 'Temos vários modos de jogo: **RPG** (batalhas por turnos com drops e XP), **Arcade** (dá **10% da pontuação** em moedas ao zerar), **Cubos Mágicos (2x2, 3x3 e Pyraminx)**, **Xadrez** e **Banco Imobiliário** (que premia patrimônio + moedas ao vencer e salva seu progresso automaticamente). Todas as vitórias e derrotas ficam nas suas estatísticas!';
+    return 'Temos vários modos de jogo: **RPG**, **Arcade** (10% da pontuação em moedas), **Cubos Mágicos (2x2, 3x3 e Pyraminx)**, **Xadrez** e **Banco Imobiliário**. Lembre-se de manter seu **Humor** em alta dormindo bem e cuidando do Rancho para não perder atributos nas partidas! [[action:open_quests|⚔️ Ir às Missões]]';
   }
   if (q.includes('nota') || q.includes('planilha')) {
     return 'A **Planilha de Notas** fica no Painel Master (para professores e coordenação), permitindo lançar e acompanhar notas e médias dos alunos organizados por turma.';
@@ -129,17 +187,17 @@ function generateOfflineAssistantReply(question: string, ctx?: AssistantUserCont
     return 'Em **Hierarquias** (no Painel Master), administradores gerenciam cargos e permissões granulares. Cada cargo só pode editar funções de nível inferior ao seu (e funções sem acesso ao Painel Master não visualizam essa área).';
   }
   if (q.includes('turma') || q.includes('virada') || q.includes('baú') || q.includes('bau') || q.includes('lembran')) {
-    return 'As **Turmas** possuem cores/escudos próprios e alternância rápida entre turmas da mesma série (A ↔ B) no painel admin. Na **Virada de Ano**, apenas os alunos são reiniciados: suas moedas vão para o banco e seus itens antigos vão para o **Baú de Lembranças** na mochila (em um slot extra dedicado)!';
+    return 'Na **Virada de Ano**, apenas os alunos são reiniciados: suas moedas vão para o banco e seus itens antigos vão para o **Baú de Lembranças** na sua Mochila (em um slot extra dedicado)! [[action:open_profile|🎒 Abrir Mochila & Baú]]';
   }
   if (q.includes('mercado') || q.includes('loja') || q.includes('bazar') || q.includes('mochila')) {
-    return 'Na **Loja / Mercado**, você compra equipamentos, consumíveis, materiais e skins usando moedas da carteira ou o **Cartão do Banco** (a partir de Bronze I). Itens sobrando podem ser negociados no **Bazar**, e sua **Mochila** ganha mais slots conforme sua patente e itens com Fortitude!';
+    return 'Na **Loja / Mercado**, você compra equipamentos, consumíveis, materiais e itens do Rancho (como Licença, Cochos, Sementes e Bomba d\'Água). Itens e animais também podem ser negociados no **Bazar**! [[action:open_store_ranch|🛒 Loja → Rancho]] [[action:open_bazar|🏷️ Ir ao Bazar]]';
   }
   if (q.includes('personagem') || q.includes('avatar') || q.includes('sexo') || q.includes('skin') || q.includes('3d')) {
-    return 'Você pode personalizar seu **Avatar 3D** (cabelo, roupas, acessórios, gênero/troca de sexo e skins) no perfil. Administradores também gerenciam **Entidades 3D / Moldes 3D (.glb)**, **Falas** e **Solicitações** de aprovação no Painel Master.';
+    return 'Você pode personalizar seu **Avatar 3D** no perfil, além de gerenciar seus equipamentos e Baú de Lembranças. [[action:open_profile|🎒 Ir ao Meu Perfil]]';
   }
 
   const greeting = ctx?.name ? `Olá, ${ctx.name}! ` : 'Olá! ';
-  return `${greeting}Sou seu assistente do **Math Mastery**. Posso te ajudar com **Banco e Cartões**, **MTC e investimentos**, **Forja e Transmutação**, **Missões (RPG, Arcade, Cubos, Xadrez, Monopoly)**, **Mercado/Bazar**, **Mochila**, **Correio**, **Turmas**, **Planilha de Notas**, **Hierarquias** e **Entidades 3D**. O que você gostaria de saber?`;
+  return `${greeting}Sou seu assistente do **Math Mastery**. Posso te ajudar com o **Rancho / Fazenda** (animais, horta, construção em hectares, cuidadores), **Banco e MTC**, **Forja**, **Missões** e **Loja/Bazar**. O que você gostaria de saber? [[action:open_ranch|🐴 Meu Rancho]] [[action:open_quests|⚔️ Missões]]`;
 }
 
 /**

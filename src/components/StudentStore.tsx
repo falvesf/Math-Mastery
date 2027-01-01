@@ -128,6 +128,27 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
   };
   const ranchUnlocked = isRanchUnlocked(userData);
   const [officialCategoryTab, setOfficialCategoryTab] = useState<'all' | 'consumable' | 'attack' | 'defense' | 'ranch' | 'other'>('all');
+
+  useEffect(() => {
+    const applyStoreNav = (nav: { tab?: 'official' | 'market'; category?: any } | null | undefined) => {
+      if (!nav) return;
+      if (nav.tab === 'market') setActiveTab('market');
+      else if (nav.tab === 'official') setActiveTab('official');
+      if (nav.category) setOfficialCategoryTab(nav.category);
+    };
+    try {
+      const pending = (window as any).__MM_PENDING_STORE_NAV__;
+      if (pending) {
+        applyStoreNav(pending);
+        (window as any).__MM_PENDING_STORE_NAV__ = null;
+      }
+    } catch {}
+    const onNav = (ev: Event) => {
+      applyStoreNav((ev as CustomEvent)?.detail);
+    };
+    window.addEventListener('mm-assistant-store-nav', onNav);
+    return () => window.removeEventListener('mm-assistant-store-nav', onNav);
+  }, []);
   const [items, setItems] = useState<StoreItem[]>([]);
   const [marketItems, setMarketItems] = useState<MarketItem[]>([]);
   const [bazarPets, setBazarPets] = useState<Pet[]>([]);

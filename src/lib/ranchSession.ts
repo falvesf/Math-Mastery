@@ -19,6 +19,26 @@ export interface SavedFarmerState {
   tz: number;
 }
 
+export interface SavedCaretakerState {
+  id: string;
+  dayKey: string;
+  x: number;
+  z: number;
+  yaw: number;
+  taskKind: string;
+  taskTimer: number;
+  tx: number;
+  tz: number;
+  targetPetId?: string;
+  targetSlotIndex?: number;
+  bathReturnAfter?: boolean;
+  heldProp?: string;
+  speechLine?: string;
+  wasOnDuty: boolean;
+  onboardPhase?: 'horizon_approach' | 'greeting_player' | 'introducing_pets' | 'planning_start' | 'done';
+  didCheckOpenGate?: boolean;
+}
+
 export interface SavedLiveExtra {
   energy: number;
   hygiene: number;
@@ -26,28 +46,49 @@ export interface SavedLiveExtra {
   hungerDrop: number;
   thirstDrop: number;
   interDrop: number;
+  stress?: number;
 }
 
 export interface RanchSessionSnapshot {
   savedAt: number;
   pets: Record<string, SavedPetActorState>;
   farmer?: SavedFarmerState | null;
+  caretaker?: SavedCaretakerState | null;
   poops: { x: number; z: number }[];
   hayMessy: boolean;
   liveExtra: Record<string, SavedLiveExtra>;
   taskQueue?: any[];
+  workOutfit?: boolean;
+  autoSwappedCasual?: boolean;
+  caretakerPetBond?: Record<string, number>;
 }
 
 const sessionStore = new Map<string, RanchSessionSnapshot>();
 
+function sessionLsKey(studentId: string): string {
+  return `math_mastery_ranch_session_${studentId}`;
+}
+
 export function getRanchSession(studentId?: string | null): RanchSessionSnapshot | null {
   if (!studentId) return null;
-  return sessionStore.get(studentId) || null;
+  const mem = sessionStore.get(studentId);
+  if (mem) return mem;
+  try {
+    const raw = localStorage.getItem(sessionLsKey(studentId));
+    if (raw) {
+      const parsed = JSON.parse(raw) as RanchSessionSnapshot;
+      if (parsed && typeof parsed === 'object') {
+        sessionStore.set(studentId, parsed);
+        return parsed;
+      }
+    }
+  } catch { /* noop */ }
+  return null;
 }
 
 export function saveRanchSession(studentId: string, patch: Partial<RanchSessionSnapshot>) {
   if (!studentId) return;
-  const prev = sessionStore.get(studentId) || {
+  const base = getRanchSession(studentId) || {
     savedAt: Date.now(),
     pets: {},
     farmer: null,
@@ -55,11 +96,15 @@ export function saveRanchSession(studentId: string, patch: Partial<RanchSessionS
     hayMessy: false,
     liveExtra: {},
   };
-  sessionStore.set(studentId, {
-    ...prev,
+  const nextSnap: RanchSessionSnapshot = {
+    ...base,
     ...patch,
     savedAt: Date.now(),
-  });
+  };
+  sessionStore.set(studentId, nextSnap);
+  try {
+    localStorage.setItem(sessionLsKey(studentId), JSON.stringify(nextSnap));
+  } catch { /* noop */ }
 }
 
 /**

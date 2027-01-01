@@ -165,16 +165,29 @@ export function attachPetAccessories(modelRoot: THREE.Object3D, appearance?: Pet
   const injuries: PetInjury[] = Array.isArray(appearance.injuries) ? appearance.injuries : [];
   if (acc === 'none' && injuries.length === 0) return;
 
+  host.updateMatrixWorld(true);
   modelRoot.updateMatrixWorld(true);
-  // Mede no espaço do host (1:1 com a escala final do animal) para nunca encolher/deslocar o acessório!
-  // Mede no espaço do host (1:1 com a escala final do animal) e amostra vértices para achar tronco e pescoço reais
-  modelRoot.parent?.updateMatrixWorld(true);
-  const invHost = modelRoot.parent
-    ? new THREE.Matrix4().copy(modelRoot.parent.matrixWorld).invert()
-    : new THREE.Matrix4();
+  const invHost = new THREE.Matrix4().copy(host.matrixWorld).invert();
+  const toHostMat = new THREE.Matrix4();
+  const samplePt = new THREE.Vector3();
 
-  const box = new THREE.Box3().setFromObject(modelRoot);
-  if (modelRoot.parent) box.applyMatrix4(invHost);
+  // Mede o bounding box exato de modelRoot no espaço local do host (sem distorção por rotação/escala de cena)
+  const box = new THREE.Box3();
+  modelRoot.traverse((ch: any) => {
+    if (!ch.isMesh || !ch.geometry?.attributes?.position) return;
+    ch.updateMatrixWorld(true);
+    toHostMat.multiplyMatrices(invHost, ch.matrixWorld);
+    const pos = ch.geometry.attributes.position;
+    const step = Math.max(1, Math.floor(pos.count / 180));
+    for (let i = 0; i < pos.count; i += step) {
+      samplePt.fromBufferAttribute(pos, i).applyMatrix4(toHostMat);
+      box.expandByPoint(samplePt);
+    }
+  });
+  if (box.isEmpty()) {
+    box.setFromObject(modelRoot);
+    box.applyMatrix4(invHost);
+  }
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
   box.getSize(size);
@@ -188,10 +201,11 @@ export function attachPetAccessories(modelRoot: THREE.Object3D, appearance?: Pet
   modelRoot.traverse((ch: any) => {
     if (!ch.isMesh || !ch.geometry?.attributes?.position) return;
     ch.updateMatrixWorld(true);
+    toHostMat.multiplyMatrices(invHost, ch.matrixWorld);
     const pos = ch.geometry.attributes.position;
     const step = Math.max(1, Math.floor(pos.count / 120));
     for (let i = 0; i < pos.count; i += step) {
-      v.fromBufferAttribute(pos, i).applyMatrix4(ch.matrixWorld).applyMatrix4(invHost);
+      v.fromBufferAttribute(pos, i).applyMatrix4(toHostMat);
       // Região do tronco (estritamente o barril do corpo, sem patas abertas)
       if (v.y >= box.min.y + size.y * 0.46 && v.y <= box.max.y - size.y * 0.08 && v.z <= center.z + size.z * 0.08) {
         if (v.x < torsoMinX) torsoMinX = v.x;

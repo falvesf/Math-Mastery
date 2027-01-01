@@ -6,7 +6,7 @@ import { GLTFLoader } from 'skinview3d/node_modules/three/examples/jsm/loaders/G
 import AvatarCharacter, { type AvatarConfig } from './AvatarCharacter';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
-import { askSystemAssistant, type AssistantMessage } from '../lib/systemAssistantAi';
+import { askSystemAssistant, dispatchAssistantAction, type AssistantMessage } from '../lib/systemAssistantAi';
 
 type AssistantPersona = 'alex' | 'steve';
 
@@ -69,6 +69,15 @@ function getContextualPrompts(pathname: string, activeSection: string): { label:
         'Quais são os modos de Missão e premiações?',
         'Quanto ganho no Arcade e no Monopoly?',
         'Onde vejo minhas vitórias, derrotas e participações?',
+      ],
+    },
+    ranch: {
+      label: 'Rancho / Fazenda',
+      prompts: [
+        'Como cuidar dos bichos, cochos e palha?',
+        'Como construir cercas, casa e expandir hectares?',
+        'Como funciona a Horta, sementes e adubo?',
+        'Como contratar um Cuidador nos Classificados?',
       ],
     },
     profile: {
@@ -284,11 +293,76 @@ const BASE_PERSONA_CONFIGS: Record<AssistantPersona, AvatarConfig> = {
 
 function renderFormattedText(text: string): React.ReactNode {
   const lines = text.split('\n');
+  // Suporta tanto [[action:ID|Rótulo]] quanto [Rótulo](#action:ID) e **negrito**
+  const tokenRegex = /(\[\[action:[a-z0-9_]+\|[^\]]+\]\]|\[[^\]]+\]\(#action:[a-z0-9_]+\)|\*\*[^*]+\*\*)/gi;
   return lines.map((line, lineIdx) => {
-    const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    const parts = line.split(tokenRegex);
     return (
       <React.Fragment key={lineIdx}>
         {parts.map((part, i) => {
+          if (part.startsWith('[[action:') && part.endsWith(']]')) {
+            const inner = part.slice(9, -2);
+            const sepIdx = inner.indexOf('|');
+            if (sepIdx > 0) {
+              const actionId = inner.slice(0, sepIdx).trim();
+              const label = inner.slice(sepIdx + 1).trim();
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => dispatchAssistantAction(actionId)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.25rem',
+                    margin: '0.18rem 0.22rem 0.1rem 0',
+                    padding: '0.18rem 0.52rem',
+                    borderRadius: '999px',
+                    border: '1px solid var(--gold-primary, #38bdf8)',
+                    background: 'rgba(56, 189, 248, 0.18)',
+                    color: 'var(--text-primary, #e0f2fe)',
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    verticalAlign: 'middle',
+                  }}
+                >
+                  <span>{label}</span>
+                  <span style={{ opacity: 0.8 }}>↗</span>
+                </button>
+              );
+            }
+          }
+          const mdMatch = part.match(/^\[([^\]]+)\]\(#action:([a-z0-9_]+)\)$/i);
+          if (mdMatch) {
+            const label = mdMatch[1].trim();
+            const actionId = mdMatch[2].trim();
+            return (
+              <button
+                key={i}
+                type="button"
+                onClick={() => dispatchAssistantAction(actionId)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.25rem',
+                  margin: '0.18rem 0.22rem 0.1rem 0',
+                  padding: '0.18rem 0.52rem',
+                  borderRadius: '999px',
+                  border: '1px solid var(--gold-primary, #38bdf8)',
+                  background: 'rgba(56, 189, 248, 0.18)',
+                  color: 'var(--text-primary, #e0f2fe)',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  verticalAlign: 'middle',
+                }}
+              >
+                <span>{label}</span>
+                <span style={{ opacity: 0.8 }}>↗</span>
+              </button>
+            );
+          }
           if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
             return (
               <strong key={i} style={{ color: 'var(--gold-primary, #fbbf24)' }}>
