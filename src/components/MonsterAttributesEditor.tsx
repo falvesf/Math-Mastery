@@ -205,6 +205,8 @@ export interface MonsterStatsConfig {
   canSwim?: boolean;
   /** Consegue respirar e resistir submerso em água profunda (não sofre dano de afogamento). */
   survivesUnderwater?: boolean;
+  /** Animal de pastoreio (ex.: cão pastor): auxilia a reunir, proteger e conduzir o rebanho de volta ao cercado. */
+  canHerd?: boolean;
 }
 
 export interface MonsterAttributesConfig {
@@ -325,6 +327,7 @@ export const MonsterAttributesEditor: React.FC<MonsterAttributesEditorProps> = (
     attackSpeed: value.stats?.attackSpeed,
     canSwim: value.stats?.canSwim ?? value.canSwim,
     survivesUnderwater: value.stats?.survivesUnderwater ?? value.survivesUnderwater,
+    canHerd: value.stats?.canHerd ?? (value as any).canHerd,
   };
 
   const updateStats = (statsPatch: Partial<MonsterStatsConfig>) => {
@@ -1005,6 +1008,28 @@ export const MonsterAttributesEditor: React.FC<MonsterAttributesEditorProps> = (
                 <div>
                   <label style={{ display: 'block', marginBottom: '0.35rem', color: 'var(--text-secondary)', fontSize: '0.8rem', fontWeight: 500 }}>Distância p/ desistir de seguir a ração (quadrados)</label>
                   <input type="number" min={1} max={20} value={currentStats.followGiveUpDistance ?? 2} onChange={e => updateStats({ followGiveUpDistance: Math.max(1, Math.min(20, parseInt(e.target.value) || 2)) })} style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontSize: '0.82rem' }} />
+                </div>
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={{
+                    display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer',
+                    padding: '0.55rem 0.75rem', borderRadius: 8,
+                    background: currentStats.canHerd ? 'rgba(56,189,248,0.14)' : 'rgba(255,255,255,0.03)',
+                    border: currentStats.canHerd ? '1px solid rgba(56,189,248,0.45)' : '1px solid var(--border-glass)',
+                  }}>
+                    <input
+                      type="checkbox"
+                      checked={!!currentStats.canHerd}
+                      onChange={e => updateStats({ canHerd: e.target.checked })}
+                    />
+                    <div>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                        🐕 Animal de Pastoreio (ajuda a pastorear e recolher o rebanho)
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                        No Rancho, este animal protege os demais no pasto externo e cerca/guia cada animal de volta para dentro do cercado ao lado do dono ou cuidador.
+                      </div>
+                    </div>
+                  </label>
                 </div>
               </>
             )}

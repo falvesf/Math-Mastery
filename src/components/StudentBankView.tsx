@@ -5,6 +5,7 @@ import {
   Award,
   Building2,
   Check,
+  CloudRain,
   Coins,
   Copy,
   Cpu,
@@ -17,6 +18,8 @@ import {
   Lock,
   RefreshCw,
   ShieldCheck,
+  Sprout,
+  Sun,
   TrendingDown,
   TrendingUp,
   Unlock,
@@ -30,8 +33,10 @@ import {
   buyCryptoMtc,
   calculateInvestmentCurrentValue,
   claimMinedCryptoBlock,
+  computeTenantEconomyHealth,
   CRYPTO_DAILY_BLOCK_LIMIT,
   depositToBank,
+  getAgroMarketSnapshot,
   getBankAccountTotalValue,
   getBankTierByTotal,
   getCryptoMarketSnapshot,
@@ -39,6 +44,7 @@ import {
   getMarketSnapshot,
   getNextBankTier,
   type CryptoMarketSnapshot,
+  type TenantEconomyHealth,
   evaluateBankCardEligibility,
   requestBankCard,
   checkAndDeliverReadyBankCard,
@@ -69,11 +75,14 @@ import {
   type MarketFundSnapshot,
 } from '../lib/bank';
 import { sendMailboxMessage } from '../lib/mailbox';
+import { supabase } from '../lib/supabase';
+import { describeWeather, getCurrentSeasonInfo, loadOrSyncTenantWeather, type TenantWeatherState } from '../lib/ranchWeather';
+import { getBrasiliaAsLocalDate } from '../lib/serverTime';
 
 interface StudentBankViewProps {
   userData: UserData;
   tenantId: string;
-  initialSubTab?: 'overview' | 'invest' | 'crypto' | 'card' | 'statement';
+  initialSubTab?: 'overview' | 'invest' | 'agro' | 'crypto' | 'card' | 'statement';
   onWalletUpdated?: (newCoins: number) => void;
 }
 
@@ -96,6 +105,69 @@ function MarketSparkline({ data, color }: { data: number[]; color: string }) {
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ overflow: 'visible' }}>
       <polyline fill="none" stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" points={pts} />
     </svg>
+  );
+}
+
+function AgroDetailedChart({ fund }: { fund: MarketFundSnapshot }) {
+  const data = fund.history || [];
+  if (data.length < 2) return null;
+  const w = 480;
+  const h = 155;
+  const padX = 10;
+  const padY = 16;
+  const min = Math.min(...data);
+  const max = Math.max(...data);
+  const span = max - min || 1;
+  const gradId = `agroGrad_${fund.id}`;
+
+  const coords = data.map((v, i) => {
+    const x = padX + (i / (data.length - 1)) * (w - padX * 2);
+    const y = h - padY - ((v - min) / span) * (h - padY * 2);
+    return { x, y, v };
+  });
+  const pts = coords.map(c => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+  const areaPts = `${coords[0].x.toFixed(1)},${h - padY} ${pts} ${coords[coords.length - 1].x.toFixed(1)},${h - padY}`;
+  const midVal = (min + max) / 2;
+
+  return (
+    <div style={{ background: 'rgba(2,6,23,0.6)', borderRadius: 12, padding: '0.65rem 0.75rem', border: `1px solid ${fund.color}33` }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: '#94a3b8', marginBottom: 4 }}>
+        <span>Mín: <strong style={{ color: '#f8fafc' }}>{min.toFixed(2)}</strong></span>
+        <span>Média: <strong style={{ color: '#cbd5e1' }}>{midVal.toFixed(2)}</strong></span>
+        <span>Máx: <strong style={{ color: '#f8fafc' }}>{max.toFixed(2)}</strong></span>
+        <span>Atual: <strong style={{ color: fund.color }}>{fund.currentIndex.toFixed(2)} pts</strong></span>
+      </div>
+      <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: 155, display: 'block' }}>
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={fund.color} stopOpacity="0.38" />
+            <stop offset="100%" stopColor={fund.color} stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+        {[0.2, 0.5, 0.8].map((frac, idx) => {
+          const gy = padY + frac * (h - padY * 2);
+          return <line key={idx} x1={padX} y1={gy} x2={w - padX} y2={gy} stroke="rgba(148,163,184,0.14)" strokeDasharray="4 4" strokeWidth="1" />;
+        })}
+        <polygon points={areaPts} fill={`url(#${gradId})`} />
+        <polyline fill="none" stroke={fund.color} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" points={pts} />
+        {coords.map((c, idx) => {
+          const isLast = idx === coords.length - 1;
+          return (
+            <circle
+              key={idx}
+              cx={c.x}
+              cy={c.y}
+              r={isLast ? 4.8 : 2.6}
+              fill={isLast ? '#fff' : fund.color}
+              stroke={fund.color}
+              strokeWidth={isLast ? 2.5 : 0}
+            >
+              <title>{`${c.v.toFixed(2)} pts`}</title>
+            </circle>
+          );
+        })}
+      </svg>
+    </div>
   );
 }
 
@@ -188,7 +260,10 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
   const [pinError, setPinError] = useState('');
 
   // Banking UI states
-  const [subTab, setSubTab] = useState<'overview' | 'invest' | 'crypto' | 'card' | 'statement'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'overview' | 'invest' | 'agro' | 'crypto' | 'card' | 'statement'>(initialSubTab);
+  const [hasActiveRanch, setHasActiveRanch] = useState<boolean>(Boolean((userData as any)?.ranch_unlocked));
+  const [tenantWeather, setTenantWeather] = useState<TenantWeatherState | null>(null);
+  const [economyHealth, setEconomyHealth] = useState<TenantEconomyHealth | null>(null);
 
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -226,7 +301,13 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
   const [mathChallenge, setMathChallenge] = useState<{ q: string; ans: number } | null>(null);
   const [mathInput, setMathInput] = useState('');
 
+  const seasonInfo = useMemo(() => getCurrentSeasonInfo(getBrasiliaAsLocalDate(marketTick)), [marketTick]);
   const market = useMemo(() => getMarketSnapshot(marketTick), [marketTick]);
+  const agroMarket = useMemo(
+    () => getAgroMarketSnapshot(seasonInfo.id, tenantWeather?.condition || 'clear', marketTick, economyHealth?.score ?? 55),
+    [seasonInfo.id, tenantWeather?.condition, marketTick, economyHealth?.score]
+  );
+  const allMarketFunds = useMemo(() => [...market, ...agroMarket], [market, agroMarket]);
   const [cryptoMarket, setCryptoMarket] = useState<CryptoMarketSnapshot>(() => getCryptoMarketSnapshot(marketTick));
 
   useEffect(() => {
@@ -234,8 +315,46 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
     loadTenantCryptoMarket(tenantId, marketTick)
       .then(snap => { if (active) setCryptoMarket(snap); })
       .catch(() => {});
+    loadOrSyncTenantWeather(tenantId)
+      .then(w => { if (active && w) setTenantWeather(w); })
+      .catch(() => {});
+    computeTenantEconomyHealth(tenantId)
+      .then(ec => { if (active) setEconomyHealth(ec); })
+      .catch(() => {});
     return () => { active = false; };
   }, [tenantId, marketTick]);
+
+  useEffect(() => {
+    let active = true;
+    if (!userData?.uid) return;
+    if ((userData as any)?.ranch_unlocked) {
+      setHasActiveRanch(true);
+      return;
+    }
+    Promise.all([
+      supabase.from('users').select('ranch_unlocked').eq('id', userData.uid).maybeSingle(),
+      supabase.from('ranches').select('student_id').eq('student_id', userData.uid).maybeSingle(),
+      supabase.from('ranch_items').select('id').eq('student_id', userData.uid).limit(1),
+      supabase.from('pets').select('id').eq('student_id', userData.uid).limit(1),
+    ])
+      .then(([uR, rR, riR, pR]) => {
+        if (!active) return;
+        const unlocked =
+          Boolean((uR.data as any)?.ranch_unlocked) ||
+          Boolean(rR.data) ||
+          ((riR.data || []).length > 0) ||
+          ((pR.data || []).length > 0);
+        setHasActiveRanch(unlocked);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [userData?.uid, (userData as any)?.ranch_unlocked]);
+
+  useEffect(() => {
+    if (!hasActiveRanch && subTab === 'agro') {
+      setSubTab('overview');
+    }
+  }, [hasActiveRanch, subTab]);
 
   useEffect(() => {
     let active = true;
@@ -263,10 +382,10 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
   const totalInvestedValue = useMemo(() => {
     if (!account) return 0;
     return (account.investments || []).reduce(
-      (sum, inv) => sum + calculateInvestmentCurrentValue(inv, market),
+      (sum, inv) => sum + calculateInvestmentCurrentValue(inv, allMarketFunds),
       0
     );
-  }, [account, market]);
+  }, [account, allMarketFunds]);
 
   const totalBankPatrimony = useMemo(() => {
     if (!account) return 0;
@@ -540,7 +659,7 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
   const handleRedeem = async (investmentId: string) => {
     setBusy(true);
     setToast(null);
-    const res = await redeemFromFund(userData.uid, tenantId, investmentId, market);
+    const res = await redeemFromFund(userData.uid, tenantId, investmentId, allMarketFunds);
     setBusy(false);
     if (res.ok && res.account) {
       setAccount(res.account);
@@ -757,7 +876,10 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
         {[
           { key: 'overview', label: 'Conta & Operações', icon: <Landmark size={16} /> },
-          { key: 'invest', label: `Investimentos (${account.investments.length})`, icon: <TrendingUp size={16} /> },
+          { key: 'invest', label: `Investimentos (${account.investments.filter(i => i.fundId !== 'agro_graos' && i.fundId !== 'coop_pecuaria').length})`, icon: <TrendingUp size={16} /> },
+          ...(hasActiveRanch
+            ? [{ key: 'agro', label: `Bolsa Agro (${account.investments.filter(i => i.fundId === 'agro_graos' || i.fundId === 'coop_pecuaria').length})`, icon: <Sprout size={16} /> }]
+            : []),
           { key: 'crypto', label: cryptoUnlocked ? 'Cripto MathCoin (MTC)' : 'Cripto (Conta Prime+)', icon: cryptoUnlocked ? <Cpu size={16} /> : <Lock size={16} /> },
           { key: 'card', label: 'Meu Cartão & Faturas', icon: <CreditCard size={16} /> },
           { key: 'statement', label: 'Extrato Bancário', icon: <History size={16} /> },
@@ -1004,14 +1126,14 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
           {/* Minhas Aplicações Ativas */}
           <div className="glass-panel" style={{ padding: '1.15rem' }}>
             <h3 style={{ margin: '0 0 0.85rem 0', fontSize: '1.02rem', color: '#fbbf24' }}>Minhas Aplicações Ativas</h3>
-            {account.investments.length === 0 ? (
+            {account.investments.filter(i => i.fundId !== 'agro_graos' && i.fundId !== 'coop_pecuaria').length === 0 ? (
               <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.86rem' }}>
-                Você ainda não possui aplicações ativas. Escolha um fundo acima para investir!
+                Você ainda não possui aplicações ativas nestes fundos. Escolha um fundo acima para investir!
               </p>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.75rem' }}>
-                {account.investments.map(inv => {
-                  const curr = calculateInvestmentCurrentValue(inv, market);
+                {account.investments.filter(i => i.fundId !== 'agro_graos' && i.fundId !== 'coop_pecuaria').map(inv => {
+                  const curr = calculateInvestmentCurrentValue(inv, allMarketFunds);
                   const diff = curr - inv.principal;
                   return (
                     <div key={inv.id} style={{ padding: '0.85rem', borderRadius: '10px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.25)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -1038,6 +1160,169 @@ export default function StudentBankView({ userData, tenantId, initialSubTab = 'o
           </div>
         </div>
       )}
+
+      {/* ABA 2.2: BOLSA AGRO (EXCLUSIVA PARA QUEM TEM RANCHO ATIVO) */}
+      {subTab === 'agro' && hasActiveRanch && (() => {
+        const weatherDesc = tenantWeather ? describeWeather(tenantWeather, seasonInfo, marketTick) : null;
+        const agroInvestments = account.investments.filter(i => i.fundId === 'agro_graos' || i.fundId === 'coop_pecuaria');
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
+            {/* Cabeçalho Econômico & Climático da Bolsa Agro */}
+            <div className="glass-panel" style={{ padding: '1rem 1.2rem', border: '1px solid rgba(34,197,94,0.35)', background: 'linear-gradient(135deg, rgba(6,78,59,0.28), rgba(15,23,42,0.85))', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#86efac', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Sprout size={18} /> Bolsa Agrícola & Cooperativa Pecuária (Exclusivo Rancho Ativo)
+                </div>
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                  <span>Saldo em conta: <strong style={{ color: '#fbbf24' }}>{account.balance.toLocaleString('pt-BR')} moedas</strong></span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#fde68a' }}>
+                    <Sun size={13} /> {seasonInfo.emoji} {seasonInfo.name}
+                  </span>
+                  {weatherDesc && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#7dd3fc' }}>
+                      <CloudRain size={13} /> {weatherDesc.emoji} {weatherDesc.label}
+                    </span>
+                  )}
+                  {economyHealth && (
+                    <span style={{ color: economyHealth.score >= 60 ? '#4ade80' : economyHealth.score < 35 ? '#fca5a5' : '#fde047', fontWeight: 700 }}>
+                      {economyHealth.emoji} {economyHealth.label} ({economyHealth.score}/100)
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                onClick={() => setMarketTick(Date.now())}
+                className="login-btn"
+                style={{ padding: '0.45rem 0.85rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.35rem', border: '1px solid rgba(34,197,94,0.45)' }}
+              >
+                <RefreshCw size={14} /> Atualizar Cotações Agro
+              </button>
+            </div>
+
+            {/* Fundos Agro com Gráficos Completos */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '1rem' }}>
+              {agroMarket.map(fund => (
+                <div key={fund.id} className="glass-panel" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.8rem', border: `1px solid ${fund.color}55` }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                    <div>
+                      <div style={{ fontWeight: 'bold', fontSize: '1.08rem', color: fund.color }}>{fund.name}</div>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>{fund.riskLabel}</div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', fontWeight: 'bold', fontSize: '0.9rem', color: fund.changePct >= 0 ? '#4ade80' : '#f87171' }}>
+                      {fund.changePct >= 0 ? <TrendingUp size={16} /> : <TrendingDown size={16} />}
+                      {fund.changePct >= 0 ? `+${fund.changePct}%` : `${fund.changePct}%`}
+                    </div>
+                  </div>
+
+                  <AgroDetailedChart fund={fund} />
+
+                  <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    {fund.description}
+                  </p>
+
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {[100, 500].map(v => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setInvestAmts(prev => ({ ...prev, [fund.id]: String(Math.min(account.balance, v)) }))}
+                        style={{ padding: '0.22rem 0.5rem', borderRadius: 6, border: '1px solid var(--border-glass)', background: 'rgba(255,255,255,0.05)', color: '#cbd5e1', fontSize: '0.72rem', cursor: 'pointer' }}
+                      >
+                        {v}m
+                      </button>
+                    ))}
+                    {[0.25, 0.5].map(pct => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => setInvestAmts(prev => ({ ...prev, [fund.id]: String(Math.max(1, Math.floor(account.balance * pct))) }))}
+                        style={{ padding: '0.22rem 0.5rem', borderRadius: 6, border: '1px solid var(--border-glass)', background: 'rgba(255,255,255,0.05)', color: '#cbd5e1', fontSize: '0.72rem', cursor: 'pointer' }}
+                      >
+                        {Math.round(pct * 100)}% saldo
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.45rem', marginTop: 'auto' }}>
+                    <input
+                      type="number"
+                      min={1}
+                      value={investAmts[fund.id] || ''}
+                      onChange={e => setInvestAmts(prev => ({ ...prev, [fund.id]: e.target.value }))}
+                      placeholder="Valor em moedas"
+                      style={{ flex: 1, padding: '0.48rem 0.7rem', borderRadius: '8px', border: '1px solid var(--border-glass)', background: 'rgba(0,0,0,0.32)', color: 'white', fontSize: '0.86rem' }}
+                    />
+                    <button
+                      onClick={() => handleInvest(fund)}
+                      disabled={busy}
+                      className="login-btn"
+                      style={{ padding: '0.48rem 1rem', background: fund.color, color: '#000', fontWeight: 'bold', border: 'none', fontSize: '0.85rem' }}
+                    >
+                      Aplicar
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Minhas Aplicações Agro Ativas */}
+            <div className="glass-panel" style={{ padding: '1.15rem' }}>
+              <h3 style={{ margin: '0 0 0.85rem 0', fontSize: '1.02rem', color: '#86efac' }}>
+                Minha Carteira Agro ({agroInvestments.length})
+              </h3>
+              {agroInvestments.length === 0 ? (
+                <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.86rem' }}>
+                  Você ainda não possui aplicações nos fundos da Bolsa Agro. Escolha acima para começar!
+                </p>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(275px, 1fr))', gap: '0.8rem' }}>
+                  {agroInvestments.map(inv => {
+                    const fundSnap = agroMarket.find(f => f.id === inv.fundId);
+                    const baseCurr = calculateInvestmentCurrentValue(inv, agroMarket);
+                    const rawDiff = baseCurr - inv.principal;
+                    const tierBonus = rawDiff > 0 && currentTier.investProfitBonusRate > 0 ? Math.round(rawDiff * currentTier.investProfitBonusRate) : 0;
+                    const totalResgate = baseCurr + tierBonus;
+                    const netDiff = totalResgate - inv.principal;
+                    const pctChange = inv.principal > 0 ? ((netDiff / inv.principal) * 100).toFixed(1) : '0.0';
+                    return (
+                      <div key={inv.id} style={{ padding: '0.9rem', borderRadius: '10px', border: '1px solid rgba(34,197,94,0.35)', background: 'rgba(0,0,0,0.28)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                          <strong style={{ fontSize: '0.92rem', color: '#f8fafc' }}>{inv.fundName}</strong>
+                          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: netDiff >= 0 ? '#4ade80' : '#f87171' }}>
+                            {netDiff >= 0 ? `+${pctChange}%` : `${pctChange}%`}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                          Cota entrada: <b>{inv.entryIndex.toFixed(2)}</b> → Atual: <b>{(fundSnap?.currentIndex || inv.entryIndex).toFixed(2)}</b>
+                        </div>
+                        <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                          Aplicado: <strong>{inv.principal.toLocaleString('pt-BR')}</strong> • Resgate est.: <strong style={{ color: '#fbbf24' }}>{totalResgate.toLocaleString('pt-BR')}</strong>{' '}
+                          <span style={{ color: netDiff >= 0 ? '#4ade80' : '#f87171' }}>
+                            ({netDiff >= 0 ? `+${netDiff}` : netDiff})
+                          </span>
+                        </div>
+                        {tierBonus > 0 && (
+                          <div style={{ fontSize: '0.72rem', color: '#6ee7b7' }}>
+                            ✨ Inclui bônus {currentTier.accountName}: +{tierBonus} moedas
+                          </div>
+                        )}
+                        <button
+                          onClick={() => handleRedeem(inv.id)}
+                          disabled={busy}
+                          className="login-btn"
+                          style={{ padding: '0.42rem 0.78rem', fontSize: '0.8rem', background: 'rgba(16,185,129,0.22)', border: '1px solid #10b981', color: '#6ee7b7', fontWeight: 'bold', marginTop: 2 }}
+                        >
+                          Resgatar para Conta
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ABA 2.5: CRIPTO MATHCOIN (MTC) */}
       {subTab === 'crypto' && (

@@ -3,6 +3,7 @@ import { addPetRelationshipPoints, savePet, withHistory, type Pet } from './pets
 import {
   breedPetGenetics, computePetLifeState, ensurePetGenetics, evaluateFosterMotherCandidate,
 } from './petGenetics';
+import { recordRanchHistoryEvent } from './ranchCrops';
 
 export interface AnimalPeriodicProduct {
   itemId?: string;
@@ -234,6 +235,13 @@ export async function butcherAnimalForDrops(params: {
   }
   const deadPet: Pet = withHistory({ ...pet, state: 'dead', equipped: false }, 'record', `Abatido na fazenda para obtenção de recursos (${gained.join(', ')}).`);
   await savePet(deadPet);
+  recordRanchHistoryEvent(studentId, tenantId, {
+    category: 'pet',
+    severity: 'warning',
+    petId: pet.id,
+    petName: pet.name || pet.species_name,
+    text: `${pet.name || pet.species_name} foi abatido(a) para obtenção de recursos (${gained.join(', ')}).`,
+  }).catch(() => {});
   return { summary: `📦 Recursos obtidos: ${gained.join(', ')}` };
 }
 
@@ -320,6 +328,14 @@ export async function breedPetsInRanch(params: {
       },
     }, 'record', `Teve um filhote com ${parentA.name || baseName}!`)),
   ]);
+
+  recordRanchHistoryEvent(studentId, tenantId, {
+    category: 'pet',
+    severity: 'achievement',
+    petId: (inserted as Pet).id,
+    petName: `${baseName} Jr.`,
+    text: `🐣 Nasceu filhote ${baseName} Jr. (pais: ${parentA.name || baseName} × ${parentB.name || baseName}).`,
+  }).catch(() => {});
 
   return { baby: inserted as Pet };
 }

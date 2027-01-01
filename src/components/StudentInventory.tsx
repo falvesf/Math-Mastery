@@ -749,7 +749,10 @@ export default function StudentInventory({ userData, onEquip, inventoryRefresh, 
       updateUserDataLocally?.({ ranchUnlocked: true });
       await consumeItemQuantity(item.itemId, 1, item.id);
       fetchInventory();
-      await showAlert('🏡 Rancho desbloqueado! Agora você pode criar animais no rancho e os itens de rancho aparecem na loja.');
+      const openNow = await showConfirm('🏡 Rancho desbloqueado! Agora você pode criar animais, plantar na Horta e os itens de rancho aparecem na Loja.\n\nDeseja abrir o seu Rancho agora para iniciar o tutorial interativo passo a passo?');
+      if (openNow) {
+        window.dispatchEvent(new CustomEvent('open-ranch-modal'));
+      }
       return;
     }
 

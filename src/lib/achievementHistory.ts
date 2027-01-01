@@ -19,7 +19,7 @@ export interface PvpHistoryEntry {
 
 export interface AchievementItem {
   id: string;
-  type: 'rank_up' | 'quest' | 'item' | 'teacher_xp' | 'pvp' | 'forge' | 'bestiary';
+  type: 'rank_up' | 'quest' | 'item' | 'teacher_xp' | 'pvp' | 'forge' | 'bestiary' | 'ranch';
   title: string;
   subtitle?: string;
   imageUrl?: string;
@@ -686,6 +686,144 @@ export async function fetchStudentAchievementHistory(studentUid: string, _tenant
       }
     } catch (e) {
       console.error('Erro ao processar conquistas do ferreiro:', e);
+    }
+
+    // 10. Rancho, Estruturas & Animais
+    try {
+      const [ranchRes, ranchItemsRes, petsRes, farmStateRes] = await Promise.all([
+        supabase.from('ranches').select('*').eq('student_id', studentUid).maybeSingle(),
+        supabase.from('ranch_items').select('*').eq('student_id', studentUid).order('created_at', { ascending: true }),
+        supabase.from('pets').select('*').eq('student_id', studentUid).order('created_at', { ascending: true }),
+        supabase.from('system_collections').select('data').eq('collection_name', 'ranch_farm_state').eq('doc_id', studentUid).maybeSingle(),
+      ]);
+
+      const ranchRow = ranchRes?.data as any;
+      const ranchItemsList = (ranchItemsRes?.data || []) as any[];
+      const petsList = (petsRes?.data || []) as any[];
+      const farmData = farmStateRes?.data?.data as any;
+      const ranchUnlockedAt =
+        ranchRow?.created_at ||
+        ranchItemsList[0]?.created_at ||
+        petsList[0]?.created_at ||
+        user?.created_at ||
+        new Date().toISOString();
+
+      if (user?.ranch_unlocked || ranchRow || ranchItemsList.length > 0 || petsList.length > 0) {
+        achievements.push({
+          id: 'ranch-unlocked',
+          type: 'ranch',
+          isSpecialMilestone: true,
+          title: 'Conquistou o Rancho / Fazenda',
+          subtitle: 'Desbloqueou seu espaço para cuidar de animais e cultivar a horta!',
+          badgeText: '🐴 Rancho',
+          badgeType: 'rank',
+          timestamp: new Date(ranchUnlockedAt).getTime(),
+          rawDate: ranchUnlockedAt,
+        });
+      }
+
+      const structLabels: Record<string, string> = {
+        food_trough: 'Cocho de Comida',
+        water_trough: 'Bebedouro',
+        hay: 'Cama de Palha',
+        pen: 'Cercado do Rancho',
+        bath: 'Estação de Banho',
+        water_pump: "Bomba d'Água",
+        horta_plot: 'Horta / Lavoura',
+        harvest_stock: 'Armazém / Silo',
+        composter: 'Composteira Orgânica',
+        breeding_nest: 'Ninho / Maternidade',
+      };
+      for (const ri of ranchItemsList) {
+        const dtStr = ri.created_at || ri.updated_at || ranchUnlockedAt;
+        const label = structLabels[ri.kind] || ri.kind;
+        achievements.push({
+          id: `ranch-struct-${ri.id}`,
+          type: 'ranch',
+          title: `Instalou ${label} (Nv.${ri.level || 1})`,
+          subtitle: 'Estrutura ativa e funcionando no Rancho.',
+          badgeText: '🏗️ Estrutura',
+          badgeType: 'item_received',
+          timestamp: new Date(dtStr).getTime(),
+          rawDate: dtStr,
+        });
+      }
+
+      for (const p of petsList) {
+        const pName = p.name || p.species_name || 'Animal';
+        const pCreated = p.created_at || p.hunger_updated_at || ranchUnlockedAt;
+        const parents = p.stats?.genetics?.parents;
+        achievements.push({
+          id: `pet-owned-${p.id}`,
+          type: 'ranch',
+          isSpecialMilestone: true,
+          title: parents
+            ? `Nascimento no Rancho: ${pName}`
+            : `Conquistou Animal: ${pName}`,
+          subtitle: parents
+            ? `Filhote de ${parents.fatherName} × ${parents.motherName} (${p.species_name || 'Animal'})`
+            : `${p.species_name || 'Animal'} entrou para o seu Rancho!`,
+          badgeText: parents ? '🐣 Filhote' : '🐾 Animal',
+          badgeType: 'xp_positive',
+          timestamp: new Date(pCreated).getTime(),
+          rawDate: pCreated,
+        });
+
+        const pHistory: any[] = Array.isArray(p.history) ? p.history : [];
+        pHistory.forEach((h, hIdx) => {
+          if (h?.type !== 'achievement' || !h?.text) return;
+          if (/fugiu|faleceu/i.test(h.text)) return;
+          if (/nasceu no rancho/i.test(h.text)) return;
+          const hDt = h.at || pCreated;
+          achievements.push({
+            id: `pet-ach-${p.id}-${hIdx}`,
+            type: 'ranch',
+            isSpecialMilestone: true,
+            title: `${pName}: ${h.text}`,
+            subtitle: `Conquista animal (${p.species_name || 'Rancho'})`,
+            badgeText: '🏆 Pet',
+            badgeType: 'rank',
+            timestamp: new Date(hDt).getTime(),
+            rawDate: hDt,
+          });
+        });
+
+        if (Number(p.relationship || 0) >= 5) {
+          const soulDt = p.interaction_updated_at || p.created_at || ranchUnlockedAt;
+          achievements.push({
+            id: `pet-soulmate-${p.id}`,
+            type: 'ranch',
+            isSpecialMilestone: true,
+            title: `Alma Gêmea com ${pName}`,
+            subtitle: `Atingiu o nível máximo de relacionamento (Nv.5) com ${pName}!`,
+            badgeText: '💖 Alma Gêmea',
+            badgeType: 'rank',
+            timestamp: new Date(soulDt).getTime(),
+            rawDate: soulDt,
+          });
+        }
+      }
+
+      if (Array.isArray(farmData?.ranchHistory)) {
+        for (const rh of farmData.ranchHistory) {
+          if (!rh?.text || rh.severity !== 'achievement') continue;
+          if (/Instalou\/melhorou|Nasceu filhote/i.test(rh.text)) continue;
+          const dt = rh.at || ranchUnlockedAt;
+          achievements.push({
+            id: `ranch-hist-${rh.id}`,
+            type: 'ranch',
+            isSpecialMilestone: true,
+            title: rh.text,
+            subtitle: 'Registro do Rancho / Fazenda',
+            badgeText: '🌟 Rancho',
+            badgeType: 'xp_positive',
+            timestamp: new Date(dt).getTime(),
+            rawDate: dt,
+          });
+        }
+      }
+    } catch (e) {
+      console.error('Erro ao processar conquistas do rancho/animais:', e);
     }
 
     // Ordenar todas as conquistas em ordem cronológica decrescente (mais recente primeiro)

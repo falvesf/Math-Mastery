@@ -481,24 +481,49 @@ export function getMarketSnapshot(nowMs = Date.now()): MarketFundSnapshot[] {
   ];
 }
 
-/** Índices da Bolsa Agrícola sincronizados com a Estação do Ano e Clima do Tenant. */
+export type EconomyHealthTier = 'recession' | 'slow' | 'balanced' | 'growing' | 'booming';
+
+export interface TenantEconomyHealth {
+  score: number; // 0..100
+  tier: EconomyHealthTier;
+  label: string;
+  emoji: string;
+  summary: string;
+  activeRanchesCount: number;
+  coveragePct: number;
+  usingMinimumFloor: boolean;
+  targetCaretakerPoolSize: number;
+  dailyOffersLimit: number;
+  positiveTraitChance: number;
+  rateMultiplier: number;
+  totalBankLiquidity: number;
+  storeVolume: number;
+  activeInvestorsRatio: number;
+  cryptoMomentumPct: number;
+}
+
+/** Índices da Bolsa Agrícola sincronizados com a Estação do Ano, Clima e Economia do Tenant. */
 export function getAgroMarketSnapshot(
   seasonId: 'autumn' | 'winter' | 'spring' | 'summer',
   weatherCondition: 'clear' | 'drizzle' | 'rain' | 'storm' | 'drought',
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  economyScore = 55
 ): MarketFundSnapshot[] {
   const bucket = Math.floor(nowMs / (10 * 60 * 1000));
+  const econBias = ((Math.max(0, Math.min(100, economyScore)) - 50) / 50) * 0.008;
   const graosDrift =
     (seasonId === 'spring' ? 0.012 : seasonId === 'winter' ? -0.012 : seasonId === 'summer' ? 0.007 : 0.005) +
-    (weatherCondition === 'storm' || weatherCondition === 'drought' ? -0.015 : weatherCondition === 'drizzle' ? 0.006 : 0);
+    (weatherCondition === 'storm' || weatherCondition === 'drought' ? -0.015 : weatherCondition === 'drizzle' ? 0.006 : 0) +
+    econBias;
   const pecuariaDrift =
     (seasonId === 'winter' ? 0.014 : 0.007) +
-    (weatherCondition === 'storm' ? 0.006 : 0);
+    (weatherCondition === 'storm' ? 0.006 : 0) +
+    econBias;
 
   const build = (seed: number, vol: number, drift: number) => {
     const pts: number[] = [];
     let val = 100;
-    for (let i = 11; i >= 0; i--) {
+    for (let i = 17; i >= 0; i--) {
       const r = pseudoWave(seed, bucket - i) * 2 - 1;
       val = Math.max(55, Number((val * (1 + drift + r * vol)).toFixed(2)));
       pts.push(val);
@@ -516,9 +541,213 @@ export function getAgroMarketSnapshot(
     };
   };
   return [
-    toSnap('agro_graos', 'Fundo Safra & Sementes', 'Agro Variável', 'Oscila conforme chuvas, secas e estações produtivas.', build(6.4, 0.045, graosDrift), '#22c55e'),
-    toSnap('coop_pecuaria', 'Cooperativa Pecuária', 'Renda Agro', 'Valoriza no inverno e quando itens animais (lã, leite, couro) sobem.', build(8.9, 0.032, pecuariaDrift), '#f59e0b'),
+    toSnap('agro_graos', 'Fundo Safra & Sementes', 'Agro Variável', 'Oscila conforme chuvas, secas, estações produtivas e circulação econômica.', build(6.4, 0.045, graosDrift), '#22c55e'),
+    toSnap('coop_pecuaria', 'Cooperativa Pecuária', 'Renda Agro', 'Valoriza no inverno, com demanda de lã/leite/couro e economia aquecida.', build(8.9, 0.032, pecuariaDrift), '#f59e0b'),
   ];
+}
+
+/** Mede a saúde econômica do tenant para ajustar mercado de cuidadores e bolsas. */
+export async function computeTenantEconomyHealth(tenantId?: string | null): Promise<TenantEconomyHealth> {
+  const defaultRes: TenantEconomyHealth = {
+    score: 55,
+    tier: 'balanced',
+    label: 'Economia Estável',
+    emoji: '⚖️',
+    summary: 'Oferta normal de cuidadores e qualificação equilibrada.',
+    activeRanchesCount: 1,
+    coveragePct: 50,
+    usingMinimumFloor: true,
+    targetCaretakerPoolSize: 8,
+    dailyOffersLimit: 3,
+    positiveTraitChance: 0.54,
+    rateMultiplier: 1.0,
+    totalBankLiquidity: 0,
+    storeVolume: 0,
+    activeInvestorsRatio: 0,
+    cryptoMomentumPct: 0,
+  };
+  if (!tenantId) return defaultRes;
+  try {
+    const [cryptoRes, banksRes, usersRes, ranchesRes] = await Promise.all([
+      supabase.from('system_collections').select('data').eq('collection_name', 'crypto_markets').eq('doc_id', `crypto_market_${tenantId}`).maybeSingle(),
+      supabase.from('system_collections').select('data').eq('collection_name', 'student_banks').eq('tenant_id', tenantId),
+      supabase.from('users').select('id, role, coins, ranch_unlocked').eq('tenant_id', tenantId),
+      supabase.from('ranches').select('student_id').eq('tenant_id', tenantId),
+    ]);
+
+    const allUsers = (usersRes.data || []) as Array<{ id: string; role?: string; coins?: number; ranch_unlocked?: boolean }>;
+    const students = allUsers.filter(u => u.role === 'student');
+    const studentCount = Math.max(4, students.length);
+    const circulatingCoins = students.reduce((s, u) => s + Math.max(0, Number(u.coins || 0)), 0);
+
+    const ranchOwners = new Set<string>();
+    for (const u of allUsers) {
+      if (u.ranch_unlocked) ranchOwners.add(String(u.id));
+    }
+    for (const r of (ranchesRes.data || []) as Array<{ student_id?: string }>) {
+      if (r.student_id) ranchOwners.add(String(r.student_id));
+    }
+    const activeRanchesCount = Math.max(1, ranchOwners.size);
+
+    const bankRows = (banksRes.data || []) as Array<{ data?: Partial<BankAccount> }>;
+    let totalBankLiquidity = 0;
+    let investorsCount = 0;
+    for (const row of bankRows) {
+      const d = row?.data;
+      if (!d) continue;
+      totalBankLiquidity += getBankAccountTotalValue({ balance: d.balance || 0, investments: d.investments || [] });
+      if ((d.investments || []).length > 0 || Number(d.cryptoBalance || 0) > 0) investorsCount += 1;
+    }
+
+    const cData = (cryptoRes.data?.data || {}) as Partial<PersistedCryptoMarket>;
+    const storeVolume = Number(cData.storeVolume || 0);
+    const cryptoBuy = Number(cData.cryptoBuyVolume || 0);
+    const cryptoPrice = Number(cData.currentPrice || 210);
+    const hist = Array.isArray(cData.history) ? cData.history : [];
+    const prevP = hist.length >= 2 ? Number(hist[hist.length - 2] || cryptoPrice) : cryptoPrice;
+    const cryptoMomentumPct = prevP > 0 ? Number((((cryptoPrice - prevP) / prevP) * 100).toFixed(2)) : 0;
+
+    const avgPerStudent = (totalBankLiquidity + circulatingCoins * 0.4) / studentCount;
+    const liqScore = Math.min(35, (avgPerStudent / 2500) * 35);
+    const invRatio = Math.min(1, investorsCount / Math.max(3, studentCount));
+    const invScore = Math.min(25, invRatio * 40);
+    const tradePerStudent = (storeVolume + cryptoBuy * 0.6) / studentCount;
+    const tradeScore = Math.min(25, (tradePerStudent / 1600) * 25);
+    const priceDelta = Math.max(-15, Math.min(15, ((cryptoPrice - 200) / 140) * 12 + cryptoMomentumPct * 0.6));
+
+    const score = Math.round(Math.max(8, Math.min(100, 18 + liqScore + invScore + tradeScore + priceDelta)));
+
+    const calcPoolSize = (coverageRatio: number, floorMin: number): { poolSize: number; usingMinimumFloor: boolean; scaleThreshold: number } => {
+      const scaled = Math.round(activeRanchesCount * coverageRatio);
+      const usingMinimumFloor = scaled < floorMin;
+      let poolSize = Math.max(floorMin, scaled);
+      // Quando há demanda relevante (>= 12 ranchos), nunca permite 1 cuidador por rancho para manter disputa saudável
+      if (activeRanchesCount >= 12) {
+        poolSize = Math.min(poolSize, Math.max(floorMin, activeRanchesCount - 2));
+      }
+      return {
+        poolSize: Math.min(90, poolSize),
+        usingMinimumFloor,
+        scaleThreshold: Math.ceil(floorMin / coverageRatio),
+      };
+    };
+
+    if (score < 30) {
+      const { poolSize, usingMinimumFloor, scaleThreshold } = calcPoolSize(0.22, 3);
+      return {
+        score,
+        tier: 'recession',
+        label: 'Recessão Econômica',
+        emoji: '📉',
+        summary: usingMinimumFloor
+          ? `Pouco dinheiro circulando na escola: piso mínimo inicial de ${poolSize} cuidadores (escala em ~22% ao atingir ${scaleThreshold}+ ranchos) e baixa qualificação.`
+          : `Pouco dinheiro circulando na escola: vagas escassas (~22% dos ranchos = ${poolSize} cuidadores) e baixa qualificação. Movimente o Banco, Loja e Investimentos!`,
+        activeRanchesCount,
+        coveragePct: 22,
+        usingMinimumFloor,
+        targetCaretakerPoolSize: poolSize,
+        dailyOffersLimit: 2,
+        positiveTraitChance: 0.25,
+        rateMultiplier: 1.15,
+        totalBankLiquidity,
+        storeVolume,
+        activeInvestorsRatio: invRatio,
+        cryptoMomentumPct,
+      };
+    }
+    if (score < 48) {
+      const { poolSize, usingMinimumFloor, scaleThreshold } = calcPoolSize(0.35, 5);
+      return {
+        score,
+        tier: 'slow',
+        label: 'Economia Desacelerada',
+        emoji: '🌥️',
+        summary: usingMinimumFloor
+          ? `Mercado cauteloso: piso mínimo inicial de ${poolSize} cuidadores (escala em ~35% a partir de ${scaleThreshold}+ ranchos) e maioria com traços medianos.`
+          : `Mercado de trabalho cauteloso: vagas para ~35% dos ranchos ativos (${poolSize} cuidadores) e maioria com traços medianos.`,
+        activeRanchesCount,
+        coveragePct: 35,
+        usingMinimumFloor,
+        targetCaretakerPoolSize: poolSize,
+        dailyOffersLimit: 2,
+        positiveTraitChance: 0.39,
+        rateMultiplier: 1.07,
+        totalBankLiquidity,
+        storeVolume,
+        activeInvestorsRatio: invRatio,
+        cryptoMomentumPct,
+      };
+    }
+    if (score < 68) {
+      const { poolSize, usingMinimumFloor, scaleThreshold } = calcPoolSize(0.50, 8);
+      return {
+        score,
+        tier: 'balanced',
+        label: 'Economia Estável',
+        emoji: '⚖️',
+        summary: usingMinimumFloor
+          ? `Piso mínimo inicial da cidade: ${poolSize} cuidadores disponíveis para dar opções no início (passa a escalar em ~50% a partir de ${scaleThreshold}+ ranchos ativos).`
+          : `Oferta equilibrada (~50% dos ranchos ativos = ${poolSize} cuidadores) e qualificação mista.`,
+        activeRanchesCount,
+        coveragePct: 50,
+        usingMinimumFloor,
+        targetCaretakerPoolSize: poolSize,
+        dailyOffersLimit: 3,
+        positiveTraitChance: 0.54,
+        rateMultiplier: 1.0,
+        totalBankLiquidity,
+        storeVolume,
+        activeInvestorsRatio: invRatio,
+        cryptoMomentumPct,
+      };
+    }
+    if (score < 84) {
+      const { poolSize, usingMinimumFloor, scaleThreshold } = calcPoolSize(0.68, 11);
+      return {
+        score,
+        tier: 'growing',
+        label: 'Economia Aquecida',
+        emoji: '📈',
+        summary: usingMinimumFloor
+          ? `Boa circulação de moedas! Piso inicial elevado para ${poolSize} cuidadores qualificados (escala em ~68% a partir de ${scaleThreshold}+ ranchos ativos).`
+          : `Boa circulação de moedas! Vagas para ~68% dos ranchos ativos (${poolSize} cuidadores) com maior qualificação.`,
+        activeRanchesCount,
+        coveragePct: 68,
+        usingMinimumFloor,
+        targetCaretakerPoolSize: poolSize,
+        dailyOffersLimit: 4,
+        positiveTraitChance: 0.69,
+        rateMultiplier: 0.94,
+        totalBankLiquidity,
+        storeVolume,
+        activeInvestorsRatio: invRatio,
+        cryptoMomentumPct,
+      };
+    }
+    const { poolSize, usingMinimumFloor, scaleThreshold } = calcPoolSize(0.85, 14);
+    return {
+      score,
+      tier: 'booming',
+      label: 'Prosperidade Máxima',
+      emoji: '🚀',
+      summary: usingMinimumFloor
+        ? `Economia forte! Piso inicial ampliado para ${poolSize} cuidadores experientes (escala em ~85% a partir de ${scaleThreshold}+ ranchos ativos).`
+        : `Economia forte! Alta oferta (~85% dos ranchos ativos = ${poolSize} cuidadores experientes) e taxas competitivas.`,
+      activeRanchesCount,
+      coveragePct: 85,
+      usingMinimumFloor,
+      targetCaretakerPoolSize: poolSize,
+      dailyOffersLimit: 5,
+      positiveTraitChance: 0.80,
+      rateMultiplier: 0.88,
+      totalBankLiquidity,
+      storeVolume,
+      activeInvestorsRatio: invRatio,
+      cryptoMomentumPct,
+    };
+  } catch {
+    return defaultRes;
+  }
 }
 
 export function calculateInvestmentCurrentValue(inv: BankInvestment, market: MarketFundSnapshot[]): number {

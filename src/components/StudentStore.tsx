@@ -425,7 +425,7 @@ export default function StudentStore({ userData, equippedItems = [] }: { userDat
           id: `__vseed__${food.id}`,
           _virtualSeedForFoodId: food.id,
           title: sTitle,
-          description: `Pacote de sementes para cultivar ${food.title} na horta do seu Rancho (maturação base: ${food.harvestTimeHours || 24}h).`,
+          description: `Pacote de sementes para cultivar ${food.title} na horta do seu Rancho (maturação: ${food.harvestTimeHours || 24}h · colher em até ${food.harvestWindowHours || 72}h).`,
           cost: Number(food.seedCost) > 0 ? Number(food.seedCost) : Math.max(15, Math.round((Number(food.cost) || 40) * 0.4)),
           type: 'ranch',
           gameEffect: 'ranch_seed',

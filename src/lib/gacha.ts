@@ -166,7 +166,7 @@ export const DEFAULT_GACHA_CONFIG: GachaConfig = {
 
 export async function fetchGlobalGachaConfig(): Promise<GachaConfig> {
   try {
-    const { data: snap, error } = await supabase.from('system_collections').select('*').eq('collection_name', 'settings').eq('doc_id', 'gacha').single();
+    const { data: snap, error } = await supabase.from('system_collections').select('*').eq('collection_name', 'settings').eq('doc_id', 'gacha').maybeSingle();
     if (!error && snap) {
       return snap.data as GachaConfig;
     }

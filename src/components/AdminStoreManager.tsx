@@ -124,8 +124,9 @@ export interface StoreItem {
   breakMinQty?: number; // Quantidade mínima de fragmentos ao quebrar
   /** RAÇÃO (pet_feed): horas de saciedade que o item concede ao pet. */
   feedHours?: number;
-  /** CULTIVO NO RANCHO (pet_feed): tempo de colheita (horas), nome da semente e tipo visual (árvore/planta/flor). */
+  /** CULTIVO NO RANCHO (pet_feed): tempo de colheita (horas), janela antes de estragar (horas), nome da semente e tipo visual (árvore/planta/flor). */
   harvestTimeHours?: number;
+  harvestWindowHours?: number;
   seedName?: string;
   plantVisualType?: 'tree' | 'plant' | 'flower';
   seedSource?: 'store' | 'drop_maze';
@@ -1063,6 +1064,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
       scrollChanceBonus: item.scrollChanceBonus,
       feedHours: (item as any).feedHours,
       harvestTimeHours: (item as any).harvestTimeHours,
+      harvestWindowHours: (item as any).harvestWindowHours,
       seedName: (item as any).seedName,
       plantVisualType: (item as any).plantVisualType,
       seedSource: (item as any).seedSource,
@@ -1254,6 +1256,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
       breakTargetItemId: formData.gameEffect === 'break_item' ? (formData.breakTargetItemId || undefined) : undefined,
       feedHours: formData.gameEffect === 'pet_feed' ? (Number((formData as any).feedHours) || 1) : undefined,
       harvestTimeHours: formData.gameEffect === 'pet_feed' ? (Number((formData as any).harvestTimeHours) || 24) : undefined,
+      harvestWindowHours: formData.gameEffect === 'pet_feed' ? Math.max(1, Number((formData as any).harvestWindowHours) || 72) : undefined,
       seedName: formData.gameEffect === 'pet_feed' ? ((formData as any).seedName || '') : undefined,
       plantVisualType: formData.gameEffect === 'pet_feed' ? ((formData as any).plantVisualType || 'plant') : undefined,
       seedSource: formData.gameEffect === 'pet_feed' || (formData.gameEffect as string) === 'ranch_seed' ? ((formData as any).seedSource || 'store') : undefined,
@@ -1368,6 +1371,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
           breakTargetItemId: itemData.breakTargetItemId ?? null,
       feedHours: (itemData as any).feedHours ?? null,
       harvestTimeHours: (itemData as any).harvestTimeHours ?? null,
+      harvestWindowHours: (itemData as any).harvestWindowHours ?? null,
       seedName: (itemData as any).seedName ?? null,
       plantVisualType: (itemData as any).plantVisualType ?? null,
       seedSource: (itemData as any).seedSource ?? null,
@@ -2117,7 +2121,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
                       <div style={{ borderTop: '1px solid rgba(34, 197, 94, 0.25)', paddingTop: '0.75rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.65rem' }}>
                         <div>
                           <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                            🌱 Tempo de Colheita (Horas reais)
+                            🌱 Tempo de Maturação (Horas reais)
                           </label>
                           <input
                             type="number"
@@ -2128,6 +2132,20 @@ Responda APENAS com a frase curta em português brasileiro.`;
                             style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
                           />
                           <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>Ex.: 48h = 2 dias (solo fértil acelera)</span>
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                            ⏳ Tempo p/ Colher antes de Estragar (Horas)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            step={1}
+                            value={(formData as any).harvestWindowHours ?? 72}
+                            onChange={e => setFormData({ ...formData, harvestWindowHours: Math.max(1, Number(e.target.value) || 72) } as any)}
+                            style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
+                          />
+                          <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>Ex.: 72h = 3 dias de prazo após maturar</span>
                         </div>
                         <div>
                           <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>

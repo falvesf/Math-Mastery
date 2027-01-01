@@ -22,6 +22,10 @@ export interface CropPlotSlot {
   allowedSeasons?: SeasonId[];
   /** Tempo base de maturação até 100% em horas reais (padrão 24h) */
   harvestTimeHours?: number;
+  /** Janela em horas após maturar para colher antes de começar a estragar (padrão 72h) */
+  harvestWindowHours?: number;
+  /** Árvore já formada após colheita anterior — mantém tronco/copa no local para novas safras */
+  treeEstablished?: boolean;
   plantedAt?: string;
 }
 
@@ -37,17 +41,34 @@ export interface HarvestStockEntry {
   harvestedAt: string;
 }
 
+export type RanchHistoryCategory = 'caretaker' | 'pet' | 'crop' | 'structure' | 'ranch';
+
+export type RanchHistorySeverity = 'info' | 'warning' | 'critical' | 'achievement';
+
+export interface RanchHistoryEntry {
+  id: string;
+  at: string; // ISO UTC timestamp
+  category: RanchHistoryCategory;
+  severity?: RanchHistorySeverity;
+  text: string;
+  petId?: string;
+  petName?: string | null;
+}
+
 export interface RanchFarmState {
   foodLevel: number;
   foodUpdatedAt: string;
   hayFreshness?: number; // 0..100 qualidade/volume da palha no chão
   hayUpdatedAt?: string;
+  gateOpen?: boolean; // Estado da porteira do cercado (fechada por padrão)
+  gateUpdatedAt?: string;
   farmingXp: number;
   slots: CropPlotSlot[];
   harvestStock: HarvestStockEntry[];
   poopStored: number;
   spoiledCount: number;
   fertilizerCount: number;
+  ranchHistory?: RanchHistoryEntry[];
 }
 
 export interface CropProgress {
@@ -55,10 +76,13 @@ export interface CropProgress {
   healthPct: number;   // 0..100 (sobe com maturação; apodrece se passar da janela pós-100%)
   canHarvest: boolean; // >= 80%
   isMature: boolean;   // >= 100%
-  isSpoiling: boolean; // passou 100% + janela de espera e está perdendo vida
+  isSpoiling: boolean; // passou 100% + janela de colheita e está perdendo vida
   isSpoiled: boolean;  // vida chegou a 0
   effectiveHours: number;
   elapsedHours: number;
+  harvestWindowHours: number;
+  windowRemainingHours: number;
+  windowRemainingPct: number;
 }
 
 const COLLECTION = 'ranch_farm_state';
@@ -102,6 +126,7 @@ export function computeCropProgress(
   weatherMult = 1
 ): CropProgress {
   if (slot.state !== 'planted' || !slot.plantedAt) {
+    const defWin = Number(slot.harvestWindowHours) > 0 ? Number(slot.harvestWindowHours) : 72;
     return {
       maturityPct: 0,
       healthPct: 0,
@@ -111,10 +136,16 @@ export function computeCropProgress(
       isSpoiled: false,
       effectiveHours: slot.harvestTimeHours || 24,
       elapsedHours: 0,
+      harvestWindowHours: defWin,
+      windowRemainingHours: defWin,
+      windowRemainingPct: 100,
     };
   }
 
   const baseHours = Math.max(0.02, Number(slot.harvestTimeHours) || 24);
+  const windowHours = Number(slot.harvestWindowHours) > 0
+    ? Number(slot.harvestWindowHours)
+    : Math.max(48, baseHours * 2);
   const fertMult = slot.fertilized ? 1.25 : 1;
   const soilMult = Math.max(0.75, Math.min(1.85, (Number(slot.soilQuality) || 1) * fertMult));
   const waterMult = slot.watered ? 1.2 : 0.92;
@@ -127,15 +158,17 @@ export function computeCropProgress(
   const maturityPct = Math.min(100, Math.max(0, rawPct));
 
   const hoursPastFull = Math.max(0, elapsedHours - effectiveHours);
-  const spoilGraceHours = effectiveHours;
+  const windowRemainingHours = Math.max(0, windowHours - hoursPastFull);
+  const windowRemainingPct = Math.max(0, Math.min(100, (windowRemainingHours / Math.max(0.02, windowHours)) * 100));
   let healthPct = maturityPct;
   let isSpoiling = false;
   let isSpoiled = false;
 
-  if (hoursPastFull > spoilGraceHours) {
+  if (hoursPastFull > windowHours) {
     isSpoiling = true;
-    const spoilElapsed = hoursPastFull - spoilGraceHours;
-    const spoilFrac = Math.min(1, spoilElapsed / Math.max(0.02, effectiveHours));
+    const spoilElapsed = hoursPastFull - windowHours;
+    const spoilDurationHours = Math.max(6, windowHours * 0.5);
+    const spoilFrac = Math.min(1, spoilElapsed / spoilDurationHours);
     healthPct = Math.max(0, 100 * (1 - spoilFrac));
     if (healthPct <= 0.1) isSpoiled = true;
   }
@@ -149,6 +182,9 @@ export function computeCropProgress(
     isSpoiled,
     effectiveHours,
     elapsedHours,
+    harvestWindowHours: windowHours,
+    windowRemainingHours,
+    windowRemainingPct,
   };
 }
 
@@ -170,6 +206,9 @@ export async function loadRanchFarmState(studentId: string): Promise<RanchFarmSt
     fertilizerCount: 0,
     hayFreshness: 100,
     hayUpdatedAt: new Date().toISOString(),
+    gateOpen: false,
+    gateUpdatedAt: new Date().toISOString(),
+    ranchHistory: [],
   };
   if (!studentId) return fallback;
   try {
@@ -192,15 +231,58 @@ export async function loadRanchFarmState(studentId: string): Promise<RanchFarmSt
       foodUpdatedAt: d.foodUpdatedAt || new Date().toISOString(),
       hayFreshness: d.hayFreshness !== undefined ? Math.max(0, Math.min(100, Number(d.hayFreshness))) : 100,
       hayUpdatedAt: d.hayUpdatedAt || d.foodUpdatedAt || new Date().toISOString(),
+      gateOpen: d.gateOpen === true,
+      gateUpdatedAt: d.gateUpdatedAt || d.foodUpdatedAt || new Date().toISOString(),
       farmingXp: Number(d.farmingXp || 0),
       slots: loadedSlots,
       harvestStock: Array.isArray(d.harvestStock) ? d.harvestStock : [],
       poopStored: Number(d.poopStored || 0),
       spoiledCount: Number(d.spoiledCount || 0),
       fertilizerCount: Number(d.fertilizerCount || 0),
+      ranchHistory: Array.isArray(d.ranchHistory) ? d.ranchHistory.slice(0, 250) : [],
     };
   } catch {
     return fallback;
+  }
+}
+
+export function appendRanchHistory(
+  state: RanchFarmState,
+  entry: Omit<RanchHistoryEntry, 'id' | 'at'> & { at?: string; id?: string }
+): RanchFarmState {
+  const at = entry.at || new Date(getRealUtcMs()).toISOString();
+  const id = entry.id || `rh_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const item: RanchHistoryEntry = {
+    id,
+    at,
+    category: entry.category,
+    severity: entry.severity || 'info',
+    text: entry.text,
+    ...(entry.petId ? { petId: entry.petId } : {}),
+    ...(entry.petName ? { petName: entry.petName } : {}),
+  };
+  const prev = Array.isArray(state.ranchHistory) ? state.ranchHistory : [];
+  if (entry.id && prev.some(x => x.id === entry.id)) {
+    return state;
+  }
+  return {
+    ...state,
+    ranchHistory: [item, ...prev].slice(0, 250),
+  };
+}
+
+export async function recordRanchHistoryEvent(
+  studentId: string,
+  tenantId: string | null,
+  entry: Omit<RanchHistoryEntry, 'id' | 'at'> & { at?: string; id?: string }
+): Promise<void> {
+  if (!studentId || !entry.text) return;
+  try {
+    const cur = await loadRanchFarmState(studentId);
+    const next = appendRanchHistory(cur, entry);
+    await saveRanchFarmState(studentId, tenantId, next);
+  } catch {
+    // non-fatal history write
   }
 }
 
@@ -298,7 +380,7 @@ export async function harvestCropSlotToStock(params: {
       storeCost,
       quantity: totalQty,
       avgHealth: weightedHealth,
-      harvestedAt: new Date().toISOString(),
+      harvestedAt: new Date(getRealUtcMs()).toISOString(),
     };
   } else {
     prev.push({
@@ -310,7 +392,7 @@ export async function harvestCropSlotToStock(params: {
       storeCost,
       quantity,
       avgHealth: health,
-      harvestedAt: new Date().toISOString(),
+      harvestedAt: new Date(getRealUtcMs()).toISOString(),
     });
   }
 
@@ -508,4 +590,131 @@ export async function consumeSeedFromInventory(studentId: string, foodId: string
   } catch {
     return false;
   }
+}
+
+/**
+ * Verifica as plantações da Horta e envia mensagens específicas na Caixa de Correio para o aluno
+ * quando há colheita pronta, quase apodrecendo ou que já apodreceu (se NÃO houver cuidador ativo).
+ */
+export async function checkAndSendCropMailboxNotifications(params: {
+  studentId: string;
+  tenantId?: string | null;
+  farmState: RanchFarmState;
+  hortaSlotsCount: number;
+  hasActiveCaretaker: boolean;
+  seasonGrowthMult?: number;
+  weatherGrowthMult?: number;
+  autoWaters?: boolean;
+  nowMs?: number;
+}): Promise<RanchFarmState> {
+  const {
+    studentId,
+    tenantId,
+    farmState,
+    hortaSlotsCount,
+    hasActiveCaretaker,
+    seasonGrowthMult = 1,
+    weatherGrowthMult = 1,
+    autoWaters = false,
+    nowMs = getRealUtcMs(),
+  } = params;
+
+  if (!studentId || !tenantId || hortaSlotsCount <= 0) return farmState;
+
+  const farmingLevel = farmingSkillFromXp(farmState.farmingXp).level;
+  const readyAlerts: Array<{ slotNum: number; cropName: string; plantedAt: string; pct: number; hoursLeft: number }> = [];
+  const spoilingAlerts: Array<{ slotNum: number; cropName: string; plantedAt: string; healthPct: number }> = [];
+  const spoiledAlerts: Array<{ slotNum: number; cropName: string; plantedAt: string; wasTree: boolean }> = [];
+
+  for (let idx = 0; idx < Math.min(hortaSlotsCount, (farmState.slots || []).length); idx++) {
+    const slot = farmState.slots[idx];
+    if (!slot || slot.state !== 'planted' || !slot.plantedAt) continue;
+    const effSlot = autoWaters ? { ...slot, watered: true } : slot;
+    const prog = computeCropProgress(effSlot, farmingLevel, nowMs, seasonGrowthMult, weatherGrowthMult);
+    const cropName = slot.itemTitle || 'Planta';
+    const slotNum = slot.index + 1;
+
+    if (prog.isSpoiled) {
+      // Sem cuidador ativo, a planta apodrecida NÃO é removida sozinha — fica no canteiro até o avatar limpar!
+      spoiledAlerts.push({
+        slotNum,
+        cropName,
+        plantedAt: slot.plantedAt,
+        wasTree: slot.plantVisualType === 'tree',
+      });
+    } else if (prog.isSpoiling) {
+      spoilingAlerts.push({
+        slotNum,
+        cropName,
+        plantedAt: slot.plantedAt,
+        healthPct: Math.round(prog.healthPct),
+      });
+    } else if (prog.canHarvest) {
+      readyAlerts.push({
+        slotNum,
+        cropName,
+        plantedAt: slot.plantedAt,
+        pct: Math.round(prog.maturityPct),
+        hoursLeft: Math.max(1, Math.ceil(prog.windowRemainingHours)),
+      });
+    }
+  }
+
+  // Se houver um cuidador ativo trabalhando no rancho, não envia avisos de colheita (ele cuida disso!).
+  if (hasActiveCaretaker) return farmState;
+
+  try {
+    const { sendMailboxMessage } = await import('./mailbox');
+
+    for (const st of spoiledAlerts) {
+      await sendMailboxMessage({
+        tenantId,
+        senderType: 'admin',
+        senderName: 'Horta do Rancho',
+        targetType: 'user',
+        targetValue: studentId,
+        title: `🥀 Sua plantação de ${st.cropName} (Lote #${st.slotNum}) apodreceu`,
+        body:
+          `Que pena! A plantação de ${st.cropName} que estava no Lote #${st.slotNum} da sua Horta passou muito tempo sem ser colhida e acabou apodrecendo (a saúde chegou a 0%).\n\n` +
+          `O que fazer agora?\n` +
+          `• Os restos apodrecidos continuam lá no canteiro! Entre no Rancho → Horta e clique em "Limpar" no Lote #${st.slotNum} para que o seu avatar retire a planta podre e leve para a Composteira (para produzir Adubo Orgânico).\n` +
+          `• Dica: você também pode contratar um(a) Cuidador(a) nos Classificados do Rancho para colher no prazo ou limpar o canteiro por você quando estiver fora.`,
+        dedupeKey: `crop_spoiled_${studentId}_${st.slotNum}_${st.plantedAt}`,
+      });
+    }
+
+    for (const sp of spoilingAlerts) {
+      await sendMailboxMessage({
+        tenantId,
+        senderType: 'admin',
+        senderName: 'Horta do Rancho',
+        targetType: 'user',
+        targetValue: studentId,
+        title: `⚠️ Urgente: ${sp.cropName} (Lote #${sp.slotNum}) está quase apodrecendo!`,
+        body:
+          `Atenção! Sua plantação de ${sp.cropName} no Lote #${sp.slotNum} passou do prazo ideal de colheita e começou a estragar.\n\n` +
+          `• Situação atual: Saúde em ${sp.healthPct}% (caindo aos poucos até 0%).\n` +
+          `• O que fazer agora: entre no Rancho, abra a guia "Horta" e clique em "Colher" no Lote #${sp.slotNum} antes que apodreça totalmente!`,
+        dedupeKey: `crop_spoiling_${studentId}_${sp.slotNum}_${sp.plantedAt}`,
+      });
+    }
+
+    for (const rd of readyAlerts) {
+      await sendMailboxMessage({
+        tenantId,
+        senderType: 'admin',
+        senderName: 'Horta do Rancho',
+        targetType: 'user',
+        targetValue: studentId,
+        title: `🌾 Colheita pronta! ${rd.cropName} no Lote #${rd.slotNum}`,
+        body:
+          `Boas notícias! Sua plantação de ${rd.cropName} no Lote #${rd.slotNum} da Horta já está madura (${rd.pct}%) e pronta para ser colhida.\n\n` +
+          `• Prazo antes de começar a estragar: cerca de ${rd.hoursLeft} hora(s).\n` +
+          `• Como colher: abra o Rancho, clique em "🌱 Horta" no topo e depois clique em "🧺 Colher" no Lote #${rd.slotNum}. Seu avatar vai colocar tudo no Armazém (ou na sua Mochila) para alimentar seus animais ou vender!`,
+        dedupeKey: `crop_ready_${studentId}_${rd.slotNum}_${rd.plantedAt}`,
+      });
+    }
+  } catch { /* noop */ }
+
+  return farmState;
 }

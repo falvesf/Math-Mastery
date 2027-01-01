@@ -18,6 +18,8 @@ import BlacksmithView from '../components/BlacksmithView';
 import StudentInventory from '../components/StudentInventory';
 import CachedImage from '../components/CachedImage';
 import MonsterThumb from '../components/MonsterThumb';
+import Pet3DPreview from '../components/Pet3DPreview';
+import { resolvePetVisualAppearance } from '../lib/petGenetics';
 import { fetchAnimalModels } from '../lib/model3d';
 import { getSafeUrl } from '../lib/utils';
 import type { Model3D } from '../components/Admin3DModelsManager';
@@ -533,6 +535,11 @@ export default function Dashboard() {
   const [isCustomizingAvatar, setIsCustomizingAvatar] = useState(false);
   const [ranchOpen, setRanchOpen] = useState(false);
   const ranchUnlocked = isRanchUnlocked(userData);
+  useEffect(() => {
+    const onOpenRanch = () => setRanchOpen(true);
+    window.addEventListener('open-ranch-modal', onOpenRanch);
+    return () => window.removeEventListener('open-ranch-modal', onOpenRanch);
+  }, []);
   const [equippedRanchPet, setEquippedRanchPet] = useState<{
     id: string;
     name?: string;
@@ -540,6 +547,7 @@ export default function Dashboard() {
     level?: number;
     animal_model_id?: string | null;
     model?: Model3D | null;
+    appearance?: any;
   } | null>(null);
 
   useEffect(() => {
@@ -553,7 +561,7 @@ export default function Dashboard() {
         const [{ data: petRow }, models] = await Promise.all([
           supabase
             .from('pets')
-            .select('id, name, species_name, level, animal_model_id')
+            .select('id, name, species_name, level, animal_model_id, stats')
             .eq('student_id', userData.uid)
             .eq('equipped', true)
             .maybeSingle(),
@@ -568,7 +576,7 @@ export default function Dashboard() {
           models.find(m => petRow.animal_model_id && String(m.id) === String(petRow.animal_model_id)) ||
           models.find(m => petRow.species_name && m.name?.toLowerCase() === String(petRow.species_name).toLowerCase()) ||
           null;
-        setEquippedRanchPet({ ...petRow, model: matchedModel });
+        setEquippedRanchPet({ ...petRow, model: matchedModel, appearance: resolvePetVisualAppearance(petRow) });
       } catch {
         if (active) setEquippedRanchPet(null);
       }
@@ -1199,20 +1207,49 @@ export default function Dashboard() {
     if (inventoryRefresh > 0 && userData?.uid) invalidateEquippedItems(userData.uid);
   }, [inventoryRefresh, userData?.uid]);
 
-  // Verifica se algum pet do rancho está passando fome/sede e envia aviso dos vizinhos na Caixa de Correio
+  // Verifica se algum pet está passando fome/sede ou se há colheitas prontas/quase estragando/podres e avisa no Correio
   useEffect(() => {
     if (!userData?.uid || !tenantId) return;
     Promise.all([
       import('../lib/pets'),
       import('../lib/ranchCrops'),
+      import('../lib/ranchWeather'),
       import('../lib/serverTime'),
-    ]).then(async ([{ checkAndSendRanchNeglectMailbox, fetchRanch }, { loadRanchFarmState, computeLiveFoodLevel }, { syncServerTime, getRealUtcMs }]) => {
+      import('../lib/ranchCaretakers'),
+    ]).then(async ([
+      { checkAndSendRanchNeglectMailbox, fetchRanch, fetchRanchItems },
+      { loadRanchFarmState, computeLiveFoodLevel, checkAndSendCropMailboxNotifications },
+      { getCurrentSeasonInfo, loadOrSyncTenantWeather, describeWeather },
+      { syncServerTime, getRealUtcMs, getBrasiliaAsLocalDate },
+      { syncPlayerActiveCaretaker },
+    ]) => {
       await syncServerTime(false).catch(() => {});
       const realNow = getRealUtcMs();
-      const [farm, ranchRow] = await Promise.all([
+      // Sincroniza renovação diária do cuidador recorrente e aplica cuidados/colheitas offline ANTES de checar avisos
+      const syncRes = await syncPlayerActiveCaretaker({ studentId: userData.uid, tenantId, nowMs: realNow }).catch(() => null);
+      const [farm, ranchRow, ranchItems, weatherRes] = await Promise.all([
         loadRanchFarmState(userData.uid),
         fetchRanch(userData.uid),
+        fetchRanchItems(userData.uid),
+        loadOrSyncTenantWeather(tenantId).catch(() => null),
       ]);
+      const hortaLvl = ranchItems.filter(r => r.kind === 'horta_plot').reduce((mx, r) => Math.max(mx, r.level), 0);
+      const hortaSlotsCount = hortaLvl >= 3 ? 12 : hortaLvl === 2 ? 8 : hortaLvl === 1 ? 4 : 0;
+      const curSeason = getCurrentSeasonInfo(getBrasiliaAsLocalDate(realNow));
+      const curWeatherDesc = weatherRes ? describeWeather(weatherRes, curSeason, realNow) : null;
+
+      await checkAndSendCropMailboxNotifications({
+        studentId: userData.uid,
+        tenantId,
+        farmState: farm,
+        hortaSlotsCount,
+        hasActiveCaretaker: Boolean(syncRes?.caretaker),
+        seasonGrowthMult: curSeason.growthMult,
+        weatherGrowthMult: curWeatherDesc?.growthMult ?? 1,
+        autoWaters: Boolean(curWeatherDesc?.autoWaters),
+        nowMs: realNow,
+      });
+
       const liveFood = computeLiveFoodLevel(farm.foodLevel, farm.foodUpdatedAt, 1, realNow);
       let liveWater = 100;
       if (ranchRow) {
@@ -1304,7 +1341,7 @@ export default function Dashboard() {
 
     const checkAndSyncRankings = async () => {
       try {
-        const { data: snap } = await supabase.from('system_collections').select('data').eq('collection_name', 'settings').eq('doc_id', 'rankings').single();
+        const { data: snap } = await supabase.from('system_collections').select('data').eq('collection_name', 'settings').eq('doc_id', 'rankings').maybeSingle();
         let history: RankingHistory = { general: {}, classes: {} };
         if (snap && snap.data) {
           history = snap.data as RankingHistory;
@@ -3904,6 +3941,37 @@ export default function Dashboard() {
                   <span style={{ fontSize: '1rem' }}>👾</span> Bestiário
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (ranchUnlocked) {
+                    setRanchOpen(true);
+                  } else {
+                    setActiveTab('store');
+                  }
+                }}
+                className="login-btn"
+                style={{
+                  background: ranchUnlocked
+                    ? 'linear-gradient(135deg, rgba(34, 197, 94, 0.22) 0%, rgba(21, 128, 61, 0.34) 100%)'
+                    : 'rgba(148, 163, 184, 0.14)',
+                  border: ranchUnlocked ? '1px solid rgba(34, 197, 94, 0.55)' : '1px solid rgba(148, 163, 184, 0.35)',
+                  color: ranchUnlocked ? '#bbf7d0' : '#cbd5e1',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  fontWeight: 'bold',
+                  padding: '0.4rem 1rem',
+                  fontSize: '0.85rem',
+                  boxShadow: ranchUnlocked ? '0 0 12px rgba(34, 197, 94, 0.22)' : 'none',
+                  cursor: 'pointer'
+                }}
+                title={ranchUnlocked ? 'Entrar no seu Rancho / Fazenda' : 'Rancho bloqueado — compre a Licença do Rancho na Loja Oficial'}
+              >
+                <span style={{ fontSize: '1rem' }}>{ranchUnlocked ? '🐴' : '🔒'}</span>
+                {ranchUnlocked ? 'Meu Rancho' : 'Rancho (Loja)'}
+              </button>
             </div>
 
             <div className="responsive-stack-mobile" style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: (userData?.role === 'student' || userData?.studentViewActive || profileTab === 'inventory') ? 'flex-start' : 'center', width: '100%' }}>
@@ -3987,8 +4055,8 @@ export default function Dashboard() {
                             </div>
                           </div>
 
-                          {/* Direita: Pet */}
-                          <div className="cube-face cube-face-right" onClick={() => { if (ranchUnlocked) { setRanchOpen(true); } else { setActiveTab('store'); } }} title={ranchUnlocked ? 'Abrir o Rancho / Fazenda' : 'Rancho bloqueado — compre a Licença do Rancho na loja'} style={{ border: `3px solid ${currentRank.color}`, boxShadow: `0 0 20px ${currentRank.color}40`, flexDirection: 'column', background: 'linear-gradient(to bottom, var(--bg-panel), var(--bg-dark))', cursor: 'pointer' }}>
+                          {/* Direita: Pet & Acesso ao Rancho */}
+                          <div className="cube-face cube-face-right" onClick={() => { if (ranchUnlocked) { setRanchOpen(true); } else { setActiveTab('store'); } }} title={ranchUnlocked ? 'Clique para entrar no seu Rancho / Fazenda' : 'Rancho bloqueado — clique para comprar a Licença do Rancho na loja'} style={{ border: `3px solid ${currentRank.color}`, boxShadow: `0 0 20px ${currentRank.color}40`, flexDirection: 'column', background: 'linear-gradient(to bottom, var(--bg-panel), var(--bg-dark))', cursor: 'pointer' }}>
                             {!ranchUnlocked && (
                               <>
                                 <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.4)', borderRadius: 16, zIndex: 9, pointerEvents: 'none' }} />
@@ -4007,16 +4075,15 @@ export default function Dashboard() {
                                 return (
                                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
                                     {petModel?.url && /\.(glb|gltf)/i.test(petModel.url) ? (
-                                      <div style={{ animation: 'float 3s ease-in-out infinite' }}>
-                                        <MonsterThumb
-                                          thumbKey={`companion_v2_${petModel.id}_${petModel.url}`}
-                                          modelUrl={getSafeUrl(petModel.url) || petModel.url}
-                                          rotY={rotY}
-                                          zoom={Number(cfg?.customZoom ?? 1)}
-                                          size={136}
-                                          fallbackIcon={<span style={{ fontSize: '3rem' }}>🐾</span>}
-                                        />
-                                      </div>
+                                      <Pet3DPreview
+                                        modelUrl={getSafeUrl(petModel.url) || petModel.url}
+                                        rotYDeg={rotY}
+                                        zoom={Number(cfg?.customZoom ?? 1)}
+                                        size={136}
+                                        appearance={equippedRanchPet.appearance}
+                                        paused={ranchOpen || isCustomizingAvatar || isBestiaryModalOpen || activeTab !== 'profile'}
+                                        fallbackIcon={<span style={{ fontSize: '3rem' }}>🐾</span>}
+                                      />
                                     ) : (
                                       <span style={{ fontSize: '3.2rem', animation: 'float 3s ease-in-out infinite' }}>🐾</span>
                                     )}
@@ -4030,16 +4097,16 @@ export default function Dashboard() {
                               return equippedPet ? (
                                 <CachedImage src={equippedPet.imageUrl} alt="Pet" style={{ width: 140, height: 140, objectFit: 'contain', animation: 'float 3s ease-in-out infinite' }} />
                               ) : (
-                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: 0.5 }}>
-                                  <div style={{ width: 100, height: 100, border: '3px dashed var(--border-glass)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem' }}>
-                                    <span style={{ fontSize: '3rem' }}>🐾</span>
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: 0.72 }}>
+                                  <div style={{ width: 92, height: 92, border: '3px dashed var(--border-glass)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '0.6rem' }}>
+                                    <span style={{ fontSize: '2.6rem' }}>🐴</span>
                                   </div>
-                                  <span style={{ color: 'var(--text-secondary)', fontSize: '1rem', fontWeight: 'bold' }}>Nenhum Pet</span>
+                                  <span style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', fontWeight: 'bold' }}>Nenhum Pet equipado</span>
                                 </div>
                               );
                             })()}
-                            <div style={{ position: 'absolute', bottom: -15, left: '50%', transform: 'translateX(-50%)', background: currentRank.color, padding: '0.25rem 1rem', borderRadius: '20px', color: getContrastColor(currentRank.color), fontWeight: 'bold', fontSize: '0.9rem', whiteSpace: 'nowrap', boxShadow: `0 0 10px ${currentRank.color}80`, zIndex: 10 }}>
-                              Companheiro
+                            <div style={{ position: 'absolute', bottom: -16, left: '50%', transform: 'translateX(-50%)', background: ranchUnlocked ? 'linear-gradient(135deg, #22c55e, #15803d)' : currentRank.color, padding: '0.28rem 1rem', borderRadius: '20px', color: ranchUnlocked ? '#ffffff' : getContrastColor(currentRank.color), fontWeight: 'bold', fontSize: '0.84rem', whiteSpace: 'nowrap', boxShadow: ranchUnlocked ? '0 0 14px rgba(34, 197, 94, 0.7)' : `0 0 10px ${currentRank.color}80`, border: ranchUnlocked ? '1px solid rgba(134, 239, 172, 0.65)' : 'none', zIndex: 10, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              <span>{ranchUnlocked ? '🐴 Entrar no Rancho' : '🔒 Liberar Rancho'}</span>
                             </div>
                           </div>
 
@@ -4301,6 +4368,7 @@ export default function Dashboard() {
                         const isPvp = item.type === 'pvp';
                         const isForge = item.type === 'forge';
                         const isBestiary = item.type === 'bestiary';
+                        const isRanch = item.type === 'ranch';
                         const isBestiaryUnlock = item.id === 'milestone-unlocked-bestiary';
 
                         const isPvpFirstWin = item.id === 'pvp-first-win';
@@ -4326,6 +4394,13 @@ export default function Dashboard() {
                           cardBg = 'linear-gradient(135deg, rgba(168, 85, 247, 0.16) 0%, rgba(99, 102, 241, 0.08) 50%, rgba(0, 0, 0, 0.35) 100%)';
                           cardShadow = '0 0 16px rgba(168, 85, 247, 0.2)';
                           titleColor = '#c084fc';
+                        } else if (isRanch) {
+                          borderColor = '#10b981';
+                          badgeBg = 'linear-gradient(135deg, rgba(16, 185, 129, 0.3) 0%, rgba(234, 179, 8, 0.22) 100%)';
+                          badgeColor = '#6ee7b7';
+                          cardBg = 'linear-gradient(135deg, rgba(16, 185, 129, 0.14) 0%, rgba(251, 191, 36, 0.06) 50%, rgba(0, 0, 0, 0.35) 100%)';
+                          cardShadow = '0 0 14px rgba(16, 185, 129, 0.18)';
+                          titleColor = '#6ee7b7';
                         } else if (isRank) {
                           borderColor = '#a855f7';
                           badgeBg = 'rgba(168, 85, 247, 0.2)';
@@ -4489,7 +4564,9 @@ export default function Dashboard() {
                                     justifyContent: 'center',
                                     flexShrink: 0
                                   }}>
-                                    {isRank ? (
+                                    {isRanch ? (
+                                      <span style={{ fontSize: '1.25rem' }}>{item.id === 'ranch-unlocked' ? '🐴' : item.id?.startsWith('pet-') ? '🐾' : '🌾'}</span>
+                                    ) : isRank ? (
                                       <Trophy size={20} color="#c084fc" />
                                     ) : isItem ? (
                                       <Package size={20} color="#60a5fa" />

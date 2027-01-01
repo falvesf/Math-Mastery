@@ -4,6 +4,7 @@ import {
   computePetLifeState, getDependentBabiesForMother, type PetGenetics, type PetInjury,
 } from './petGenetics';
 import { getRealUtcMs } from './serverTime';
+import { recordRanchHistoryEvent } from './ranchCrops';
 
 export interface PetBazarListing {
   forSale: boolean;
@@ -32,6 +33,7 @@ export interface PetStats {
   appearance?: PetAppearance;
   genetics?: PetGenetics;
   injuries?: PetInjury[];
+  strayState?: 'neighbor_stray' | 'wild';
 }
 
 export interface PetHistoryEntry {
@@ -218,6 +220,7 @@ export async function fetchStrayRunawayPets(tenantId: string | null | undefined,
     const { data } = await q;
     const rows = (data as Pet[]) || [];
     return rows.filter(p => {
+      if (p.stats?.strayState === 'neighbor_stray') return false;
       const isOwner = String(p.student_id) === String(viewerId);
       // Baixa probabilidade de encontrar o pet fugido ao entrar no cenário
       return Math.random() < (isOwner ? 0.08 : 0.035);
@@ -355,6 +358,26 @@ export async function buyBazarPet(pet: Pet, buyerId: string, buyerName: string):
 
   // Se era mãe de filhotes dependentes no rancho do vendedor, registra que ficaram órfãos
   try {
+    const pricePaid = Number(pet.stats?.bazarListing?.price || 0);
+    const pName = pet.name || pet.species_name || 'Animal';
+    if (prevOwnerId && prevOwnerId !== buyerId) {
+      recordRanchHistoryEvent(prevOwnerId, pet.tenant_id || null, {
+        category: 'pet',
+        severity: 'info',
+        petId: pet.id,
+        petName: pName,
+        text: `${pName} foi vendido(a) no Bazar para ${buyerName}${pricePaid ? ` por ${pricePaid} moedas` : ''}.`,
+      }).catch(() => {});
+    }
+    if (buyerId) {
+      recordRanchHistoryEvent(buyerId, pet.tenant_id || null, {
+        category: 'pet',
+        severity: 'achievement',
+        petId: pet.id,
+        petName: pName,
+        text: `Adquiriu ${pName} no Bazar${pricePaid ? ` por ${pricePaid} moedas` : ''}!`,
+      }).catch(() => {});
+    }
     if (prevOwnerId && prevOwnerId !== buyerId) {
       const sellerPets = await fetchPets(prevOwnerId);
       const nowMs = Date.now();
@@ -434,6 +457,14 @@ export async function checkAndSendRanchNeglectMailbox(
         `Visite o seu Rancho o quanto antes, abasteça o cocho/bebedouro ou cuide dos seus animais para evitar que fujam ou adoeçam por maus-tratos!`,
       dedupeKey: `ranch_neglect_${studentId}_${bucket12h}`,
     });
+    recordRanchHistoryEvent(studentId, tenantId, {
+      id: `neglect_${bucket12h}`,
+      category: 'pet',
+      severity: 'critical',
+      petId: affected.length === 1 ? affected[0].id : undefined,
+      petName: affected.length === 1 ? (affected[0].name || affected[0].species_name) : undefined,
+      text: `⚠️ Alerta dos vizinhos: ${names} ${affected.length > 1 ? `estavam ${issueLabel}` : `estava ${issueLabel}`}${troughNote}.`,
+    }).catch(() => {});
   } catch {
     /* noop */
   }
@@ -506,6 +537,15 @@ export async function releasePet(pet: Pet): Promise<void> {
     'Foi solto de volta na natureza pelo dono.'
   );
   await savePet(updated);
+  if (pet.student_id) {
+    recordRanchHistoryEvent(pet.student_id, pet.tenant_id || null, {
+      category: 'pet',
+      severity: 'warning',
+      petId: pet.id,
+      petName: pet.name || pet.species_name,
+      text: `${pet.name || pet.species_name || 'Animal'} foi solto(a) de volta na natureza.`,
+    }).catch(() => {});
+  }
 }
 
 /**

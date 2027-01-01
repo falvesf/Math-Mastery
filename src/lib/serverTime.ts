@@ -168,10 +168,9 @@ export async function syncServerTime(force = false): Promise<{ synced: boolean; 
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     try {
       const result = await Promise.any([
-        fetchTimeApiIo(),
-        fetchWorldTimeApi(),
         fetchSupabaseHeaderOrRpcTime(),
-      ]);
+        fetchTimeApiIo(),
+      ]).catch(() => fetchWorldTimeApi());
       const t1 = typeof performance !== 'undefined' ? performance.now() : t0;
       // Compensa metade do RTT na ancoragem
       const rttHalf = Math.max(0, (t1 - t0) / 2);
@@ -283,7 +282,7 @@ export function getRanchDayNightState(hasRooster: boolean, utcMs = getRealUtcMs(
   daylightFactor = Math.max(0, Math.min(1, daylightFactor));
   const emoji = phase === 'night' ? '🌙' : phase === 'dawn' ? (roosterCrowing ? '🐓' : '🌅') : phase === 'dusk' ? '🌇' : '☀️';
   const label = phase === 'night'
-    ? 'Noite (Descanso)'
+    ? (m >= 19 * 60 + 30 && m < 20 * 60 ? 'Noite (Bichos dormindo)' : 'Noite (Descanso)')
     : phase === 'dawn'
       ? (roosterCrowing ? 'Amanhecer (Galo cantou!)' : 'Amanhecer')
       : phase === 'dusk'
