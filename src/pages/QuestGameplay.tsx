@@ -43,6 +43,7 @@ import {
   type MonsterStatsConfig,
 } from '../lib/combatDamage';
 import { getEquippedDamageEffect, getEquippedDamageEffectInfo, getEquippedWeaponFatality, FREEZE_HITS_TO_FREEZE, orderEffectFirst } from '../lib/damageEffects';
+import { computePlayerMoodProfile, recordMoodEvent } from '../lib/playerMood';
 import {
   type TransformState,
   rollTransformAnimal,
@@ -139,7 +140,13 @@ export default function QuestGameplay() {
   const [battleMessage, setBattleMessage] = useState<string>('Prepare-se para a batalha!');
   const [chestRewards, setChestRewards] = useState<{coins: number, items: any[]}>({ coins: 0, items: [] });
 
-  const totalEquippedStats = calculateTotalStats(playerEquippedItems, userData?.distributedStats);
+  const rawEquipStats = calculateTotalStats(playerEquippedItems, userData?.distributedStats);
+  const moodMod = computePlayerMoodProfile(userData?.uid, userData);
+  const totalEquippedStats = {
+    ...rawEquipStats,
+    attack: Math.max(1, Math.round(rawEquipStats.attack * moodMod.combatDamageMult)),
+    defense: Math.max(0, Math.round(rawEquipStats.defense * moodMod.combatDamageMult)),
+  };
   const xpMultiplier = 1 + (totalEquippedStats.xp / 100);
   const coinsMultiplier = 1 + (totalEquippedStats.coins / 100);
   const damageEffect = getEquippedDamageEffect(playerEquippedItems);
@@ -147,7 +154,7 @@ export default function QuestGameplay() {
 
   const currentRankObj = getRankForXp(userData?.xp || 0, userData?.classId);
   const calculatedRankIndex = Math.max(0, RANKS.findIndex(r => r.name === currentRankObj.name));
-  const calculatedMaxHearts = Math.max(3, 3 + Math.floor(calculatedRankIndex / 2)) + Math.floor(totalEquippedStats.vitality / 30);
+  const calculatedMaxHearts = Math.max(2, Math.round((Math.max(3, 3 + Math.floor(calculatedRankIndex / 2)) + Math.floor(totalEquippedStats.vitality / 30)) * moodMod.combatHpMult));
 
   const [showChest, setShowChest] = useState(false);
   const [chestOpened, setChestOpened] = useState(false);
@@ -2552,6 +2559,9 @@ if (tr.turnsLeft <= 1) {
     setGameState('result');
     if (customMessage) setErrorMessage(customMessage);
     const isAbandon = customMessage?.includes('abandonou');
+    if (userData?.uid && !isStudyMode) {
+      recordMoodEvent(userData.uid, tenantId, isWin ? 'game_victory' : 'game_defeat').catch(() => {});
+    }
 
     const isStudent = userData?.role === 'student' || !!userData?.studentViewActive;
     const isEligibleForXP = isStudent && !isStudyMode;

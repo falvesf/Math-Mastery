@@ -28,6 +28,7 @@ import SkinBuffIcon from './SkinBuffIcon';
 import ItemIcon from './ItemIcon';
 import ItemTooltip from './ItemTooltip';
 import { processExpiredSales, formatSaleRemaining, getUnseenBazarCount, markBazarAsSeen } from '../lib/bazar';
+import { enqueueRanchStagingItems, inferFoodWeightGrams, type RanchStagingKind } from '../lib/ranchMaterials';
 import { generateSeedDesignUrl } from '../lib/seedDesigner';
 import { creditBankCashback, getBankAccountTotalValue, getBankTierByTotal, isBankUnlockedForStudent, loadBankAccount, payWithBankCard, calculateCreditPlan, recordCryptoEconomySignal, type BankAccountTier } from '../lib/bank';
 
@@ -936,6 +937,43 @@ gameEffect: item.gameEffect || 'none',
         } catch { /* noop */ }
       }
 
+      // Envia representação física para a borda do Rancho (balde d'água, ração em g/kg, caixote de frutas, fardo de palha, kit cerca)
+      try {
+        const eff = String(item.gameEffect || '');
+        const rKind = String((item as any).ranchKind || '');
+        const nm = String(item.title || '').toLowerCase();
+        const isWater = (rKind === 'water_refill' || (!rKind && (eff === 'ranch_item' || eff === 'pet_feed') && /\b(água|agua|balde d'água|galão)\b/i.test(nm))) && rKind !== 'water_pump' && !nm.includes('bebed');
+        const itemsToStage: Array<{ kind: RanchStagingKind; title: string; itemId?: string; imageUrl?: string; weightGrams?: number; quantity: number; level?: number; ranchKind?: string }> = [];
+        if (isWater) {
+          for (let q = 0; q < Math.min(10, quantityToBuy); q++) {
+            itemsToStage.push({ kind: 'water_bucket', title: item.title, itemId: item.id, imageUrl: item.imageUrl, quantity: 1 });
+          }
+        } else if (eff === 'ranch_item' && rKind === 'hay') {
+          for (let q = 0; q < Math.min(8, quantityToBuy); q++) {
+            itemsToStage.push({ kind: 'hay_bale', title: item.title, itemId: item.id, imageUrl: item.imageUrl, quantity: 1, ranchKind: rKind, level: Number((item as any).ranchLevel) || 1 });
+          }
+        } else if (eff === 'ranch_item' && rKind === 'pen_fence') {
+          for (let q = 0; q < Math.min(6, quantityToBuy); q++) {
+            itemsToStage.push({ kind: 'fence_kit', title: item.title, itemId: item.id, imageUrl: item.imageUrl, quantity: 10, ranchKind: rKind, level: Number((item as any).ranchLevel) || 1 });
+          }
+        } else if (eff === 'pet_feed' || item.consumableAnimPreset === 'eat_food') {
+          const wGrams = inferFoodWeightGrams({ weightGrams: (item as any).weightGrams, feedHours: (item as any).feedHours, title: item.title });
+          const isFruit = wGrams < 250 && !/ra[çc][ãa]o|feno|saco/i.test(nm);
+          if (isFruit) {
+            itemsToStage.push({ kind: 'fruit_crate', title: item.title, itemId: item.id, imageUrl: item.imageUrl, weightGrams: wGrams, quantity: quantityToBuy });
+          } else {
+            for (let q = 0; q < Math.min(8, quantityToBuy); q++) {
+              itemsToStage.push({ kind: 'ration_bag', title: item.title, itemId: item.id, imageUrl: item.imageUrl, weightGrams: wGrams, quantity: 1 });
+            }
+          }
+        } else if (eff === 'ranch_item') {
+          itemsToStage.push({ kind: 'structure_crate', title: item.title, itemId: item.id, imageUrl: item.imageUrl, quantity: quantityToBuy, ranchKind: rKind || undefined, level: Number((item as any).ranchLevel) || 1 });
+        }
+        if (itemsToStage.length > 0) {
+          enqueueRanchStagingItems(recipientId, (item as any).tenant_id || tenantId || null, itemsToStage).catch(() => {});
+        }
+      } catch { /* noop */ }
+
       if (wasCapped) {
         showToast(`Espaço insuficiente na mochila! A compra foi ajustada para ${quantityToBuy}x ${item.title}.${cbText}`, 'success');
       } else {
@@ -1190,9 +1228,13 @@ gameEffect: item.gameEffect || 'none',
     let result = [...items];
     const isStaff = userData.role !== 'student' && !userData.studentViewActive;
     
-    // Esconde os itens se a patente do aluno for menor que a exigida
+    // Esconde os itens se a patente do aluno for menor que a exigida, e só exibe estruturas de Rancho Nível 1 na Loja (evolução Nv.2+ é feita no Rancho com refines)
     if (!isStaff) {
-      result = result.filter(i => getMinRankIndex(i.minRankRequired) <= currentRankIndex);
+      result = result.filter(i => {
+        if (getMinRankIndex(i.minRankRequired) > currentRankIndex) return false;
+        if (i.gameEffect === 'ranch_item' && Number((i as any).ranchLevel || 1) > 1) return false;
+        return true;
+      });
     }
 
     if (searchQuery) {

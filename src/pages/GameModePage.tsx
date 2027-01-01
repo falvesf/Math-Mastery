@@ -12,6 +12,7 @@ import { fadeOutAllSounds } from '../lib/audioBank';
 import Chess3DGame from '../components/Chess3DGame';
 import Rubik3DGame from '../components/Rubik3DGame';
 import BoardMonopoly3DGame from '../components/BoardMonopoly3DGame';
+import { recordMoodEvent } from '../lib/playerMood';
 
 export default function GameModePage() {
   const { mode } = useParams<{ mode: string }>();
@@ -307,6 +308,7 @@ export default function GameModePage() {
 
   const handleQuestComplete = async (won: boolean, _score: number) => {
     if (!questId || !userData?.uid) return;
+    recordMoodEvent(userData.uid, tenantId, won ? 'game_victory' : 'game_defeat').catch(() => {});
     const effectiveMode = gameMode === 'rubik' ? `rubik_${activeRubikCat}` : gameMode;
     if (!won) {
       await recordGameModeAttempt({

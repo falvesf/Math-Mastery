@@ -14,6 +14,7 @@ import {
   resolvePetVisualAppearance, rollWildAnimalGenome, type WildAnimalGenome,
 } from '../lib/petGenetics';
 import { fetchStrayRunawayPets, rescueRunawayPet, type Pet } from '../lib/pets';
+import { addRanchMaterialsDelta, getBrasiliaDayString, loadRanchMaterials, type RanchMaterialKey } from '../lib/ranchMaterials';
 import { generateSeedDesignUrl } from '../lib/seedDesigner';
 import { generateVoxelItemFromImage } from '../lib/VoxelItemGenerator';
 import { fetchUserInventorySpace } from '../lib/inventorySlots';
@@ -29,6 +30,7 @@ import { getEquippedDamageEffectInfo, FATALITY_BY_EFFECT } from '../lib/damageEf
 import { resolveConsumableEffect } from '../lib/consumableEffects';
 import { playConsumableSound, resolveAudioUrl, playCoinCollect } from '../lib/audioBank';
 import { fetchPlayerBattleQuotes, pickPlayerBattleQuote, type PlayerBattleQuotes } from '../lib/playerQuotes';
+import { computePlayerMoodProfile, recordMoodEvent } from '../lib/playerMood';
 import ConsumableAnimationOverlay from './ConsumableAnimationOverlay';
 import MapVirtualControls from './MapVirtualControls';
 
@@ -467,7 +469,8 @@ export default function MapExplorerPoC({
   const canDebugPickaxe = userData?.role === 'admin' || userData?.role === 'superadmin' || userData?.role === 'coordinator' || userData?.role === 'teacher';
   const currentRankObj = getRankForXp((userData as any)?.xp || 0, (userData as any)?.classId);
   const rankIndex = Math.max(0, RANKS.findIndex(r => r.name === currentRankObj.name));
-  const maxHearts = Math.max(3, 3 + Math.floor(rankIndex / 2)) + Math.floor((totalEquippedStats.vitality || 0) / 30);
+  const moodMod = computePlayerMoodProfile(userData?.uid, userData);
+  const maxHearts = Math.max(2, Math.round((Math.max(3, 3 + Math.floor(rankIndex / 2)) + Math.floor((totalEquippedStats.vitality || 0) / 30)) * moodMod.combatHpMult));
   const profileHp = (userData as any)?.hp;
   const startHearts = (profileHp !== undefined && profileHp !== null) ? Math.min(maxHearts, Number(profileHp)) : maxHearts;
   const rawPlayerSpeed = Number(
@@ -476,13 +479,13 @@ export default function MapExplorerPoC({
     scenarioConfig?.playerSpeed ||
     4.2
   );
-  const basePlayerSpeed = rawPlayerSpeed > 0 ? rawPlayerSpeed : 4.2;
+  const basePlayerSpeed = (rawPlayerSpeed > 0 ? rawPlayerSpeed : 4.2) * moodMod.moveSpeedMult;
 
   // Valores "vivos" lidos pelo loop Three (evita reiniciar o jogo a cada render).
   const statsRef = useRef({ maxHearts, startHearts, attack: totalEquippedStats.attack, critChance: 5, speed: basePlayerSpeed });
   statsRef.current = {
     maxHearts, startHearts,
-    attack: Math.max(1, totalEquippedStats.attack),
+    attack: Math.max(1, Math.round(totalEquippedStats.attack * moodMod.combatDamageMult)),
     critChance: Math.min(50, 5 + (totalEquippedStats.persuasion || 0) + Math.floor((totalEquippedStats.fortitude || 0) / 2)),
     speed: basePlayerSpeed,
   };
@@ -1588,6 +1591,7 @@ const randSize = sc0.randomizeSize === true && !layout;
           // Encerra o cenário após a comemoração (~4.5s) e transiciona para a tela de recompensa
           window.setTimeout(() => {
             if (disposed) return;
+            if (userData?.uid) recordMoodEvent(userData.uid, (userData as any)?.tenantId, 'game_victory').catch(() => {});
             if (onVictory) {
               onVictory({ coins: coins + 100, xp: 120 });
             } else {
@@ -1639,6 +1643,7 @@ const randSize = sc0.randomizeSize === true && !layout;
         // Encerra o cenário
         window.setTimeout(() => {
           if (disposed) return;
+          if (userData?.uid) recordMoodEvent(userData.uid, (userData as any)?.tenantId, 'game_defeat').catch(() => {});
           if (onDefeat) {
             onDefeat();
           } else {
@@ -1767,6 +1772,86 @@ type Slime = { x: number; z: number; root: THREE.Group; mesh: THREE.Mesh; tx: nu
     const projectiles: { mesh: THREE.Object3D; vx: number; vz: number; life: number; dmg: number; effect: string }[] = [];
     type RockEntry = { x: number; z: number; mesh: THREE.Object3D; hp: number; maxHp: number; def: number; sizeScale?: number; baseScale?: number; sizeName?: string; isVein?: boolean; veinModelId?: string; dropItemId?: string; dropMin?: number; dropMax?: number; depleteItemId?: string; depleteQty?: number; veinCooldownKey?: string };
     const rocks: RockEntry[] = [];
+    // Árvores derrubáveis (Machado + HP + Troncos proporcionais + cooldown diário real) e Materiais de Rancho no chão
+    type TreeEntry = { x: number; z: number; mesh: THREE.Object3D; hp: number; maxHp: number; sizeTier: 'small' | 'medium' | 'large'; logCount: number; resourceId: string };
+    const trees: TreeEntry[] = [];
+    type GroundMaterialEntry = { id: string; kind: RanchMaterialKey; amount: number; x: number; z: number; mesh: THREE.Object3D; collected: boolean };
+    const groundMaterials: GroundMaterialEntry[] = [];
+    const scenarioGatherKey = String(sc0.id || sc0.name || themeKey || 'map');
+    const gatherTodayKey = getBrasiliaDayString();
+    const gatheredTodaySet = new Set<string>();
+    try {
+      const uidTmp = userData?.uid;
+      if (uidTmp) {
+        const rawLS = localStorage.getItem(`math_mastery_ranch_materials_${uidTmp}`);
+        const parsedLS = rawLS ? JSON.parse(rawLS) : null;
+        const arr = parsedLS?.dailyScenarioGathered?.[scenarioGatherKey]?.[gatherTodayKey];
+        if (Array.isArray(arr)) arr.forEach((id: any) => gatheredTodaySet.add(String(id)));
+      }
+    } catch { /* noop */ }
+    const spawnGroundMaterial = (id: string, kind: RanchMaterialKey, amount: number, gx: number, gz: number) => {
+      if (gatheredTodaySet.has(id)) return;
+      const g = new THREE.Group();
+      if (kind === 'woodLogs') {
+        const bark = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+        const cut = new THREE.MeshStandardMaterial({ color: 0xd6b07c, roughness: 0.85 });
+        const log = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.64, 7), [bark, cut, cut] as any);
+        log.rotation.z = Math.PI / 2;
+        log.rotation.y = Math.random() * Math.PI;
+        log.position.y = 0.14;
+        log.castShadow = true;
+        g.add(log);
+      } else if (kind === 'stones') {
+        const sMat = new THREE.MeshStandardMaterial({ color: 0x8d99ae, roughness: 0.92, flatShading: true });
+        const m1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.19, 0), sMat);
+        m1.scale.set(1.2, 0.72, 1.0); m1.position.y = 0.13;
+        const m2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.12, 0), sMat);
+        m2.position.set(0.15, 0.09, 0.1);
+        g.add(m1, m2);
+      } else if (kind === 'branches') {
+        const bMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 });
+        const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.68, 5), bMat);
+        b1.rotation.z = Math.PI / 2; b1.rotation.y = 0.4; b1.position.y = 0.06;
+        const b2 = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.36, 5), bMat);
+        b2.rotation.z = Math.PI / 2; b2.rotation.y = -0.6; b2.position.set(0.08, 0.09, 0.05);
+        g.add(b1, b2);
+      } else {
+        const pMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.92 });
+        for (let i = 0; i < 3; i++) {
+          const st = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.12), pMat);
+          st.position.set((i - 1) * 0.06, 0.06 + i * 0.02, 0);
+          st.rotation.y = i * 0.75;
+          g.add(st);
+        }
+      }
+      g.position.set(wx(gx) + (Math.random() - 0.5) * 0.25, 0, wz(gz) + (Math.random() - 0.5) * 0.25);
+      g.userData.groundMaterialId = id;
+      scene.add(g);
+      groundMaterials.push({ id, kind, amount, x: gx, z: gz, mesh: g, collected: false });
+    };
+    const collectGroundMaterial = (gm: GroundMaterialEntry) => {
+      if (gm.collected) return;
+      gm.collected = true;
+      try { scene.remove(gm.mesh); } catch { /* noop */ }
+      gatheredTodaySet.add(gm.id);
+      playCoinCollect(coinConfigRef.current?.coinSoundUrl);
+      const labelMap: Record<RanchMaterialKey, string> = {
+        woodLogs: `+${gm.amount} 🪵 Tronco${gm.amount > 1 ? 's' : ''}`,
+        stones: `+${gm.amount} 🪨 Pedra${gm.amount > 1 ? 's' : ''}`,
+        branches: `+${gm.amount} 🌿 Galho${gm.amount > 1 ? 's' : ''}`,
+        strawHandfuls: `+${gm.amount} 🌾 Palha`,
+      };
+      spawnPop(new THREE.Vector3(gm.mesh.position.x, 0.95, gm.mesh.position.z), labelMap[gm.kind], false);
+      callbacks.current.setMsg(`🧰 Material do Rancho: ${labelMap[gm.kind]}!`);
+      if (userData?.uid) {
+        addRanchMaterialsDelta(
+          userData.uid,
+          tenantIdProp || (userData as any)?.tenantId || (userData as any)?.tenant_id || null,
+          { [gm.kind]: gm.amount },
+          { scenarioKey: scenarioGatherKey, resourceId: gm.id }
+        ).catch(() => {});
+      }
+    };
     type HazardEntry = { x: number; z: number; mesh: THREE.Mesh; hp: number; maxHp: number; def: number; scale?: number };
     const hazards: HazardEntry[] = [];
     type ChestEntry = { x: number; z: number; mesh: THREE.Object3D; idx?: number; isLocked?: boolean; requiresKey?: boolean; keyId?: string; opened?: boolean; openAnim?: () => void; lockVisual?: THREE.Sprite; scale?: number };
@@ -3674,7 +3759,54 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
       const treeCount = cfgGenTrees === -1 ? 0 : (cfgGenTrees > 0 ? cfgGenTrees : autoTrees);
       const flowerCount = cfgGenFlowers === -1 ? 0 : (cfgGenFlowers > 0 ? cfgGenFlowers : autoFlowers);
       let fi = 0;
-      for (let k = 0; k < treeCount && fi < eligibleFlora.length; k++) { const [x, z] = eligibleFlora[fi++]; placeScenery('tree', wx(x), wz(z), () => mkTree(wx(x), wz(z), leafForTheme, themeKey === 'tundra')); treeCells.add(`${x},${z}`); }
+      for (let k = 0; k < treeCount && fi < eligibleFlora.length; k++) {
+        const [x, z] = eligibleFlora[fi++];
+        const resId = `tree_${x}_${z}`;
+        if (gatheredTodaySet.has(resId)) continue;
+        const sizeRoll = Math.random();
+        const sizeTier: 'small' | 'medium' | 'large' = sizeRoll < 0.36 ? 'small' : sizeRoll < 0.78 ? 'medium' : 'large';
+        const sMult = sizeTier === 'small' ? 0.78 : sizeTier === 'medium' ? 1.04 : 1.32;
+        const hpTree = sizeTier === 'small' ? 75 : sizeTier === 'medium' ? 130 : 200;
+        const logCount = sizeTier === 'small' ? (2 + Math.floor(Math.random() * 2)) : sizeTier === 'medium' ? (3 + Math.floor(Math.random() * 2)) : (5 + Math.floor(Math.random() * 2));
+        const tObj = placeScenery('tree', wx(x), wz(z), () => mkTree(wx(x), wz(z), leafForTheme, themeKey === 'tundra'));
+        tObj.scale.multiplyScalar(sMult);
+        treeCells.add(`${x},${z}`);
+        trees.push({ x, z, mesh: tObj, hp: hpTree, maxHp: hpTree, sizeTier, logCount, resourceId: resId });
+      }
+      // Materiais de Construção do Rancho espalhados com limite diário por cenário (pedras, galhos e tufos de palha)
+      const matQuota: Array<{ kind: RanchMaterialKey; count: number; amount: number; prefix: string }> = [
+        { kind: 'stones', count: 6, amount: 1, prefix: 'mat_stone' },
+        { kind: 'branches', count: 6, amount: 1, prefix: 'mat_branch' },
+        { kind: 'strawHandfuls', count: 5, amount: 8, prefix: 'mat_straw' },
+      ];
+      for (const mq of matQuota) {
+        for (let m = 0; m < mq.count && fi < eligibleFlora.length; m++) {
+          const [mx, mz] = eligibleFlora[fi++];
+          spawnGroundMaterial(`${mq.prefix}_${m}`, mq.kind, mq.amount, mx, mz);
+        }
+      }
+      // Sincroniza cooldown do Supabase caso o jogador tenha coletado hoje em outro aparelho
+      if (userData?.uid) {
+        loadRanchMaterials(userData.uid).then(doc => {
+          if (disposed) return;
+          const remoteArr = doc?.dailyScenarioGathered?.[scenarioGatherKey]?.[gatherTodayKey];
+          if (!Array.isArray(remoteArr) || remoteArr.length === 0) return;
+          const rSet = new Set(remoteArr);
+          for (const tr of trees) {
+            if (tr.hp > 0 && rSet.has(tr.resourceId)) {
+              tr.hp = 0;
+              tr.mesh.visible = false;
+              treeCells.delete(`${tr.x},${tr.z}`);
+            }
+          }
+          for (const gm of groundMaterials) {
+            if (!gm.collected && rSet.has(gm.id)) {
+              gm.collected = true;
+              try { scene.remove(gm.mesh); } catch { /* noop */ }
+            }
+          }
+        }).catch(() => {});
+      }
       for (let k = 0; k < flowerCount && fi < eligibleFlora.length; k++) { const [x, z] = eligibleFlora[fi++]; placeScenery('flower', wx(x), wz(z), () => mkFlowerFallback(wx(x), wz(z))); }
       if (cfgGenTrees === 0 && cfgGenFlowers === 0) {
         // auto: adiciona arbustos como complemento
@@ -5423,7 +5555,7 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
         return;
       }
       const pgx2 = Math.round(playerPos.x), pgz2 = Math.round(playerPos.z);
-      type Cand = { obj: any; kind: 'rock' | 'hazard' | 'wall' | 'door'; gx: number; gz: number; dist: number; color: number; key?: string };
+      type Cand = { obj: any; kind: 'rock' | 'hazard' | 'wall' | 'door' | 'tree'; gx: number; gz: number; dist: number; color: number; key?: string };
       const cands: Cand[] = [];
       for (const rk of rocks) {
         if (rk.hp <= 0 || !rk.mesh.visible) continue;
@@ -5450,9 +5582,51 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
         const dd = Math.hypot(wx(wxg) - pwx, wz(wzg) - pwz);
         if (dd < 1.95 && losClear(pgx2, pgz2, wxg, wzg)) cands.push({ obj: wc, kind: 'wall', gx: wxg, gz: wzg, dist: dd, color: parseInt(theme.wall.replace('#', ''), 16), key: wk });
       }
+      for (const tr of trees) {
+        if (tr.hp <= 0 || !tr.mesh.visible) continue;
+        const dd = Math.hypot(wx(tr.x) - pwx, wz(tr.z) - pwz);
+        if (dd < 1.7 && losClear(pgx2, pgz2, tr.x, tr.z)) cands.push({ obj: tr, kind: 'tree', gx: tr.x, gz: tr.z, dist: dd, color: 0x6b4423 });
+      }
       cands.sort((a, b) => a.dist - b.dist);
       const tgt = cands[0];
       if (tgt) {
+        if (tgt.kind === 'tree') {
+          const hasAxeEquipped = /machado|\baxe\b/i.test(activeWeaponTitle || '') || (canDebugPickaxe && debugPickaxe);
+          if (!hasAxeEquipped) {
+            callbacks.current.setMsg('🪓 Equipe um Machado (Loja) para cortar árvores e obter troncos para o Rancho!');
+            return;
+          }
+          const isCrit = Math.random() * 100 < statsRef.current.critChance;
+          const baseChop = Math.max(20, activeWeaponAtk > 0 ? activeWeaponAtk : 22);
+          const dmg = isCrit ? Math.round(baseChop * 1.8) : baseChop;
+          tgt.obj.hp = Math.max(0, tgt.obj.hp - dmg);
+          playFx(battleSoundsRef.current.punch, 0.85, 0.85);
+          spawnPop(new THREE.Vector3(wx(tgt.gx), 1.8, wz(tgt.gz)), isCrit ? `🪓 CRÍTICO -${dmg}` : `🪓 -${dmg}`, isCrit);
+          if (tgt.obj.hp <= 0) {
+            removeBlockHpBar(tgt.obj);
+            tgt.obj.mesh.visible = false;
+            treeCells.delete(`${tgt.gx},${tgt.gz}`);
+            gatheredTodaySet.add(tgt.obj.resourceId);
+            spawnShatter(tgt.gx, tgt.gz, 0x6b4423, 12);
+            const dropTotal = Math.max(1, Number(tgt.obj.logCount) || 2);
+            for (let l = 0; l < dropTotal; l++) {
+              spawnGroundMaterial(`${tgt.obj.resourceId}_log_${l}`, 'woodLogs', 1, tgt.gx, tgt.gz);
+            }
+            if (userData?.uid) {
+              addRanchMaterialsDelta(
+                userData.uid,
+                tenantIdProp || (userData as any)?.tenantId || (userData as any)?.tenant_id || null,
+                { woodLogs: 0 },
+                { scenarioKey: scenarioGatherKey, resourceId: tgt.obj.resourceId }
+              ).catch(() => {});
+            }
+            callbacks.current.setMsg(`🪵 Árvore derrubada! Colete os ${dropTotal} troncos no chão (renasce amanhã).`);
+          } else {
+            updateBlockHpBar(tgt);
+            callbacks.current.setMsg(`🪓 Cortando árvore... (${tgt.obj.hp}/${tgt.obj.maxHp} HP)`);
+          }
+          return;
+        }
         if (tgt.kind === 'wall' && tgt.obj.breakable === false) { callbacks.current.setMsg('🧱 Este tipo de parede é INDESTRUTÍVEL.'); return; }
         const canPick = pickaxeActivePower() > 0;
         const canWeight = activeWeaponWeight > tgt.obj.def; // arma PESADA (peso > defesa) também quebra
@@ -5570,9 +5744,38 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
       if (firstPerson) camPitch = Math.max(-1.35, Math.min(1.35, camPitch - (ev.clientY - lastPY) * 0.006));
       lastPY = ev.clientY;
     };
+    const clickRaycaster = new THREE.Raycaster();
+    const clickNdc = new THREE.Vector2();
     const onPU = (ev: PointerEvent) => {
       if (dragging && !moved) {
         if (ev.button === 0) {
+          // Raycast primeiro para coletar pedras, galhos, palha ou troncos clicando diretamente em cima
+          const rect = renderer.domElement.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            clickNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+            clickNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+            clickRaycaster.setFromCamera(clickNdc, camera);
+            const activeMeshes = groundMaterials.filter(g => !g.collected).map(g => g.mesh);
+            if (activeMeshes.length > 0) {
+              const hits = clickRaycaster.intersectObjects(activeMeshes, true);
+              if (hits.length > 0) {
+                let obj: THREE.Object3D | null = hits[0].object;
+                while (obj && !obj.userData?.groundMaterialId) obj = obj.parent;
+                const gmId = obj?.userData?.groundMaterialId;
+                const gm = gmId ? groundMaterials.find(g => g.id === gmId && !g.collected) : undefined;
+                if (gm) {
+                  const dist = Math.hypot(playerPos.x - gm.x, playerPos.z - gm.z);
+                  if (dist <= 4.2) {
+                    collectGroundMaterial(gm);
+                  } else {
+                    callbacks.current.setMsg('🚶 Chegue um pouco mais perto para coletar este material!');
+                  }
+                  dragging = false;
+                  return;
+                }
+              }
+            }
+          }
           const gx = Math.round(playerPos.x), gz = Math.round(playerPos.z);
           const hasInteractNear = doors.some(d => d.mesh.visible && Math.abs(d.x - gx) + Math.abs(d.z - gz) <= 1)
             || chests.some(c => c.mesh.visible && (Math.abs(c.x - gx) + Math.abs(c.z - gz) <= 1 || Math.hypot(playerPos.x - c.x, playerPos.z - c.z) <= 1.35));
@@ -5888,6 +6091,13 @@ const slime: Slime = { x: gx, z: gz, root, mesh: m, tx: wx(gx), tz: wz(gz), t: 0
           if (p.taken) continue;
           if (Math.hypot(playerPos.x - p.x, playerPos.z - p.z) <= 0.95 || (p.x === gx && p.z === gz)) {
             p.taken = true; scene.remove(p.spr); collectPickup(p);
+          }
+        }
+        // Coleta automática ao caminhar bem em cima de troncos derrubados/materiais
+        for (const gm of groundMaterials) {
+          if (gm.collected) continue;
+          if (Math.hypot(playerPos.x - gm.x, playerPos.z - gm.z) <= 0.85) {
+            collectGroundMaterial(gm);
           }
         }
         // (Baús NÃO abrem mais ao passar por cima — abrem com a tecla E.)

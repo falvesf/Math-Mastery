@@ -43,6 +43,7 @@ import { playCoinCollect, playPotionDrinkSound, playElixirChimeSound, playEatFoo
 import { calculateMonsterHitDamage, calculatePlayerHitDamage } from '../lib/combatDamage';
 import { attachEquippedItemsToPlayer } from './VoxelArena3D';
 import { safeParseAvatarConfig } from './AvatarCharacter';
+import { computePlayerMoodProfile, recordMoodEvent } from '../lib/playerMood';
 import { attachHeadAddonsToPlayer } from '../lib/avatarHeadAddons';
 import {
   type ArcadeStageId,
@@ -764,11 +765,12 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
     ? getRankForXp(userData?.xp || 0, (userData as any)?.classId)
     : activeRankList.reduce((acc, r) => ((userData?.xp || 0) >= r.minXp ? r : acc), activeRankList[0]);
   const calculatedRankIndex = Math.max(0, activeRankList.findIndex(r => r.name === currentRankObj.name));
-  const maxHearts = Math.max(3, 3 + Math.floor(calculatedRankIndex / 2)) + Math.floor((totalStats.vitality || 0) / 30);
+  const moodMod = computePlayerMoodProfile(userData?.uid, userData);
+  const maxHearts = Math.max(2, Math.round((Math.max(3, 3 + Math.floor(calculatedRankIndex / 2)) + Math.floor((totalStats.vitality || 0) / 30)) * moodMod.combatHpMult));
   const computedMaxHp = maxHearts * HP_PER_HEART;
-  const bareHandsAttackPower = Math.max(18, 18 + (Number(rawDistStats?.attack) || 0));
-  const playerAttackPower = Math.max(18, 18 + totalStats.attack);
-  const playerDefensePower = Math.max(0, totalStats.defense);
+  const bareHandsAttackPower = Math.max(12, Math.round((18 + (Number(rawDistStats?.attack) || 0)) * moodMod.combatDamageMult));
+  const playerAttackPower = Math.max(12, Math.round((18 + totalStats.attack) * moodMod.combatDamageMult));
+  const playerDefensePower = Math.max(0, Math.round(totalStats.defense * moodMod.combatDamageMult));
   const equippedEffectInfo = getEquippedDamageEffectInfo(equippedItems);
 
   // Carrega:
@@ -1133,6 +1135,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
       }
       if (!nextId) {
         persistCurrentRunToRanking(true);
+        if (userData?.uid) recordMoodEvent(userData.uid, (userData as any)?.tenantId, 'game_victory').catch(() => {});
         if (ROUND_MAP_NUMBERS[completedId]) {
           setRoundClearInfo({ completedStageId: completedId, nextStageId: null, roundNum: ROUND_MAP_NUMBERS[completedId]! });
           setTimeout(() => {
@@ -3141,6 +3144,7 @@ export default function ArcadeBeatEmUp({ userData, initialStage = 'stage1_street
               finished = true;
               playerState.group.visible = true;
               persistCurrentRunToRanking(false);
+              if (userData?.uid) recordMoodEvent(userData.uid, (userData as any)?.tenantId, 'game_defeat').catch(() => {});
               setGameState('defeat');
             }
           }

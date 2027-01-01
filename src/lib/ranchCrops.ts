@@ -35,6 +35,9 @@ export interface HarvestStockEntry {
   itemTitle: string;
   imageUrl?: string;
   feedHours: number;
+  /** Peso unitário/restante em gramas para cálculo de sobra de ração e cochos. */
+  weightGrams?: number;
+  surplusGrams?: number;
   storeCost?: number;
   quantity: number;
   avgHealth: number;
@@ -188,10 +191,34 @@ export function computeCropProgress(
   };
 }
 
+/**
+ * Calcula quantas horas acordadas (05h00–19h30 horário de Brasília) se passaram entre `fromIso` e `nowMs`.
+ * Durante a madrugada/noite (19h30–05h00) os bichos dormem e não comem nem bebem dos cochos.
+ */
+export function computeAwakeHoursBetween(fromIso: string | undefined, nowMs = getRealUtcMs()): number {
+  if (!fromIso) return 0;
+  const startRaw = new Date(fromIso).getTime();
+  if (!Number.isFinite(startRaw) || nowMs <= startRaw) return 0;
+  const cappedStart = Math.max(startRaw, nowMs - 72 * 3600000);
+  const stepMs = 15 * 60000;
+  let awakeHours = 0;
+  for (let t = cappedStart; t < nowMs; t += stepMs) {
+    const sliceEnd = Math.min(nowMs, t + stepMs);
+    const mid = (t + sliceEnd) / 2;
+    const brt = new Date(mid - 3 * 3600000);
+    const mins = brt.getUTCHours() * 60 + brt.getUTCMinutes();
+    if (mins >= 5 * 60 && mins < 19 * 60 + 30) {
+      awakeHours += (sliceEnd - t) / 3600000;
+    }
+  }
+  return awakeHours;
+}
+
 export function computeLiveFoodLevel(foodLevel: number, foodUpdatedAt: string, petsCount: number, now = getRealUtcMs()): number {
-  const hrs = Math.max(0, (now - new Date(foodUpdatedAt).getTime()) / 3600000);
-  const ratePerHour = (100 / 28) * Math.max(0.5, Math.min(3, petsCount * 0.7 || 0.7));
-  return Math.max(0, Math.min(100, (Number(foodLevel) || 0) - ratePerHour * hrs));
+  if (petsCount <= 0) return Math.max(0, Math.min(100, Number(foodLevel) || 0));
+  const awakeHrs = computeAwakeHoursBetween(foodUpdatedAt, now);
+  const ratePerHour = (100 / 32) * Math.max(0.5, Math.min(3, petsCount * 0.65));
+  return Math.max(0, Math.min(100, (Number(foodLevel) || 0) - ratePerHour * awakeHrs));
 }
 
 export async function loadRanchFarmState(studentId: string): Promise<RanchFarmState> {

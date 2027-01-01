@@ -8,6 +8,7 @@ import { computeTenantEconomyHealth, type TenantEconomyHealth } from './bank';
 import { computePet, fetchPets, fetchRanch, fetchRanchItems, savePet, upsertRanch, withHistory } from './pets';
 import { computePetLifeState, getActiveMotherForBaby } from './petGenetics';
 import {
+  computeAwakeHoursBetween,
   computeCropProgress,
   computeLiveFoodLevel,
   farmingSkillFromXp,
@@ -253,6 +254,56 @@ export function buildCaretakerAvatarConfig(
     clothingStyle: gender === 'female' ? pickAv(p.stylesF, 8) : pickAv(p.stylesM, 8),
     caretakerInjuries: existing?.caretakerInjuries || [],
   };
+}
+
+/**
+ * Resume todos os atributos/traços do cuidador em UMA única palavra classificatória,
+ * evitando confusão visual entre "Expediente" e "Experiente".
+ */
+export function getCaretakerOverallClassification(
+  npc: Pick<RanchCaretakerNpc, 'gender' | 'traits'>
+): { word: string; bg: string; color: string; border: string; tooltip: string } {
+  const traits = Array.isArray(npc.traits) ? npc.traits : [];
+  let pos = 0;
+  let neg = 0;
+  for (const tid of traits) {
+    const tr = CARETAKER_TRAITS[tid];
+    if (!tr) continue;
+    if (tr.positive) pos += 1;
+    else neg += 1;
+  }
+  const net = pos - neg;
+  const fem = npc.gender === 'female';
+  if (pos >= 3 && neg === 0) {
+    return { word: 'Exemplar', bg: '#d1fae5', color: '#065f46', border: '#34d399', tooltip: `${pos} qualidades e nenhum defeito (${traits.length} traços).` };
+  }
+  if (net >= 1) {
+    return { word: 'Experiente', bg: '#dcfce7', color: '#166534', border: '#4ade80', tooltip: `Mais qualidades (${pos}) do que falhas (${neg}).` };
+  }
+  if (net === 0) {
+    return { word: fem ? 'Mediana' : 'Mediano', bg: '#fef3c7', color: '#92400e', border: '#fbbf24', tooltip: `Equilíbrio entre qualidades (${pos}) e falhas (${neg}).` };
+  }
+  if (net === -1) {
+    return { word: 'Iniciante', bg: '#ffedd5', color: '#9a3412', border: '#fb923c', tooltip: `Mais falhas (${neg}) do que qualidades (${pos}).` };
+  }
+  return { word: fem ? 'Atrapalhada' : 'Atrapalhado', bg: '#fee2e2', color: '#991b1b', border: '#f87171', tooltip: `Perfil arriscado com várias falhas (${neg}) no trabalho.` };
+}
+
+/**
+ * Garante carta/currículo completo em 1ª pessoa inclusive para cuidadores contratados antes da versão com currículo.
+ */
+export function resolveCaretakerCurriculumBio(npc: RanchCaretakerNpc, nowMs = getRealUtcMs()): string {
+  const existing = (npc.bio || '').trim();
+  const st = getCaretakerWorkStatus(npc, nowMs);
+  if (existing.length >= 115) return existing;
+  return buildCaretakerSelfPitch(
+    npc.id,
+    npc.gender,
+    st.personality,
+    npc.traits,
+    npc.dailyKey || getBrasiliaDayKey(nowMs),
+    'legacy_cv'
+  );
 }
 
 export function buildCaretakerSelfPitch(
@@ -1068,6 +1119,11 @@ export async function simulateOfflineCaretakerCare(params: {
   const docId = tenantId || 'global';
   const nowIso = new Date(nowMs).toISOString();
   const cSt = getCaretakerWorkStatus(caretaker, nowMs);
+  const awakeSinceLast = computeAwakeHoursBetween(new Date(safeLastMs).toISOString(), nowMs);
+  if (!cSt.onDuty && awakeSinceLast < 0.2) {
+    // Durante a madrugada/noite fora do expediente do cuidador e com bichos dormindo, não mexe nos cochos nem cobra água!
+    return { updatedCaretaker: caretaker, summary: [] };
+  }
   const working = resolveWorkingCaretakerNpc(caretaker) || caretaker;
   const summary: string[] = [];
 
@@ -1303,8 +1359,9 @@ export async function simulateOfflineCaretakerCare(params: {
     // 2) Reposição de água no bebedouro (Bomba d'Água instalada ou Loja Oficial + entrega)
     let curWater = 100;
     if (ranchRow) {
-      const hrs = Math.max(0, (nowMs - new Date(ranchRow.water_updated_at).getTime()) / 3600000);
-      curWater = Math.max(0, Math.min(100, (Number(ranchRow.water_level) || 0) - (100 / 24) * hrs));
+      const awakeHrs = computeAwakeHoursBetween(ranchRow.water_updated_at, nowMs);
+      const rate = ranchPets.length > 0 ? (100 / 28) * Math.max(0.5, Math.min(2.5, ranchPets.length * 0.65)) : 0;
+      curWater = Math.max(0, Math.min(100, (Number(ranchRow.water_level) ?? 100) - rate * awakeHrs));
     }
     if (hasWater && (curWater < (hasWaterPump ? 55 + cSt.needThresholdBonus * 0.5 : 15))) {
       if (hasWaterPump) {

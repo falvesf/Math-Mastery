@@ -21,11 +21,27 @@ import {
 import { getAdvancedLiveExtra, getRanchSession, saveRanchSession } from '../lib/ranchSession';
 import {
   appendRanchHistory, checkAndSendCropMailboxNotifications,
-  computeCropProgress, computeLiveFoodLevel, computeLiveHayFreshness, consumeSeedFromInventory, convertCompostToFertilizer,
+  computeAwakeHoursBetween, computeCropProgress, computeLiveHayFreshness, consumeSeedFromInventory, convertCompostToFertilizer,
   createDefaultSlots, farmingSkillFromXp, harvestCropSlotToStock, listStockOnBazar, loadRanchFarmState,
   saveRanchFarmState, withdrawStockToInventory, type CropPlotSlot, type HarvestStockEntry, type PlantVisualType,
   type RanchFarmState, type RanchHistoryCategory, type RanchHistoryEntry, type SeedSourceType,
 } from '../lib/ranchCrops';
+import {
+  computeFeedFillWithSurplus, createEmptyMaterialsDoc, formatWeightGrams,
+  getDefaultStructureUpgradeCost, getWaterRefillPctPerBucket,
+  inferFoodWeightGrams, loadRanchMaterials, saveRanchMaterials,
+  type RanchDroppedMaterialNode, type RanchMaterialsDoc, type RanchStagingItem,
+} from '../lib/ranchMaterials';
+import {
+  BUILD_TOOLS, RANCH_LAND_TIERS, createEmptyLayoutDoc, dissolveLegacyPenToFenceTiles,
+  getRanchLandTier, getRankRequirementForLandTier, loadRanchLayout, saveRanchLayout,
+  type BuildToolKind, type PlacedRanchStructure, type RanchLayoutDoc,
+} from '../lib/ranchBuilder';
+import { RANKS, getRankForXp } from '../lib/ranks';
+import {
+  computePlayerMoodProfile, loadPlayerMoodDoc, markSleepDisruptedStart,
+  markSleepResumed, recordMoodEvent,
+} from '../lib/playerMood';
 import {
   getCurrentSeasonInfo, isCropAllowedInSeason, loadOrSyncTenantWeather, describeWeather,
   type SeasonId, type TenantWeatherState,
@@ -129,7 +145,33 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
   const [workOutfit, setWorkOutfit] = useState(true);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const fsStorageKey = `math_mastery_ranch_fullscreen_${visitorMode ? (visitorUser?.uid || 'vis') : (userData?.uid || 'anon')}`;
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => {
+    try { return localStorage.getItem(fsStorageKey) === 'true'; } catch { return false; }
+  });
+  const toggleFullscreen = (force?: boolean) => {
+    setIsFullscreen(prev => {
+      const next = typeof force === 'boolean' ? force : !prev;
+      try { localStorage.setItem(fsStorageKey, next ? 'true' : 'false'); } catch { /* noop */ }
+      return next;
+    });
+  };
+  const [materialsDoc, setMaterialsDoc] = useState<RanchMaterialsDoc>(() => createEmptyMaterialsDoc());
+  const [layoutDoc, setLayoutDoc] = useState<RanchLayoutDoc>(() => createEmptyLayoutDoc(false));
+  const [buildMode, setBuildMode] = useState(false);
+  const [buildTool, setBuildTool] = useState<BuildToolKind>('select_move');
+  const [movingStructureId, setMovingStructureId] = useState<string | null>(null);
+  const [movingStructureLabel, setMovingStructureLabel] = useState<string>('');
+  const isStaffAccount = Boolean(userData && userData.role && userData.role !== 'student' && !userData.studentViewActive);
+  const [staffSimulateStudent, setStaffSimulateStudent] = useState(false);
+  const staffFreeMode = isStaffAccount && !staffSimulateStudent;
+  const [shooTriggerId, setShooTriggerId] = useState(0);
+  const [knockTriggerId, setKnockTriggerId] = useState(0);
+  const [farmerInsideHouse, setFarmerInsideHouse] = useState(false);
+  const [moodBump, setMoodBump] = useState(0);
+  const [ranchRefineRules, setRanchRefineRules] = useState<Record<string, Array<{ levelTarget: number; itemId: string; itemTitle?: string; qty: number }>>>({});
+  const [backpackQtyByItemId, setBackpackQtyByItemId] = useState<Record<string, { qty: number; rowIds: string[] }>>({});
+  const latestCamTargetRef = useRef<{ x: number; y: number; z: number } | null>(null);
   const [cameraFocus, setCameraFocus] = useState<'ranch' | 'crops' | 'overview'>('ranch');
   const [showFarmDrawer, setShowFarmDrawer] = useState(false);
   const [careCommand, setCareCommand] = useState<RanchCareCommand | null>(null);
@@ -140,8 +182,9 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
   const [renameVal, setRenameVal] = useState('');
   const [backdropDown, setBackdropDown] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [showLandPanel, setShowLandPanel] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'pet'>('all');
-  const [fullscreenPanelTab, setFullscreenPanelTab] = useState<'none' | 'pet' | 'equip' | 'strays' | 'history' | 'queue'>('none');
+  const [fullscreenPanelTab, setFullscreenPanelTab] = useState<'none' | 'pet' | 'equip' | 'strays' | 'history' | 'queue' | 'land'>('none');
   const [showQueuePanel, setShowQueuePanel] = useState(true);
   const [tenantWeather, setTenantWeather] = useState<TenantWeatherState | null>(null);
   const [petBazarPrice, setPetBazarPrice] = useState('500');
@@ -280,7 +323,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           if (res.autoRenewMsg) setMsg(res.autoRenewMsg);
         }
       }
-      const [p, m, r, ri, fState, catalogRes, weatherRes] = await Promise.all([
+      const [p, m, r, ri, fState, catalogRes, weatherRes, matDoc, layDoc] = await Promise.all([
         fetchPets(uid),
         fetchAnimalModels(tenantId).catch(() => []),
         fetchRanch(uid),
@@ -290,7 +333,13 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           ? supabase.from('store_items').select('*').eq('tenant_id', tenantId)
           : supabase.from('store_items').select('*'),
         loadOrSyncTenantWeather(tenantId).catch(() => null),
+        loadRanchMaterials(uid),
+        loadRanchLayout(uid),
       ]);
+      loadPlayerMoodDoc(uid).then(() => setMoodBump(x => x + 1)).catch(() => {});
+      setMaterialsDoc(matDoc);
+      setLayoutDoc(layDoc);
+      if (matDoc.lastCameraTarget) latestCamTargetRef.current = matDoc.lastCameraTarget;
       setNowTick(realNow);
       setTimeSyncTick(x => x + 1);
       if (weatherRes) setTenantWeather(weatherRes);
@@ -318,14 +367,29 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
         }
         return pet;
       });
+      const activeFeedersCount = fixedPets.filter(
+        pet => !pet.equipped && pet.state === 'ranch' && !computePetLifeState(pet, realNow).isDependentBaby
+      ).length;
+      const caretakerBusyOffline = Boolean(syncedCaretaker && !syncedCaretaker.medicalLeave);
       let fixedRanch = r;
-      if (r && normTs(r.water_updated_at) !== r.water_updated_at) {
-        fixedRanch = { ...r, water_updated_at: normIso };
-        if (!visitorMode) upsertRanch(uid, tenantId, { water_updated_at: normIso }).catch(() => {});
+      if (r) {
+        const wLast = normTs(r.water_updated_at);
+        const awakeWaterHrs = activeFeedersCount > 0 && !caretakerBusyOffline ? computeAwakeHoursBetween(wLast, realNow) : 0;
+        const wLoss = awakeWaterHrs > 0.05 ? (100 / 28) * Math.max(0.5, Math.min(2.5, activeFeedersCount * 0.65)) * awakeWaterHrs : 0;
+        const nextWVal = Math.max(0, Number(r.water_level ?? 100) - wLoss);
+        if (wLast !== r.water_updated_at || wLoss > 0.05) {
+          fixedRanch = { ...r, water_level: Number(nextWVal.toFixed(2)), water_updated_at: normIso };
+          if (!visitorMode) upsertRanch(uid, tenantId, { water_level: fixedRanch.water_level, water_updated_at: normIso }).catch(() => {});
+        }
       }
+      const fLast = normTs(fState.foodUpdatedAt);
+      const awakeFoodHrs = activeFeedersCount > 0 && !caretakerBusyOffline ? computeAwakeHoursBetween(fLast, realNow) : 0;
+      const fLoss = awakeFoodHrs > 0.05 ? (100 / 32) * Math.max(0.5, Math.min(2.5, activeFeedersCount * 0.65)) * awakeFoodHrs : 0;
+      const nextFVal = Math.max(0, Math.min(100, Number(fState.foodLevel ?? 100) - fLoss));
       const fixedFState: RanchFarmState = {
         ...fState,
-        foodUpdatedAt: normTs(fState.foodUpdatedAt),
+        foodLevel: Number(nextFVal.toFixed(2)),
+        foodUpdatedAt: fLoss > 0.05 || fLast !== fState.foodUpdatedAt ? normIso : fLast,
         hayUpdatedAt: normTs(fState.hayUpdatedAt),
       };
       setPets(fixedPets); setModels(m); setRanch(fixedRanch); setRanchItems(ri);
@@ -444,8 +508,15 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       inv = filterAvailableRows(inv || [], userData, userData?.inventoryPreferences?.slotMap || {});
       const sCounts: Record<string, number> = {};
       let bazarPermit = false;
+      const bQty: Record<string, { qty: number; rowIds: string[] }> = {};
       for (const row of (inv || [])) {
         const d = row.data || {};
+        if (row.item_id) {
+          const eid = String(row.item_id);
+          if (!bQty[eid]) bQty[eid] = { qty: 0, rowIds: [] };
+          bQty[eid].qty += Number(d.quantity) || 1;
+          bQty[eid].rowIds.push(row.id);
+        }
         if (d.gameEffect === 'ranch_seed') {
           const targetId = String(d.seedTargetFoodId || row.item_id || '');
           if (targetId) sCounts[targetId] = (sCounts[targetId] || 0) + (Number(d.quantity) || 1);
@@ -453,6 +524,18 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           bazarPermit = true;
         }
       }
+      setBackpackQtyByItemId(bQty);
+      const refRules: Record<string, Array<{ levelTarget: number; itemId: string; itemTitle?: string; qty: number }>> = {};
+      for (const sr of allStoreRows) {
+        const d = sr.data || {};
+        if (d.gameEffect === 'ranch_item' && d.ranchKind && Array.isArray(d.ranchUpgradeRefines)) {
+          refRules[d.ranchKind] = d.ranchUpgradeRefines.map((rx: any) => {
+            const mRow = allStoreRows.find(x => String(x.id) === String(rx.itemId));
+            return { levelTarget: Number(rx.levelTarget), itemId: String(rx.itemId), itemTitle: mRow?.title || rx.itemId, qty: Math.max(1, Number(rx.qty) || 1) };
+          });
+        }
+      }
+      setRanchRefineRules(refRules);
       setSeedCounts(sCounts);
       setHasBazarLicense(bazarPermit);
       const storeIds = Array.from(new Set((inv || []).map((i: any) => i.item_id).filter(Boolean)));
@@ -478,6 +561,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           itemId: i.item_id,
           title: s.title || s.name || s.data?.title || i.item_id,
           feedHours: Number(s.data?.feedHours) || 1,
+          weightGrams: Number(s.data?.weightGrams) || 0,
           imageUrl: s.image_url || s.data?.imageUrl || '',
         };
       }).filter(Boolean);
@@ -949,21 +1033,12 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
 
   const waterLevel = (() => {
     if (!ranch) return 100;
-    const hrs = Math.max(0, (nowTick - new Date(ranch.water_updated_at).getTime()) / 3600000);
-    const lvl = Number(ranch.water_level) || 0;
+    const lvl = Number(ranch.water_level ?? 100);
     const cap = 100 + ranchItems.filter(r => r.kind === 'water_trough').reduce((s, r) => s + (r.level - 1) * 20, 0);
-    return Math.max(0, Math.min(cap, lvl - (100 / 24) * hrs));
+    return Math.max(0, Math.min(cap, lvl));
   })();
 
-  const foodLevel = useMemo(
-    () => computeLiveFoodLevel(
-      farmState.foodLevel,
-      farmState.foodUpdatedAt,
-      pets.filter(p => !p.equipped && p.state === 'ranch' && !computePetLifeState(p, nowTick).isDependentBaby).length,
-      nowTick
-    ),
-    [farmState.foodLevel, farmState.foodUpdatedAt, pets, nowTick]
-  );
+  const foodLevel = Math.max(0, Math.min(100, Number(farmState.foodLevel ?? 100)));
 
   const hasHayInstalled = useMemo(() => ranchItems.some(r => r.kind === 'hay' && (r.level || 1) > 0), [ranchItems]);
   const hayFreshness = useMemo(
@@ -1465,19 +1540,115 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
       await finishFarmSlotAction(cmd.slotIndex, cmd.farmAction);
       return;
     }
+    if (cmd.kind === 'deliver_staging') {
+      if (visitorMode || !uid) return;
+      const nowIso = new Date(getRealUtcMs()).toISOString();
+      const nextQueue = (materialsDoc.stagingQueue || []).filter(s => s.id !== cmd.stagingId);
+      const nextMatDoc = { ...materialsDoc, stagingQueue: nextQueue };
+      setMaterialsDoc(nextMatDoc);
+      saveRanchMaterials(uid, tenantId, nextMatDoc).catch(() => {});
+
+      if (cmd.stagingKind === 'water_bucket') {
+        const wLv = equipLevel('water_trough') || 1;
+        const cap = 100 + Math.max(0, wLv - 1) * 20;
+        const gain = getWaterRefillPctPerBucket(wLv);
+        const nextWL = Math.min(cap, Math.round(waterLevel + gain));
+        setRanch({ water_level: nextWL, water_updated_at: nowIso });
+        await upsertRanch(uid, tenantId, { water_level: nextWL, water_updated_at: nowIso }).catch(() => {});
+        setMsg(`💧 Balde da borda entregue no Bebedouro Nv.${wLv} (+${gain}% → ${nextWL}%)!`);
+      } else if (cmd.stagingKind === 'hay_bale') {
+        const ns: RanchFarmState = appendRanchHistory(
+          { ...farmState, hayFreshness: 100, hayUpdatedAt: nowIso },
+          { category: 'structure', severity: 'info', text: `🌾 Fardo de palha (${cmd.title}) levado da borda e espalhado (100%).` }
+        );
+        setFarmState(ns);
+        await saveRanchFarmState(uid, tenantId, ns);
+        setMsg('🌾 Fardo da borda espalhado na cama do curral (100%)!');
+      } else if (cmd.stagingKind === 'ration_bag' || cmd.stagingKind === 'fruit_crate') {
+        if (cmd.destMode === 'stock' && hasStock) {
+          const qty = Math.max(1, cmd.quantity || 1);
+          const itemKey = String(cmd.itemId || cmd.title || cmd.stagingId);
+          const nextStock = [...(farmState.harvestStock || [])];
+          const existingIdx = nextStock.findIndex(e => String(e.itemId) === itemKey && !e.surplusGrams);
+          if (existingIdx >= 0) {
+            nextStock[existingIdx] = { ...nextStock[existingIdx], quantity: nextStock[existingIdx].quantity + qty };
+          } else {
+            nextStock.push({
+              key: `crate_${itemKey}_${Date.now()}`,
+              itemId: itemKey,
+              itemTitle: cmd.title,
+              imageUrl: cmd.imageUrl,
+              feedHours: Math.max(1, Math.round(((cmd.weightGrams || 100) / 500) || 1)),
+              weightGrams: cmd.weightGrams || 100,
+              quantity: qty,
+              avgHealth: 100,
+              harvestedAt: nowIso,
+            });
+          }
+          const ns: RanchFarmState = { ...farmState, harvestStock: nextStock };
+          setFarmState(ns);
+          await saveRanchFarmState(uid, tenantId, ns);
+          setMsg(`📦 ${qty}x ${cmd.title} levado da borda e guardado no Armazém!`);
+        } else {
+          const fLv = equipLevel('food_trough') || 1;
+          const qty = Math.max(1, cmd.quantity || 1);
+          const totalGrams = cmd.stagingKind === 'fruit_crate'
+            ? (cmd.weightGrams || 100) * qty
+            : (cmd.weightGrams || 500);
+          const fill = computeFeedFillWithSurplus({ currentFoodPct: foodLevel, foodTroughLevel: fLv, portionGrams: totalGrams });
+          let nextStock = [...(farmState.harvestStock || [])];
+          if (fill.surplusGrams > 0 && hasStock) {
+            const surplusKg = formatWeightGrams(fill.surplusGrams);
+            nextStock.push({
+              key: `surplus_${Date.now()}`,
+              itemId: cmd.stagingId,
+              itemTitle: `Sobra: ${cmd.title} (${surplusKg})`,
+              feedHours: Math.max(1, Math.round(fill.surplusGrams / 500)),
+              weightGrams: fill.surplusGrams,
+              surplusGrams: fill.surplusGrams,
+              quantity: 1,
+              avgHealth: 100,
+              harvestedAt: nowIso,
+            });
+          }
+          const ns: RanchFarmState = { ...farmState, harvestStock: nextStock, foodLevel: fill.nextFoodPct, foodUpdatedAt: nowIso };
+          setFarmState(ns);
+          await saveRanchFarmState(uid, tenantId, ns);
+          setMsg(
+            `🍽️ Cocho Nv.${fLv} abastecido com ${formatWeightGrams(fill.usedGrams)} de ${cmd.title} (${Math.round(fill.nextFoodPct)}%)` +
+            (fill.surplusGrams > 0 ? ` · 📦 Sobra de ${formatWeightGrams(fill.surplusGrams)} guardada no Armazém!` : '!')
+          );
+        }
+      }
+      load();
+      return;
+    }
     if (cmd.kind === 'refill_water') {
       if (visitorMode || !uid) return;
       const nowIso = new Date(getRealUtcMs()).toISOString();
-      setRanch({ water_level: 100, water_updated_at: nowIso });
-      await upsertRanch(uid, tenantId, { water_level: 100, water_updated_at: nowIso }).catch(() => {});
+      const wLv = equipLevel('water_trough') || 1;
+      const cap = 100 + Math.max(0, wLv - 1) * 20;
+      const nextWL = cmd.via === 'pump'
+        ? cap
+        : Math.min(cap, Math.round(waterLevel + getWaterRefillPctPerBucket(wLv)));
+      setRanch({ water_level: nextWL, water_updated_at: nowIso });
+      await upsertRanch(uid, tenantId, { water_level: nextWL, water_updated_at: nowIso }).catch(() => {});
       if (cmd.via === 'item' && cmd.userItemId) {
         await consumeOne(cmd.userItemId);
+        const bIdx = (materialsDoc.stagingQueue || []).findIndex(s => s.kind === 'water_bucket');
+        if (bIdx >= 0) {
+          const nq = [...materialsDoc.stagingQueue];
+          nq.splice(bIdx, 1);
+          const nm = { ...materialsDoc, stagingQueue: nq };
+          setMaterialsDoc(nm);
+          saveRanchMaterials(uid, tenantId, nm).catch(() => {});
+        }
         load();
       }
       setMsg(
         cmd.via === 'pump'
-          ? `🚰 Bebedouro reabastecido com água da Bomba d'Água (100%)!`
-          : `💧 Bebedouro reabastecido com ${cmd.waterTitle || 'água'} (100%)!`
+          ? `🚰 Bebedouro Nv.${wLv} reabastecido com água da Bomba d'Água (${nextWL}%)!`
+          : `💧 Bebedouro Nv.${wLv} recebeu +${getWaterRefillPctPerBucket(wLv)}% de ${cmd.waterTitle || 'água'} (agora ${nextWL}%)!`
       );
       return;
     }
@@ -1832,24 +2003,517 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     }
   };
 
-  // Abastecer o Cocho de Comida usando 1 ração/alimento da mochila ou do estoque
+  // Abastecer o Cocho de Comida usando 1 ração/alimento (peso real em g/kg; sobra vai ao Armazém)
   const refillFoodTrough = async (feed: any, fromStock = false) => {
     if (visitorMode || !uid) return;
     if (!hasFood) {
       setMsg('⚠️ Instale um Cocho de Comida (Loja > Rancho) antes de abastecer.');
       return;
     }
-    const gain = Math.min(100, Math.max(20, (feed.feedHours || 1) * 18));
-    const nextFood = Math.min(100, foodLevel + gain);
-    let nextStock = farmState.harvestStock || [];
+    const fLv = equipLevel('food_trough') || 1;
+    const portionGrams = inferFoodWeightGrams({ weightGrams: feed.weightGrams, feedHours: feed.feedHours, title: feed.title });
+    const fill = computeFeedFillWithSurplus({ currentFoodPct: foodLevel, foodTroughLevel: fLv, portionGrams });
+    let nextStock = [...(farmState.harvestStock || [])];
     if (fromStock) {
       nextStock = nextStock.map(e => e.key === feed.userItemId ? { ...e, quantity: e.quantity - 1 } : e).filter(e => e.quantity > 0);
     }
-    const nextState: RanchFarmState = { ...farmState, harvestStock: nextStock, foodLevel: nextFood, foodUpdatedAt: new Date(getRealUtcMs()).toISOString() };
+    if (fill.surplusGrams > 0 && hasStock) {
+      const surplusLabel = formatWeightGrams(fill.surplusGrams);
+      nextStock.push({
+        key: `surplus_${Date.now()}`,
+        itemId: feed.itemId || 'surplus',
+        itemTitle: `Sobra: ${feed.title} (${surplusLabel})`,
+        imageUrl: feed.imageUrl,
+        feedHours: Math.max(1, Math.round(fill.surplusGrams / 500)),
+        weightGrams: fill.surplusGrams,
+        surplusGrams: fill.surplusGrams,
+        quantity: 1,
+        avgHealth: 100,
+        harvestedAt: new Date(getRealUtcMs()).toISOString(),
+      });
+    }
+    const nextState: RanchFarmState = { ...farmState, harvestStock: nextStock, foodLevel: fill.nextFoodPct, foodUpdatedAt: new Date(getRealUtcMs()).toISOString() };
     setFarmState(nextState);
     await saveRanchFarmState(uid, tenantId, nextState);
     if (!fromStock) await consumeOne(feed.userItemId);
-    setMsg(`🍽️ Cocho abastecido com ${feed.title}! (${Math.round(nextFood)}%)`);
+    setMsg(
+      `🍽️ Cocho Nv.${fLv} (${formatWeightGrams(fill.capacityGrams)}) recebeu ${formatWeightGrams(fill.usedGrams)} de ${feed.title} → ${Math.round(fill.nextFoodPct)}%` +
+      (fill.surplusGrams > 0 ? ` · Sobra (${formatWeightGrams(fill.surplusGrams)}) guardada no Armazém!` : '!')
+    );
+    load();
+  };
+
+  // Interação com entregas na borda do rancho (cerca espalha troncos no chão; comida/água/palha/caixotes vão andando com o avatar!)
+  const handleClickStagingItem = async (item: RanchStagingItem, destMode?: 'trough' | 'stock') => {
+    if (visitorMode || !uid) return;
+    if (item.kind === 'fence_kit') {
+      const halfNow = penLevel === 0 ? 5.2 : penLevel === 1 ? 3.9 : penLevel === 2 ? 5.3 : 6.7;
+      const penLim = halfNow - 0.46;
+      const bx = (penLevel > 0 ? -halfNow - 2.4 : -3.2);
+      const bz = penLim + 4.4;
+      const logsCount = Math.max(1, item.quantity || 10);
+      const spawned: RanchDroppedMaterialNode[] = Array.from({ length: logsCount }, (_, idx) => ({
+        id: `kitlog_${Date.now()}_${idx}`,
+        kind: 'woodLogs',
+        amount: 1,
+        x: bx + ((idx % 5) - 2) * 0.65 + (Math.random() - 0.5) * 0.25,
+        z: bz + Math.floor(idx / 5) * 0.65 + (Math.random() - 0.5) * 0.25,
+      }));
+      const nextDoc: RanchMaterialsDoc = {
+        ...materialsDoc,
+        stagingQueue: (materialsDoc.stagingQueue || []).filter(s => s.id !== item.id),
+        scatteredCollectibles: [...(materialsDoc.scatteredCollectibles || []), ...spawned],
+      };
+      setMaterialsDoc(nextDoc);
+      await saveRanchMaterials(uid, tenantId, nextDoc);
+      setMsg(`🪵 Kit de cercado aberto na borda! Clique nos ${logsCount} troncos espalhados no chão para coletá-los.`);
+      return;
+    }
+    if (item.kind === 'structure_crate') {
+      const eq = ranchEquipItems.find(x => x.kind === item.ranchKind || x.itemId === item.itemId);
+      if (eq) {
+        await installEquip(eq);
+      } else {
+        setMsg(`📦 Caixa "${item.title}" conferida na borda.`);
+      }
+      const nextDoc = { ...materialsDoc, stagingQueue: (materialsDoc.stagingQueue || []).filter(s => s.id !== item.id) };
+      setMaterialsDoc(nextDoc);
+      saveRanchMaterials(uid, tenantId, nextDoc).catch(() => {});
+      return;
+    }
+    const chosenDest = destMode || ((item.kind === 'fruit_crate' && hasStock && foodLevel >= 85) ? 'stock' : 'trough');
+    if (chosenDest === 'stock' && !hasStock) {
+      setMsg('⚠️ Instale um Armazém / Silo (Loja → Rancho) para guardar caixotes no estoque!');
+      return;
+    }
+    const fLv = equipLevel('food_trough') || 1;
+    const portionGrams = item.kind === 'fruit_crate' ? (item.weightGrams || 100) * (item.quantity || 1) : (item.weightGrams || 500);
+    const hasSurplus = chosenDest !== 'stock' && (item.kind === 'ration_bag' || item.kind === 'fruit_crate')
+      && computeFeedFillWithSurplus({ currentFoodPct: foodLevel, foodTroughLevel: fLv, portionGrams }).surplusGrams > 0;
+    enqueueOrRunCommand(
+      {
+        id: `stg_${Date.now()}`,
+        kind: 'deliver_staging',
+        stagingId: item.id,
+        stagingKind: item.kind,
+        title: item.title,
+        weightGrams: item.weightGrams,
+        quantity: item.quantity,
+        hasSurplus,
+        destMode: chosenDest,
+        itemId: item.itemId,
+        imageUrl: item.imageUrl,
+      },
+      chosenDest === 'stock'
+        ? `📦 Indo à borda levar ${item.title} para o Armazém...`
+        : `🚶 Indo à borda buscar ${item.title}...`
+    );
+  };
+
+  // ---- MODO CONSTRUÇÃO / EDIÇÃO NO GRID (Fase 2) ----
+  const handleToggleCustomGate = async (gateKey: string) => {
+    if (visitorMode || !uid) return;
+    const nextFences = (layoutDoc.fenceTiles || []).map(f =>
+      f.key === gateKey && f.kind === 'gate' ? { ...f, open: !f.open } : f
+    );
+    const nextLay: RanchLayoutDoc = { ...layoutDoc, customized: true, fenceTiles: nextFences, updatedAt: new Date().toISOString() };
+    const savedLay = await saveRanchLayout(uid, tenantId, nextLay);
+    setLayoutDoc(savedLay);
+  };
+
+  const currentLandTierIdx = Math.max(0, Math.min(RANCH_LAND_TIERS.length - 1, Number(layoutDoc.landTier || 0)));
+  const currentLandSpec = getRanchLandTier(currentLandTierIdx);
+  const moodProfile = useMemo(
+    () => computePlayerMoodProfile(uid, userData, nowTick),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [uid, userData?.coins, nowTick, moodBump]
+  );
+
+  const handleExpandLandTier = async () => {
+    if (visitorMode || !uid) return;
+    const nextIdx = currentLandTierIdx + 1;
+    if (nextIdx >= RANCH_LAND_TIERS.length) {
+      setMsg('🏆 Seu rancho já atingiu a extensão máxima (100 ha)!');
+      return;
+    }
+    const nextSpec = getRanchLandTier(nextIdx);
+    if (!staffFreeMode) {
+      const userXp = Number(userData?.xp || 0);
+      const curRank = getRankForXp(userXp, userData?.classId);
+      const curRankIdx = Math.max(0, RANKS.findIndex(r => r.name === curRank.name));
+      const req = getRankRequirementForLandTier(nextIdx, RANKS);
+      if (curRankIdx < req.rankIndex && userXp < req.minXp) {
+        setMsg(`🔒 Patente insuficiente! Alcance "${req.rankName}" para liberar a compra do lote ${nextSpec.name} (${nextSpec.hectares} ha).`);
+        return;
+      }
+      const { data: uRow } = await supabase.from('users').select('coins').eq('id', uid).maybeSingle();
+      const curCoins = Number(uRow?.coins ?? userData?.coins ?? 0);
+      if (curCoins < nextSpec.coinsCost) {
+        setMsg(`🪙 Moedas insuficientes! O lote ${nextSpec.name} (${nextSpec.hectares} ha) custa ${nextSpec.coinsCost} moedas.`);
+        return;
+      }
+      const nextCoins = curCoins - nextSpec.coinsCost;
+      await supabase.from('users').update({ coins: nextCoins }).eq('id', uid);
+      if (userData) userData.coins = nextCoins;
+    }
+
+    const nextLay: RanchLayoutDoc = {
+      ...layoutDoc,
+      customized: true,
+      landTier: nextIdx,
+      updatedAt: new Date().toISOString(),
+    };
+    const savedLay = await saveRanchLayout(uid, tenantId, nextLay);
+    setLayoutDoc(savedLay);
+
+    const histEntry = appendRanchHistory(farmState, {
+      category: 'ranch',
+      severity: 'achievement',
+      text: `🗺️ ${staffFreeMode ? '[Staff] Testou' : 'Comprou'} o lote "${nextSpec.name}", expandindo o rancho para ${nextSpec.hectares} ha (${nextSpec.squareMeters.toLocaleString('pt-BR')} m²)${staffFreeMode ? '' : ` por ${nextSpec.coinsCost} moedas`}!`,
+    });
+    setFarmState(histEntry);
+    saveRanchFarmState(uid, tenantId, histEntry).catch(() => {});
+    setMsg(`🗺️ Parabéns! Rancho expandido para ${nextSpec.hectares} hectares (${nextSpec.squareMeters.toLocaleString('pt-BR')} m²)! Use WASD ou Setas para percorrer toda a terra.`);
+  };
+
+  const inferKindFromSid = (sid: string): PlacedRanchStructure['kind'] => {
+    if (sid.includes('horta')) return 'horta_tile';
+    if (sid.includes('pen')) return 'pen_fence';
+    if (sid.includes('house')) return 'house';
+    if (sid.includes('food')) return 'food_trough';
+    if (sid.includes('water_trough')) return 'water_trough';
+    if (sid.includes('pump')) return 'water_pump';
+    if (sid.includes('bath')) return 'bath_station';
+    if (sid.includes('stock')) return 'harvest_stock';
+    if (sid.includes('compost')) return 'composter';
+    if (sid.includes('breed')) return 'breeding_nest';
+    return 'hay';
+  };
+
+  const handleSelectStructureMove = (structureId: string, label: string) => {
+    if (visitorMode) return;
+    setMovingStructureId(structureId);
+    setMovingStructureLabel(label);
+    setMsg(`✋ Selecionado "${label}". Arraste no mapa, clique no destino ou pressione R / Girar 90°.`);
+  };
+
+  const handleRotateSelectedStructure = async () => {
+    if (visitorMode || !uid || !movingStructureId) return;
+    if (movingStructureId.startsWith('fence_')) {
+      const fKey = movingStructureId.slice('fence_'.length);
+      const nextFences = (layoutDoc.fenceTiles || []).map(f =>
+        f.key === fKey ? { ...f, rotation: ((f.rotation || 0) + Math.PI / 2) % (Math.PI * 2) } : f
+      );
+      const nextLay: RanchLayoutDoc = { ...layoutDoc, customized: true, fenceTiles: nextFences, updatedAt: new Date().toISOString() };
+      const savedLay = await saveRanchLayout(uid, tenantId, nextLay);
+      setLayoutDoc(savedLay);
+      setMsg(`↻ "${movingStructureLabel || 'Cerca/Porteira'}" girada em 90°!`);
+      return;
+    }
+    const existing = (layoutDoc.structures || []).find(s => s.id === movingStructureId);
+    const penLvl = equipLevel('pen_fence');
+    const halfDef = penLvl === 0 ? 5.2 : penLvl === 1 ? 3.9 : penLvl === 2 ? 5.3 : 6.7;
+    const defCoord = (sid: string): { x: number; z: number } => {
+      if (sid === 'primary_horta') return { x: -halfDef - 3.1, z: -1.1 };
+      if (sid === 'primary_stock') return { x: -halfDef - 1.55, z: -5.6 };
+      if (sid === 'primary_compost') return { x: -halfDef - 4.75, z: -5.6 };
+      if (sid === 'primary_pump') return { x: 3.65, z: -Math.max(6.8, halfDef + 2.4) + 1.35 };
+      if (sid === 'primary_house') return { x: 0, z: -Math.max(6.8, halfDef + 2.4) };
+      if (sid === 'primary_food_trough') return { x: -3.2 * (halfDef / 6.7), z: -4.4 * (halfDef / 6.7) };
+      if (sid === 'primary_water_trough') return { x: 3.1 * (halfDef / 6.7), z: -4.4 * (halfDef / 6.7) };
+      if (sid === 'primary_hay') return { x: 4.0 * (halfDef / 6.7), z: 3.9 * (halfDef / 6.7) };
+      if (sid === 'primary_bath') return { x: -4.0 * (halfDef / 6.7), z: 3.7 * (halfDef / 6.7) };
+      if (sid === 'primary_breeding') return { x: 0, z: 4.3 * (halfDef / 6.7) };
+      return { x: 0, z: 0 };
+    };
+    const nextStructs = existing
+      ? (layoutDoc.structures || []).map(s => s.id === movingStructureId ? { ...s, rotation: ((s.rotation || 0) + Math.PI / 2) % (Math.PI * 2) } : s)
+      : [...(layoutDoc.structures || []), { id: movingStructureId, kind: inferKindFromSid(movingStructureId), ...defCoord(movingStructureId), level: 1, rotation: Math.PI / 2 }];
+    const nextLay: RanchLayoutDoc = { ...layoutDoc, customized: true, structures: nextStructs, updatedAt: new Date().toISOString() };
+    const savedLay = await saveRanchLayout(uid, tenantId, nextLay);
+    setLayoutDoc(savedLay);
+    setMsg(`↻ "${movingStructureLabel || 'Estrutura'}" girada em 90°!`);
+  };
+
+  useEffect(() => {
+    if (!isOpen || !buildMode || !movingStructureId) return;
+    const onKeyRotate = (e: KeyboardEvent) => {
+      const tag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        handleRotateSelectedStructure();
+      }
+    };
+    window.addEventListener('keydown', onKeyRotate);
+    return () => window.removeEventListener('keydown', onKeyRotate);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, buildMode, movingStructureId, layoutDoc]);
+
+  const handleDissolveLegacyPen = async () => {
+    if (visitorMode || !uid) return;
+    const penLv = equipLevel('pen_fence');
+    if (penLv <= 0) {
+      setMsg('⚠️ Você ainda não possui cercado instalado para desagrupar.');
+      return;
+    }
+    const penOv = (layoutDoc.structures || []).find(s => s.id === 'primary_pen');
+    const fences = dissolveLegacyPenToFenceTiles(
+      penLv,
+      penOv?.x ?? 0,
+      penOv?.z ?? 0,
+      currentLandSpec.gridRadius,
+      layoutDoc.fenceTiles || []
+    );
+    const nextLay: RanchLayoutDoc = {
+      ...layoutDoc,
+      customized: true,
+      legacyPenDissolved: true,
+      fenceTiles: fences,
+      structures: (layoutDoc.structures || []).filter(s => s.id !== 'primary_pen'),
+      updatedAt: new Date().toISOString(),
+    };
+    const savedLay = await saveRanchLayout(uid, tenantId, nextLay);
+    setLayoutDoc(savedLay);
+    setMovingStructureId(null);
+    setMovingStructureLabel('');
+    setMsg('✂️ Cercado desagrupado em peças individuais! Agora você pode mover, remover ou desenhar em formato L, retangular ou maior.');
+  };
+
+  const handleGridCellClick = async (cell: { gx: number; gz: number; key: string; worldX: number; worldZ: number }) => {
+    if (visitorMode || !uid) return;
+    // 1) Se está movendo uma estrutura, campo ou trecho de cerca individual existente: atualiza a posição no grid!
+    if (movingStructureId) {
+      if (movingStructureId === 'primary_horta' && farmState.slots.some(s => s.state === 'planted')) {
+        setMsg('🌱 Há plantações em crescimento no campo! Colha antes de mover a horta.');
+        setMovingStructureId(null);
+        setMovingStructureLabel('');
+        return;
+      }
+      if (movingStructureId.startsWith('fence_')) {
+        const oldKey = movingStructureId.slice('fence_'.length);
+        const origTile = (layoutDoc.fenceTiles || []).find(f => f.key === oldKey);
+        if (origTile) {
+          const filtered = (layoutDoc.fenceTiles || []).filter(f => f.key !== oldKey && f.key !== cell.key);
+          filtered.push({ ...origTile, key: cell.key, gx: cell.gx, gz: cell.gz });
+          const nextLay: RanchLayoutDoc = { ...layoutDoc, customized: true, fenceTiles: filtered, updatedAt: new Date().toISOString() };
+          const savedLay = await saveRanchLayout(uid, tenantId, nextLay);
+          setLayoutDoc(savedLay);
+          setMsg(`✅ "${movingStructureLabel || 'Cerca'}" movida para a nova célula!`);
+        }
+        setMovingStructureId(null);
+        setMovingStructureLabel('');
+        return;
+      }
+      const existing = (layoutDoc.structures || []).find(s => s.id === movingStructureId);
+      const updatedList = existing
+        ? (layoutDoc.structures || []).map(s => s.id === movingStructureId ? { ...s, x: cell.worldX, z: cell.worldZ } : s)
+        : [
+            ...(layoutDoc.structures || []),
+            { id: movingStructureId, kind: inferKindFromSid(movingStructureId), x: cell.worldX, z: cell.worldZ, level: 1 },
+          ];
+      const nextLay: RanchLayoutDoc = { ...layoutDoc, customized: true, structures: updatedList, updatedAt: new Date().toISOString() };
+      const savedLay = await saveRanchLayout(uid, tenantId, nextLay);
+      setLayoutDoc(savedLay);
+      setMsg(`✅ "${movingStructureLabel || 'Estrutura'}" movida para nova posição no rancho!`);
+      setMovingStructureId(null);
+      setMovingStructureLabel('');
+      return;
+    }
+
+    const spec = BUILD_TOOLS.find(b => b.id === buildTool);
+    if (!spec || buildTool === 'select_move') return;
+
+    if (buildTool === 'erase_tile') {
+      const nextHouse = (layoutDoc.houseTiles || []).filter(t => t.key !== cell.key);
+      const nextFence = (layoutDoc.fenceTiles || []).filter(t => t.key !== cell.key);
+      const nextStructs = (layoutDoc.structures || []).filter(s => !(s.id.startsWith('extra_') && Math.hypot(s.x - cell.worldX, s.z - cell.worldZ) < 1.0));
+      const changed = nextHouse.length !== (layoutDoc.houseTiles || []).length || nextFence.length !== (layoutDoc.fenceTiles || []).length || nextStructs.length !== (layoutDoc.structures || []).length;
+      if (!changed) {
+        setMsg('ℹ️ Nada removível nesta célula.');
+        return;
+      }
+      const nextLay: RanchLayoutDoc = { ...layoutDoc, customized: true, houseTiles: nextHouse, fenceTiles: nextFence, structures: nextStructs, updatedAt: new Date().toISOString() };
+      const savedLay = await saveRanchLayout(uid, tenantId, nextLay);
+      setLayoutDoc(savedLay);
+      if (!staffFreeMode) {
+        const nextMat: RanchMaterialsDoc = { ...materialsDoc, woodLogs: (materialsDoc.woodLogs || 0) + 1 };
+        setMaterialsDoc(nextMat);
+        saveRanchMaterials(uid, tenantId, nextMat).catch(() => {});
+      }
+      setMsg('🗑️ Peça removida!');
+      return;
+    }
+
+    // Verifica materiais e moedas necessários (Staff em modo livre testa sem exigir materiais!)
+    const needW = spec.cost.woodLogs || 0;
+    const needS = spec.cost.stones || 0;
+    const needB = spec.cost.branches || 0;
+    const needH = spec.cost.strawHandfuls || 0;
+    const needC = spec.coins || 0;
+    if (!staffFreeMode) {
+      if ((materialsDoc.woodLogs || 0) < needW || (materialsDoc.stones || 0) < needS || (materialsDoc.branches || 0) < needB || (materialsDoc.strawHandfuls || 0) < needH) {
+        setMsg(`🧱 Materiais insuficientes para ${spec.label}! Precisa de: ${needW ? `${needW}🪵 ` : ''}${needS ? `${needS}🪨 ` : ''}${needB ? `${needB}🌿 ` : ''}${needH ? `${needH}🌾` : ''}`);
+        return;
+      }
+      if (needC > 0) {
+        const { data: uRow } = await supabase.from('users').select('coins').eq('id', uid).maybeSingle();
+        const curCoins = Number(uRow?.coins || 0);
+        if (curCoins < needC) {
+          setMsg(`🪙 Precisa de ${needC} moedas para ${spec.label}.`);
+          return;
+        }
+        await supabase.from('users').update({ coins: curCoins - needC }).eq('id', uid);
+      }
+    }
+
+    const nextMat: RanchMaterialsDoc = staffFreeMode
+      ? materialsDoc
+      : {
+          ...materialsDoc,
+          woodLogs: (materialsDoc.woodLogs || 0) - needW,
+          stones: (materialsDoc.stones || 0) - needS,
+          branches: (materialsDoc.branches || 0) - needB,
+          strawHandfuls: (materialsDoc.strawHandfuls || 0) - needH,
+        };
+
+    const nextHouse = [...(layoutDoc.houseTiles || [])];
+    const nextFence = [...(layoutDoc.fenceTiles || [])];
+    const nextStructs = [...(layoutDoc.structures || [])];
+    let updatedFarmState: RanchFarmState | null = null;
+
+    if (buildTool.startsWith('house_')) {
+      const idx = nextHouse.findIndex(t => t.key === cell.key);
+      const cur = idx >= 0 ? { ...nextHouse[idx] } : { key: cell.key, gx: cell.gx, gz: cell.gz, floor: 'wood' as const, wall: 'none' as const, roof: 'none' as const };
+      if (buildTool === 'house_floor_wood') cur.floor = 'wood';
+      else if (buildTool === 'house_floor_stone') cur.floor = 'stone';
+      else if (buildTool === 'house_wall_wood') cur.wall = 'wood';
+      else if (buildTool === 'house_wall_stone') cur.wall = 'stone';
+      else if (buildTool === 'house_door') cur.wall = 'door';
+      else if (buildTool === 'house_roof_straw') cur.roof = 'straw';
+      else if (buildTool === 'house_roof_wood') cur.roof = 'wood';
+      else if (buildTool === 'house_roof_clay') cur.roof = 'clay';
+      if (idx >= 0) nextHouse[idx] = cur; else nextHouse.push(cur);
+    } else if (buildTool === 'draw_fence' || buildTool === 'draw_gate') {
+      const idx = nextFence.findIndex(f => f.key === cell.key);
+      const nextTile = {
+        key: cell.key,
+        gx: cell.gx,
+        gz: cell.gz,
+        kind: (buildTool === 'draw_gate' ? 'gate' : 'fence') as 'fence' | 'gate',
+        level: Math.max(1, penLevel),
+        open: false,
+      };
+      if (idx >= 0) nextFence[idx] = nextTile; else nextFence.push(nextTile);
+    } else if (buildTool === 'draw_crop_tile') {
+      const newSlotIdx = Math.max(hortaSlotsCount, ...(farmState.slots || []).map(s => s.index + 1));
+      nextStructs.push({ id: `extra_crop_${newSlotIdx}_${Date.now()}`, kind: 'horta_tile', x: cell.worldX, z: cell.worldZ, level: 1, slotIndex: newSlotIdx });
+      const nextSlots = [...(farmState.slots || [])];
+      while (nextSlots.length <= newSlotIdx) {
+        nextSlots.push({ index: nextSlots.length, state: 'raw', soilQuality: 1, watered: false, fertilized: false });
+      }
+      updatedFarmState = { ...farmState, slots: nextSlots };
+    } else {
+      const kindMap: Record<string, PlacedRanchStructure['kind']> = {
+        place_food_trough: 'food_trough',
+        place_water_trough: 'water_trough',
+        place_bath_station: 'bath_station',
+        place_hay: 'hay',
+        place_breeding_nest: 'breeding_nest',
+      };
+      const k = kindMap[buildTool];
+      if (k) {
+        nextStructs.push({ id: `extra_${k}_${Date.now()}`, kind: k, x: cell.worldX, z: cell.worldZ, level: Math.max(1, equipLevel(k)) });
+      }
+    }
+
+    const nextLay: RanchLayoutDoc = { ...layoutDoc, customized: true, houseTiles: nextHouse, fenceTiles: nextFence, structures: nextStructs, updatedAt: new Date().toISOString() };
+    setMaterialsDoc(nextMat);
+    await saveRanchMaterials(uid, tenantId, nextMat);
+    const savedLay = await saveRanchLayout(uid, tenantId, nextLay);
+    setLayoutDoc(savedLay);
+    if (updatedFarmState) {
+      setFarmState(updatedFarmState);
+      await saveRanchFarmState(uid, tenantId, updatedFarmState);
+    }
+    setMsg(`🏗️ ${spec.label} aplicado no grid!`);
+  };
+
+  const handleClickScatteredMaterial = async (node: RanchDroppedMaterialNode) => {
+    if (visitorMode || !uid) return;
+    const nextDoc: RanchMaterialsDoc = {
+      ...materialsDoc,
+      woodLogs: (materialsDoc.woodLogs || 0) + (node.kind === 'woodLogs' ? node.amount : 0),
+      stones: (materialsDoc.stones || 0) + (node.kind === 'stones' ? node.amount : 0),
+      branches: (materialsDoc.branches || 0) + (node.kind === 'branches' ? node.amount : 0),
+      strawHandfuls: (materialsDoc.strawHandfuls || 0) + (node.kind === 'strawHandfuls' ? node.amount : 0),
+      scatteredCollectibles: (materialsDoc.scatteredCollectibles || []).filter(s => s.id !== node.id),
+    };
+    setMaterialsDoc(nextDoc);
+    await saveRanchMaterials(uid, tenantId, nextDoc);
+    setMsg(`🪵 +${node.amount} tronco adicionado aos materiais de construção!`);
+  };
+
+  // Evolução de estruturas (Nv.1 → Nv.2 → Nv.3) usando Refines de Monstros ou Materiais coletados
+  const handleUpgradeStructure = async (kind: string, label: string) => {
+    if (visitorMode || !uid) return;
+    const curRow = ranchItems.find(r => r.kind === kind);
+    if (!curRow) return;
+    const nextLv = (curRow.level || 1) + 1;
+    if (nextLv > 3) {
+      setMsg(`⭐ ${label} já está no nível máximo (Nv.3)!`);
+      return;
+    }
+    const customRule = (ranchRefineRules[kind] || []).find(r => r.levelTarget === nextLv);
+    if (!staffFreeMode) {
+      if (customRule && customRule.itemId) {
+        const owned = backpackQtyByItemId[customRule.itemId]?.qty || 0;
+        if (owned < customRule.qty) {
+          setMsg(`⚒️ Para evoluir ${label} para Nv.${nextLv}, precisa de ${customRule.qty}x ${customRule.itemTitle || 'Refine'} (você tem ${owned}).`);
+          return;
+        }
+        let rem = customRule.qty;
+        for (const rId of (backpackQtyByItemId[customRule.itemId]?.rowIds || [])) {
+          if (rem <= 0) break;
+          const { data: row } = await supabase.from('user_items').select('data').eq('id', rId).maybeSingle();
+          const q = Number((row as any)?.data?.quantity) || 1;
+          if (q <= rem) {
+            await supabase.from('user_items').delete().eq('id', rId);
+            rem -= q;
+          } else {
+            await supabase.from('user_items').update({ data: { ...((row as any)?.data || {}), quantity: q - rem } }).eq('id', rId);
+            rem = 0;
+          }
+        }
+      } else {
+        const req = getDefaultStructureUpgradeCost(kind, curRow.level || 1);
+        const { data: uRow } = await supabase.from('users').select('coins').eq('id', uid).maybeSingle();
+        const curCoins = Number(uRow?.coins || 0);
+        if ((materialsDoc.woodLogs || 0) < req.wood || (materialsDoc.stones || 0) < req.stone || (materialsDoc.strawHandfuls || 0) < req.straw || curCoins < req.coins) {
+          setMsg(`⚒️ Para evoluir ${label} → Nv.${nextLv}: precisa de ${req.wood} 🪵 Troncos, ${req.stone} 🪨 Pedras, ${req.straw} 🌾 Palha e ${req.coins} moedas.`);
+          return;
+        }
+        const nextMat: RanchMaterialsDoc = {
+          ...materialsDoc,
+          woodLogs: materialsDoc.woodLogs - req.wood,
+          stones: materialsDoc.stones - req.stone,
+          strawHandfuls: materialsDoc.strawHandfuls - req.straw,
+        };
+        setMaterialsDoc(nextMat);
+        await saveRanchMaterials(uid, tenantId, nextMat);
+        await supabase.from('users').update({ coins: curCoins - req.coins }).eq('id', uid);
+      }
+    }
+    await supabase.from('ranch_items').update({ level: nextLv }).eq('id', curRow.id);
+    setRanchItems(prev => prev.map(r => r.id === curRow.id ? { ...r, level: nextLv } : r));
+    const ns = appendRanchHistory(farmState, {
+      category: 'structure',
+      severity: 'achievement',
+      text: `⬆️ Evoluiu ${label} para o Nível ${nextLv}!`,
+    });
+    setFarmState(ns);
+    await saveRanchFarmState(uid, tenantId, ns);
+    setMsg(`🎉 ${label} evoluído para o Nível ${nextLv}!`);
     load();
   };
 
@@ -3452,6 +4116,149 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
     );
   };
 
+  const renderLandPanel = (inFullscreen = false) => {
+    const userXp = Number(userData?.xp || 0);
+    const curRank = getRankForXp(userXp, userData?.classId);
+    const curRankIdx = Math.max(0, RANKS.findIndex(r => r.name === curRank.name));
+    const userCoins = Number(userData?.coins ?? 0);
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, background: inFullscreen ? 'transparent' : 'rgba(15,23,42,0.55)', border: inFullscreen ? 'none' : '1px solid rgba(250,204,21,0.35)', borderRadius: 10, padding: inFullscreen ? 2 : 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+          <div style={{ fontSize: '0.78rem', color: '#fde68a', fontWeight: 700 }}>
+            🗺️ Propriedade Atual: <span style={{ color: '#fff' }}>{currentLandSpec.name}</span> — {currentLandSpec.hectares} ha ({currentLandSpec.squareMeters.toLocaleString('pt-BR')} m²) · 🏅 Patente: <span style={{ color: curRank.color }}>{curRank.name}</span>
+          </div>
+          {!inFullscreen && (
+            <button type="button" onClick={() => setShowLandPanel(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700 }}>✕ Fechar</button>
+          )}
+        </div>
+        <div style={{ fontSize: '0.7rem', color: '#cbd5e1' }}>
+          1 hectare (ha) = 10.000 m². Alcance novas patentes e junte moedas para expandir seu rancho lote a lote sem pular etapas. Use <b>WASD</b> ou <b>Setas</b> para caminhar por toda a sua terra!
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 6 }}>
+          {RANCH_LAND_TIERS.map(t => {
+            const owned = currentLandTierIdx >= t.tier;
+            const isNext = currentLandTierIdx + 1 === t.tier;
+            const req = getRankRequirementForLandTier(t.tier, RANKS);
+            const rankOk = curRankIdx >= req.rankIndex || userXp >= req.minXp;
+            const coinsOk = userCoins >= t.coinsCost;
+            return (
+              <div
+                key={t.tier}
+                style={{
+                  padding: '7px 9px', borderRadius: 8,
+                  border: owned ? '1px solid rgba(34,197,94,0.5)' : isNext ? '1px solid rgba(250,204,21,0.55)' : '1px solid rgba(148,163,184,0.25)',
+                  background: owned ? 'rgba(34,197,94,0.12)' : isNext ? 'rgba(234,179,8,0.1)' : 'rgba(15,23,42,0.45)',
+                  display: 'flex', flexDirection: 'column', gap: 3, fontSize: '0.7rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800, color: owned ? '#86efac' : '#f8fafc' }}>
+                  <span>{t.name}</span>
+                  <span>{t.hectares} ha</span>
+                </div>
+                <div style={{ color: '#94a3b8', fontSize: '0.66rem' }}>{t.squareMeters.toLocaleString('pt-BR')} m² · Patente: <b style={{ color: req.color }}>{req.rankName}</b></div>
+                {owned ? (
+                  <span style={{ color: '#4ade80', fontWeight: 700, fontSize: '0.68rem' }}>✅ Adquirido</span>
+                ) : isNext ? (
+                  <button
+                    type="button"
+                    onClick={handleExpandLandTier}
+                    disabled={!rankOk}
+                    style={{
+                      marginTop: 2, padding: '0.24rem 0.5rem', borderRadius: 6, fontSize: '0.68rem', fontWeight: 700, cursor: rankOk ? 'pointer' : 'not-allowed',
+                      border: rankOk ? '1px solid rgba(250,204,21,0.65)' : '1px solid rgba(148,163,184,0.3)',
+                      background: rankOk ? (coinsOk ? 'rgba(234,179,8,0.25)' : 'rgba(239,68,68,0.2)') : 'rgba(30,41,59,0.6)',
+                      color: rankOk ? '#fde68a' : '#94a3b8',
+                    }}
+                  >
+                    {rankOk ? `🛒 Comprar (${t.coinsCost} 🪙)` : `🔒 Requer ${req.rankName}`}
+                  </button>
+                ) : (
+                  <span style={{ color: '#64748b', fontSize: '0.66rem' }}>🔒 Compre o lote anterior primeiro ({t.coinsCost} 🪙)</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderBuildToolbar = (inFullscreen = false) => (
+    <div
+      style={{
+        pointerEvents: 'auto',
+        marginTop: inFullscreen ? 0 : 6,
+        background: inFullscreen ? 'rgba(14, 116, 144, 0.88)' : 'rgba(14, 116, 144, 0.22)',
+        backdropFilter: inFullscreen ? 'blur(10px)' : undefined,
+        border: '1px solid rgba(56,189,248,0.55)',
+        borderRadius: 10,
+        padding: '7px 10px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+        <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#e0f2fe' }}>
+          🏗️ Construtor ({currentLandSpec.hectares} ha · ⏸️ Simulação pausada) {movingStructureId ? `· ✋ "${movingStructureLabel}" (arraste ou clique no destino)` : '· 🖱️ Esq: Arrastar/Construir · R/↻: Girar · 🖱️ Dir: Girar câmera · WASD: Terreno'}
+        </span>
+        <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+          {movingStructureId && (
+            <button type="button" onClick={handleRotateSelectedStructure} style={{ padding: '0.14rem 0.48rem', borderRadius: 6, background: 'rgba(250,204,21,0.24)', border: '1px solid rgba(250,204,21,0.6)', color: '#fde047', fontSize: '0.68rem', cursor: 'pointer', fontWeight: 700 }}>
+              ↻ Girar 90° (R)
+            </button>
+          )}
+          {penLevel > 0 && !layoutDoc.legacyPenDissolved && (
+            <button type="button" onClick={handleDissolveLegacyPen} title="Transformar o cercado agrupado em peças individuais para fazer em L, retangular ou expandir" style={{ padding: '0.14rem 0.48rem', borderRadius: 6, background: 'rgba(168,85,247,0.24)', border: '1px solid rgba(168,85,247,0.55)', color: '#e9d5ff', fontSize: '0.68rem', cursor: 'pointer', fontWeight: 700 }}>
+              ✂️ Desagrupar Cercado
+            </button>
+          )}
+          {isStaffAccount && (
+            <button type="button" onClick={() => setStaffSimulateStudent(v => !v)} title="Alternar entre criação livre de Staff e simulação real como aluno (exigindo materiais/moedas)" style={{ padding: '0.14rem 0.48rem', borderRadius: 6, background: staffFreeMode ? 'rgba(34,197,94,0.24)' : 'rgba(245,158,11,0.24)', border: staffFreeMode ? '1px solid rgba(34,197,94,0.55)' : '1px solid rgba(245,158,11,0.55)', color: staffFreeMode ? '#86efac' : '#fde68a', fontSize: '0.68rem', cursor: 'pointer', fontWeight: 700 }}>
+              {staffFreeMode ? '🧪 Staff: Livre' : '🎓 Simulando Aluno'}
+            </button>
+          )}
+          {movingStructureId && (
+            <button type="button" onClick={() => { setMovingStructureId(null); setMovingStructureLabel(''); }} style={{ padding: '0.14rem 0.45rem', borderRadius: 6, background: 'rgba(239,68,68,0.28)', border: '1px solid rgba(239,68,68,0.55)', color: '#fecaca', fontSize: '0.68rem', cursor: 'pointer', fontWeight: 700 }}>
+              Cancelar mover
+            </button>
+          )}
+          <button type="button" onClick={() => { setBuildMode(false); setMovingStructureId(null); }} style={{ padding: '0.14rem 0.45rem', borderRadius: 6, background: 'rgba(15,23,42,0.45)', border: '1px solid rgba(148,163,184,0.45)', color: '#e2e8f0', fontSize: '0.68rem', cursor: 'pointer', fontWeight: 700 }}>
+            ✕ Fechar Construtor
+          </button>
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', maxHeight: inFullscreen ? 110 : undefined, overflowY: inFullscreen ? 'auto' : undefined }}>
+        {BUILD_TOOLS.map(tl => {
+          const active = buildTool === tl.id && !movingStructureId;
+          const cStr = [
+            tl.cost.woodLogs ? `${tl.cost.woodLogs}🪵` : '',
+            tl.cost.stones ? `${tl.cost.stones}🪨` : '',
+            tl.cost.branches ? `${tl.cost.branches}🌿` : '',
+            tl.cost.strawHandfuls ? `${tl.cost.strawHandfuls}🌾` : '',
+            tl.coins ? `${tl.coins}🪙` : '',
+          ].filter(Boolean).join(' ');
+          return (
+            <button
+              key={tl.id}
+              type="button"
+              title={tl.hint}
+              onClick={() => { setMovingStructureId(null); setBuildTool(tl.id); }}
+              style={{
+                padding: '0.2rem 0.5rem', borderRadius: 6, cursor: 'pointer', fontSize: '0.69rem', fontWeight: 700,
+                border: active ? '1px solid #38bdf8' : '1px solid rgba(148,163,184,0.35)',
+                background: active ? 'rgba(56,189,248,0.34)' : 'rgba(15,23,42,0.6)',
+                color: active ? '#ffffff' : '#cbd5e1',
+              }}
+            >
+              {tl.label}{cStr ? ` (${cStr})` : ''}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   const renderPetsMasterDetail = (compactFullscreen = false) => (
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(175px, 215px) 1fr', gap: 12 }}>
       {/* Lista de pets */}
@@ -3966,12 +4773,98 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                 >
                   {workOutfit ? '🧑‍🌾 Roça' : '👕 Comum'}
                 </button>
+                <span
+                  title={`Humor atual: ${moodProfile.label} (${moodProfile.score >= 0 ? '+' : ''}${moodProfile.score})\nVelocidade na lida: ${Math.round(moodProfile.workSpeedMult * 100)}%\n${moodProfile.reasons.join('\n')}`}
+                  style={{ padding: '0.26rem 0.55rem', borderRadius: 8, border: `1px solid ${moodProfile.color}66`, background: `${moodProfile.color}1a`, color: moodProfile.color, fontSize: '0.72rem', fontWeight: 700 }}
+                >
+                  {moodProfile.emoji} {moodProfile.label}
+                </span>
+                {!buildMode && farmerInsideHouse && (
+                  <button
+                    onClick={() => setKnockTriggerId(x => x + 1)}
+                    title="Bater na porta da casa para chamar o fazendeiro (pode deixá-lo mal-humorado se estiver sonhando!)"
+                    style={{ padding: '0.3rem 0.56rem', borderRadius: 8, border: '1px solid rgba(245,158,11,0.5)', background: 'rgba(245,158,11,0.16)', color: '#fde68a', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700 }}
+                  >
+                    🚪 Bater na Porta
+                  </button>
+                )}
+                {!buildMode && pets.filter(p => !p.equipped && p.state === 'ranch').length > 0 && (
+                  <button
+                    onClick={() => { setShooTriggerId(x => x + 1); setMsg('📣 Afastando os bichos das estruturas para liberar edição...'); }}
+                    title="Pede aos animais para se afastarem dos cochos, palha e banho antes de editar"
+                    style={{ padding: '0.3rem 0.56rem', borderRadius: 8, border: '1px solid rgba(168,85,247,0.45)', background: 'rgba(168,85,247,0.14)', color: '#e9d5ff', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700 }}
+                  >
+                    📣 Afastar Bichos
+                  </button>
+                )}
+                {isStaffAccount && (
+                  <button
+                    onClick={() => setStaffSimulateStudent(v => !v)}
+                    title="Staff: construir/expandir sem materiais OU simular aluno normal"
+                    style={{ padding: '0.3rem 0.56rem', borderRadius: 8, cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700, border: staffFreeMode ? '1px solid rgba(34,197,94,0.5)' : '1px solid rgba(245,158,11,0.5)', background: staffFreeMode ? 'rgba(34,197,94,0.16)' : 'rgba(245,158,11,0.16)', color: staffFreeMode ? '#86efac' : '#fde68a' }}
+                  >
+                    {staffFreeMode ? '🧪 Staff Livre' : '🎓 Simular Aluno'}
+                  </button>
+                )}
                 <button
-                  onClick={() => { setIsFullscreen(false); setTutorialStep(0); setTutorialOpen(true); }}
+                  onClick={() => {
+                    if (isFullscreen) {
+                      setFullscreenPanelTab(t => t === 'land' ? 'none' : 'land');
+                    } else {
+                      setShowLandPanel(v => !v);
+                    }
+                  }}
+                  title="Ver hectares do terreno e expandir lotes conforme patente e moedas"
+                  style={{
+                    padding: '0.3rem 0.58rem', borderRadius: 8, cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700,
+                    border: (isFullscreen ? fullscreenPanelTab === 'land' : showLandPanel) ? '1px solid #facc15' : '1px solid rgba(250,204,21,0.42)',
+                    background: (isFullscreen ? fullscreenPanelTab === 'land' : showLandPanel) ? 'rgba(250,204,21,0.24)' : 'rgba(250,204,21,0.1)',
+                    color: '#fde68a',
+                  }}
+                >
+                  🗺️ {currentLandSpec.hectares} ha
+                </button>
+                <button
+                  onClick={() => {
+                    setBuildMode(v => {
+                      const next = !v;
+                      if (!next) { setMovingStructureId(null); setMovingStructureLabel(''); }
+                      return next;
+                    });
+                  }}
+                  title="Construir casa peça por peça, desenhar cercados/porteiras/hortas no grid ou mover estruturas existentes"
+                  style={{
+                    padding: '0.3rem 0.62rem', borderRadius: 8, cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700,
+                    border: buildMode ? '1px solid #38bdf8' : '1px solid var(--border-glass)',
+                    background: buildMode ? 'rgba(56,189,248,0.24)' : 'rgba(255,255,255,0.06)',
+                    color: buildMode ? '#7dd3fc' : 'var(--text-secondary)',
+                  }}
+                >
+                  {buildMode ? '✅ Fechar Construtor' : '🏗️ Construir / Editar'}
+                </button>
+                <button
+                  onClick={() => { toggleFullscreen(false); setTutorialStep(0); setTutorialOpen(true); }}
                   title="Ver tutorial interativo completo do Rancho"
                   style={{ padding: '0.3rem 0.58rem', borderRadius: 8, border: '1px solid rgba(250,204,21,0.45)', background: 'rgba(250,204,21,0.14)', color: '#fde047', cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                 >
                   <HelpCircle size={14} /> <span>Tutorial</span>
+                </button>
+                <button
+                  onClick={async () => {
+                    const hasBeacon = Boolean(materialsDoc.entryBeacon);
+                    const tgt = latestCamTargetRef.current || { x: 0, y: 0.9, z: 0 };
+                    const nextDoc: RanchMaterialsDoc = {
+                      ...materialsDoc,
+                      entryBeacon: hasBeacon ? null : { x: Number(tgt.x.toFixed(2)), z: Number(tgt.z.toFixed(2)) },
+                    };
+                    setMaterialsDoc(nextDoc);
+                    await saveRanchMaterials(uid, tenantId, nextDoc);
+                    setMsg(hasBeacon ? '📍 Sinalizador removido (usará o último ponto visto).' : '📍 Sinalizador de entrada fixado neste local da câmera!');
+                  }}
+                  title="Fixar ponto focal inicial ao entrar no rancho (ou usar último ponto visto)"
+                  style={{ padding: '0.3rem 0.55rem', borderRadius: 8, border: materialsDoc.entryBeacon ? '1px solid rgba(239,68,68,0.55)' : '1px solid var(--border-glass)', background: materialsDoc.entryBeacon ? 'rgba(239,68,68,0.18)' : 'rgba(255,255,255,0.06)', color: materialsDoc.entryBeacon ? '#fecaca' : 'var(--text-secondary)', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700 }}
+                >
+                  {materialsDoc.entryBeacon ? '📍 Entrada Fixa' : '📍 Marcar Entrada'}
                 </button>
               </>
             )}
@@ -3990,7 +4883,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
               </button>
             )}
             <button
-              onClick={() => setIsFullscreen(v => !v)}
+              onClick={() => toggleFullscreen()}
               title={isFullscreen ? 'Sair da tela cheia' : 'Expandir para tela cheia'}
               style={{ padding: '0.3rem 0.6rem', borderRadius: 8, border: '1px solid rgba(56,189,248,0.45)', background: 'rgba(56,189,248,0.14)', color: '#7dd3fc', cursor: 'pointer', fontSize: '0.74rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}
             >
@@ -4078,6 +4971,52 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
             onCareComplete={handleCareComplete}
             onCropSlotClick={handleCropSlotClick}
             onWaterActionClick={handleWaterActionClick}
+            stagingItems={materialsDoc.stagingQueue || []}
+            scatteredCollectibles={materialsDoc.scatteredCollectibles || []}
+            entryBeacon={materialsDoc.entryBeacon || null}
+            initialCameraTarget={materialsDoc.lastCameraTarget || null}
+            onCameraTargetChange={(pos) => {
+              latestCamTargetRef.current = pos;
+              if (!visitorMode && uid) {
+                const nextDoc = { ...materialsDoc, lastCameraTarget: pos };
+                saveRanchMaterials(uid, tenantId, nextDoc).catch(() => {});
+              }
+            }}
+            onClickStagingItem={handleClickStagingItem}
+            onClickScatteredMaterial={handleClickScatteredMaterial}
+            layoutDoc={layoutDoc}
+            isBareStarterLand={ranchItems.length === 0 && !layoutDoc.customized}
+            buildMode={buildMode}
+            buildTool={buildTool}
+            movingStructureId={movingStructureId}
+            landGridRadius={currentLandSpec.gridRadius}
+            landHectares={currentLandSpec.hectares}
+            landTierName={currentLandSpec.name}
+            shooTriggerId={shooTriggerId}
+            knockTriggerId={knockTriggerId}
+            moodWorkSpeedMult={moodProfile.workSpeedMult}
+            structureLevels={{
+              food: equipLevel('food_trough') || 1,
+              water: equipLevel('water_trough') || 1,
+              hay: equipLevel('hay') || 1,
+              bath: equipLevel('bath_station') || 1,
+              stock: equipLevel('harvest_stock') || 1,
+              breeding: equipLevel('breeding_nest') || 1,
+            }}
+            onGridCellClick={handleGridCellClick}
+            onSelectStructureMove={handleSelectStructureMove}
+            onBlockedEdit={(reason) => setMsg(reason)}
+            onHouseDoorKnock={(wasDreaming) => {
+              markSleepDisruptedStart(uid, tenantId, getRealUtcMs()).then(() => setMoodBump(x => x + 1)).catch(() => {});
+              recordMoodEvent(uid, tenantId, wasDreaming ? 'woken_dream' : 'woken_knock').then(() => setMoodBump(x => x + 1)).catch(() => {});
+              setMsg(wasDreaming ? '😠 Você acordou o fazendeiro de pijama bem no meio de um sonho! Cada hora sem dormir vai pesar no humor.' : '😡 Você acordou o fazendeiro de pijama! O tempo sem dormir na madrugada vai afetar o humor.');
+            }}
+            onFarmerSleepResumed={() => {
+              if (visitorMode || !uid) return;
+              markSleepResumed(uid, tenantId, getRealUtcMs()).then(() => setMoodBump(x => x + 1)).catch(() => {});
+            }}
+            onFarmerInsideChange={setFarmerInsideHouse}
+            onToggleCustomGate={handleToggleCustomGate}
             height={isFullscreen ? '100%' : 275}
           />
 
@@ -4154,6 +5093,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           {/* Controles flutuantes no modo TELA CHEIA (sempre visíveis + paridade total com modo Normal!) */}
           {isFullscreen && (
             <div style={{ position: 'absolute', left: 12, right: 12, bottom: 12, display: 'flex', flexDirection: 'column', gap: 8, pointerEvents: 'none', zIndex: 26 }}>
+              {!visitorMode && buildMode && renderBuildToolbar(true)}
               {showFarmDrawer && (
                 <div style={{ pointerEvents: 'auto', maxHeight: '40vh', overflowY: 'auto', background: 'rgba(15,23,42,0.94)', backdropFilter: 'blur(12px)', borderRadius: 12, border: '1px solid rgba(34,197,94,0.4)' }}>
                   {renderFarmPanel()}
@@ -4167,6 +5107,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                         : fullscreenPanelTab === 'history' ? '📜 Histórico do Rancho & dos Animais'
                         : fullscreenPanelTab === 'queue' ? `📋 Fila de Ações Solicitadas (${taskQueue.length})`
                         : fullscreenPanelTab === 'equip' ? `🏠 Instalar Equipamentos & Estruturas (${ranchEquipItems.length})`
+                        : fullscreenPanelTab === 'land' ? `🗺️ Terreno & Expansão em Hectares (${currentLandSpec.hectares} ha)`
                         : '🚨 Animais Perdidos & Vizinhos'}
                     </strong>
                     <button onClick={() => setFullscreenPanelTab('none')} style={{ background: 'transparent', border: 'none', color: '#cbd5e1', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 700 }}>✕ Fechar</button>
@@ -4175,6 +5116,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                   {fullscreenPanelTab === 'history' && renderHistoryPanel(true)}
                   {fullscreenPanelTab === 'queue' && renderTaskQueuePanel(true)}
                   {fullscreenPanelTab === 'strays' && renderStrayBanners()}
+                  {fullscreenPanelTab === 'land' && renderLandPanel(true)}
                   {fullscreenPanelTab === 'equip' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <div style={{ fontSize: '0.75rem', color: '#cbd5e1' }}>
@@ -4283,6 +5225,33 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
                         🏠 Instalar ({ranchEquipItems.length})
                       </button>
                     )}
+                    {!visitorMode && (
+                      <span style={{ padding: '0.16rem 0.45rem', borderRadius: 6, background: 'rgba(15,23,42,0.55)', border: '1px solid rgba(148,163,184,0.28)', color: '#cbd5e1', fontSize: '0.68rem', fontWeight: 700 }}>
+                        🪵{materialsDoc.woodLogs || 0} 🪨{materialsDoc.stones || 0} 🌿{materialsDoc.branches || 0} 🌾{materialsDoc.strawHandfuls || 0}
+                      </span>
+                    )}
+                    {!visitorMode && (materialsDoc.stagingQueue || []).length > 0 && (() => {
+                      const stg0 = materialsDoc.stagingQueue[0];
+                      const canStore = hasStock && (stg0.kind === 'fruit_crate' || stg0.kind === 'ration_bag');
+                      return (
+                        <>
+                          <button
+                            onClick={() => handleClickStagingItem(stg0, 'trough')}
+                            style={{ padding: '0.2rem 0.52rem', borderRadius: 6, background: 'rgba(245,158,11,0.24)', border: '1px solid rgba(245,158,11,0.55)', color: '#fde68a', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            📦 Borda ({materialsDoc.stagingQueue.length})
+                          </button>
+                          {canStore && (
+                            <button
+                              onClick={() => handleClickStagingItem(stg0, 'stock')}
+                              style={{ padding: '0.2rem 0.52rem', borderRadius: 6, background: 'rgba(16,185,129,0.24)', border: '1px solid rgba(16,185,129,0.55)', color: '#6ee7b7', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              🏪 Guardar ({stg0.title})
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
                     {!visitorMode && (straysAtMyRanch.length > 0 || myLostStrays.length > 0) && (
                       <button
                         onClick={() => setFullscreenPanelTab(t => t === 'strays' ? 'none' : 'strays')}
@@ -4447,6 +5416,84 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
               )}
             </div>
 
+            {!visitorMode && (
+              <div style={{ marginTop: 6, background: 'rgba(15,23,42,0.45)', border: '1px solid rgba(148,163,184,0.2)', borderRadius: 9, padding: '5px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: '0.73rem' }}>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 700, color: '#cbd5e1' }}>🧱 Materiais:</span>
+                  <span title="Troncos obtidos derrubando árvores com machado ou abrindo kits">🪵 <b>{materialsDoc.woodLogs || 0}</b></span>
+                  <span title="Pedras coletadas nos cenários">🪨 <b>{materialsDoc.stones || 0}</b></span>
+                  <span title="Galhos coletados nos cenários">🌿 <b>{materialsDoc.branches || 0}</b></span>
+                  <span title="Palha solta coletada (100 = 1 fardo)">🌾 <b>{materialsDoc.strawHandfuls || 0}</b></span>
+                  {(materialsDoc.stagingQueue || []).length > 0 && (() => {
+                    const stg0 = materialsDoc.stagingQueue[0];
+                    const canStore = hasStock && (stg0.kind === 'fruit_crate' || stg0.kind === 'ration_bag');
+                    return (
+                      <div style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleClickStagingItem(stg0, 'trough')}
+                          style={{ padding: '0.16rem 0.5rem', borderRadius: 6, background: 'rgba(245,158,11,0.2)', border: '1px solid rgba(245,158,11,0.5)', color: '#fde68a', fontWeight: 700, cursor: 'pointer', fontSize: '0.7rem' }}
+                        >
+                          📦 Borda ({materialsDoc.stagingQueue.length}): {stg0.kind === 'fence_kit' ? `Abrir ${stg0.title}` : `Levar ${stg0.title}`}
+                        </button>
+                        {canStore && (
+                          <button
+                            type="button"
+                            onClick={() => handleClickStagingItem(stg0, 'stock')}
+                            style={{ padding: '0.16rem 0.5rem', borderRadius: 6, background: 'rgba(16,185,129,0.2)', border: '1px solid rgba(16,185,129,0.5)', color: '#6ee7b7', fontWeight: 700, cursor: 'pointer', fontSize: '0.7rem' }}
+                          >
+                            🏪 Guardar no Armazém
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+                  {(materialsDoc.scatteredCollectibles || []).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const addLogs = (materialsDoc.scatteredCollectibles || []).reduce((acc, n) => acc + (n.kind === 'woodLogs' ? n.amount : 0), 0);
+                        const nextDoc: RanchMaterialsDoc = { ...materialsDoc, woodLogs: (materialsDoc.woodLogs || 0) + addLogs, scatteredCollectibles: [] };
+                        setMaterialsDoc(nextDoc);
+                        await saveRanchMaterials(uid, tenantId, nextDoc);
+                        setMsg(`🪵 Coletou +${addLogs} troncos do chão para seus materiais!`);
+                      }}
+                      style={{ padding: '0.16rem 0.5rem', borderRadius: 6, background: 'rgba(34,197,94,0.18)', border: '1px solid rgba(34,197,94,0.45)', color: '#86efac', fontWeight: 700, cursor: 'pointer', fontSize: '0.7rem' }}
+                    >
+                      🪵 Recolher troncos ({materialsDoc.scatteredCollectibles.length})
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {[
+                    { k: 'pen_fence', l: 'Cercado' },
+                    { k: 'food_trough', l: 'Cocho' },
+                    { k: 'water_trough', l: 'Bebedouro' },
+                    { k: 'horta_plot', l: 'Horta' },
+                    { k: 'harvest_stock', l: 'Armazém' },
+                    { k: 'bath_station', l: 'Banho' },
+                    { k: 'hay', l: 'Palha' },
+                  ].filter(st => { const lv = equipLevel(st.k); return lv > 0 && lv < 3; }).slice(0, 4).map(st => {
+                    const lv = equipLevel(st.k);
+                    return (
+                      <button
+                        key={st.k}
+                        type="button"
+                        onClick={() => handleUpgradeStructure(st.k, st.l)}
+                        style={{ padding: '0.15rem 0.45rem', borderRadius: 6, background: 'rgba(168,85,247,0.18)', border: '1px solid rgba(168,85,247,0.45)', color: '#e9d5ff', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        ⬆️ {st.l} Nv.{lv + 1}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {!visitorMode && showLandPanel && renderLandPanel(false)}
+
+            {!visitorMode && buildMode && renderBuildToolbar(false)}
+
             <div style={{ flex: 1, overflowY: 'auto', marginTop: 10, paddingRight: 4, display: 'flex', flexDirection: 'column', gap: 12 }}>
               {showQueuePanel && renderTaskQueuePanel(false)}
 
@@ -4481,7 +5528,7 @@ export default function RanchModal({ isOpen, onClose, userData, visitorMode = fa
           onCloseTemporary={() => setTutorialOpen(false)}
           onDismissForever={dismissTutorialForever}
           onSyncSection={section => {
-            setIsFullscreen(false);
+            toggleFullscreen(false);
             setCameraFocus(section);
             setShowFarmDrawer(section === 'crops');
           }}

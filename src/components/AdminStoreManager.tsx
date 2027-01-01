@@ -122,8 +122,9 @@ export interface StoreItem {
   scrollChanceBonus?: number; // % de bônus de chance que o Pergaminho do Ferreiro concede (0–100)
   breakTargetItemId?: string; // ID do item fragmento resultante ao quebrar no ferreiro
   breakMinQty?: number; // Quantidade mínima de fragmentos ao quebrar
-  /** RAÇÃO (pet_feed): horas de saciedade que o item concede ao pet. */
+  /** RAÇÃO (pet_feed): horas de saciedade que o item concede ao pet e peso da porção em gramas. */
   feedHours?: number;
+  weightGrams?: number;
   /** CULTIVO NO RANCHO (pet_feed): tempo de colheita (horas), janela antes de estragar (horas), nome da semente e tipo visual (árvore/planta/flor). */
   harvestTimeHours?: number;
   harvestWindowHours?: number;
@@ -133,9 +134,10 @@ export interface StoreItem {
   seedCost?: number;
   seedTargetFoodId?: string;
   allowedSeasons?: Array<'autumn' | 'winter' | 'spring' | 'summer'>;
-  /** EQUIPAMENTO DE RANCHO (ranch_item): tipo e nível que instala/melhora. */
-  ranchKind?: 'food_trough' | 'water_trough' | 'hay' | 'water_pump' | 'pen_fence' | 'bath_station' | 'horta_plot' | 'harvest_stock' | 'composter' | 'breeding_nest';
+  /** EQUIPAMENTO DE RANCHO (ranch_item): tipo, nível e refines necessários para evolução Nv.1->2->3. */
+  ranchKind?: 'food_trough' | 'water_trough' | 'hay' | 'water_pump' | 'pen_fence' | 'bath_station' | 'horta_plot' | 'harvest_stock' | 'composter' | 'breeding_nest' | 'water_refill';
   ranchLevel?: number;
+  ranchUpgradeRefines?: Array<{ levelTarget: number; itemId: string; qty: number }>;
   breakMaxQty?: number; // Quantidade máxima de fragmentos ao quebrar
   breakCost?: number; // Custo em moedas para quebrar cada unidade no ferreiro
   breakSuccessChance?: number; // % de chance de sucesso na quebra (1–100, padrão 80)
@@ -1063,6 +1065,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
       useGlobalGacha: item.useGlobalGacha ?? true,
       scrollChanceBonus: item.scrollChanceBonus,
       feedHours: (item as any).feedHours,
+      weightGrams: (item as any).weightGrams,
       harvestTimeHours: (item as any).harvestTimeHours,
       harvestWindowHours: (item as any).harvestWindowHours,
       seedName: (item as any).seedName,
@@ -1073,6 +1076,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
       allowedSeasons: (item as any).allowedSeasons,
       ranchKind: (item as any).ranchKind,
       ranchLevel: (item as any).ranchLevel,
+      ranchUpgradeRefines: (item as any).ranchUpgradeRefines,
       breakTargetItemId: item.breakTargetItemId,
       breakMinQty: item.breakMinQty,
       breakMaxQty: item.breakMaxQty,
@@ -1255,6 +1259,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
         : undefined,
       breakTargetItemId: formData.gameEffect === 'break_item' ? (formData.breakTargetItemId || undefined) : undefined,
       feedHours: formData.gameEffect === 'pet_feed' ? (Number((formData as any).feedHours) || 1) : undefined,
+      weightGrams: formData.gameEffect === 'pet_feed' ? Math.max(0, Number((formData as any).weightGrams) || 0) : undefined,
       harvestTimeHours: formData.gameEffect === 'pet_feed' ? (Number((formData as any).harvestTimeHours) || 24) : undefined,
       harvestWindowHours: formData.gameEffect === 'pet_feed' ? Math.max(1, Number((formData as any).harvestWindowHours) || 72) : undefined,
       seedName: formData.gameEffect === 'pet_feed' ? ((formData as any).seedName || '') : undefined,
@@ -1265,6 +1270,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
       allowedSeasons: formData.gameEffect === 'pet_feed' ? ((formData as any).allowedSeasons || undefined) : undefined,
       ranchKind: formData.gameEffect === 'ranch_item' ? ((formData as any).ranchKind || 'food_trough') : undefined,
       ranchLevel: formData.gameEffect === 'ranch_item' ? Math.max(1, Number((formData as any).ranchLevel) || 1) : undefined,
+      ranchUpgradeRefines: formData.gameEffect === 'ranch_item' ? ((formData as any).ranchUpgradeRefines || undefined) : undefined,
       breakMinQty: formData.gameEffect === 'break_item' ? (Number(formData.breakMinQty) || 1) : undefined,
       breakMaxQty: formData.gameEffect === 'break_item' ? (Number(formData.breakMaxQty) || 1) : undefined,
       breakCost: formData.gameEffect === 'break_item' ? (Number(formData.breakCost) || 0) : undefined,
@@ -1370,6 +1376,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
           useSoundUrl: itemData.useSoundUrl || null,
           breakTargetItemId: itemData.breakTargetItemId ?? null,
       feedHours: (itemData as any).feedHours ?? null,
+      weightGrams: (itemData as any).weightGrams ?? null,
       harvestTimeHours: (itemData as any).harvestTimeHours ?? null,
       harvestWindowHours: (itemData as any).harvestWindowHours ?? null,
       seedName: (itemData as any).seedName ?? null,
@@ -1380,6 +1387,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
       allowedSeasons: (itemData as any).allowedSeasons ?? null,
       ranchKind: (itemData as any).ranchKind ?? null,
       ranchLevel: (itemData as any).ranchLevel ?? null,
+      ranchUpgradeRefines: (itemData as any).ranchUpgradeRefines ?? null,
           breakMinQty: itemData.breakMinQty ?? null,
           breakMaxQty: itemData.breakMaxQty ?? null,
           breakCost: itemData.breakCost ?? null,
@@ -2118,6 +2126,52 @@ Responda APENAS com a frase curta em português brasileiro.`;
                         </span>
                       </div>
 
+                      <div style={{ marginBottom: '0.75rem', padding: '0.65rem', borderRadius: 6, background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(34, 197, 94, 0.22)' }}>
+                        <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.8rem', color: '#86efac', fontWeight: 700 }}>
+                          ⚖️ Peso / Porção no Cocho do Rancho (gramas)
+                        </label>
+                        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <input
+                            type="number"
+                            min={0}
+                            step={50}
+                            placeholder="Ex.: 250, 500, 1000, 2500, 7500"
+                            value={(formData as any).weightGrams ?? 0}
+                            onChange={e => setFormData({ ...formData, weightGrams: Math.max(0, Number(e.target.value) || 0) } as any)}
+                            style={{ width: 150, padding: '0.48rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }}
+                          />
+                          {[
+                            { g: 100, lbl: '100g (fruta)' },
+                            { g: 250, lbl: '250g' },
+                            { g: 500, lbl: '500g' },
+                            { g: 1000, lbl: '1 kg' },
+                            { g: 2500, lbl: '2,5 kg' },
+                            { g: 7500, lbl: '7,5 kg' },
+                          ].map(p => (
+                            <button
+                              key={p.g}
+                              type="button"
+                              onClick={() => setFormData({ ...formData, weightGrams: p.g } as any)}
+                              style={{
+                                padding: '0.28rem 0.52rem',
+                                borderRadius: 6,
+                                border: Number((formData as any).weightGrams || 0) === p.g ? '1px solid #4ade80' : '1px solid var(--border-glass)',
+                                background: Number((formData as any).weightGrams || 0) === p.g ? 'rgba(34,197,94,0.22)' : 'rgba(255,255,255,0.05)',
+                                color: '#e2e8f0',
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {p.lbl}
+                            </button>
+                          ))}
+                        </div>
+                        <span style={{ display: 'block', marginTop: '0.3rem', fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                          Cocho Nv.1 cabe 2,5 kg (2500g), Nv.2 cabe 6 kg, Nv.3 cabe 15 kg. Se o saco for maior que o espaço restante, a sobra vai automática para o Armazém!
+                        </span>
+                      </div>
+
                       <div style={{ borderTop: '1px solid rgba(34, 197, 94, 0.25)', paddingTop: '0.75rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.65rem' }}>
                         <div>
                           <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
@@ -2264,6 +2318,7 @@ Responda APENAS com a frase curta em português brasileiro.`;
                             <option value="harvest_stock">📦 Estoque / Silo de Colheita</option>
                             <option value="composter">♻️ Estação de Compostagem (Adubo)</option>
                             <option value="breeding_nest">💕 Maternidade / Ninho de Reprodução</option>
+                            <option value="water_refill">💧 Balde de Água (Reposição)</option>
                           </select>
                         </div>
                         <div style={{ width: 130 }}>
@@ -2271,7 +2326,52 @@ Responda APENAS com a frase curta em português brasileiro.`;
                           <input type="number" min={1} value={(formData as any).ranchLevel ?? 1} onChange={e => setFormData({ ...formData, ranchLevel: Math.max(1, Number(e.target.value) || 1) } as any)} style={{ width: '100%', padding: '0.6rem', borderRadius: '6px', background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)' }} />
                         </div>
                       </div>
-                      <span style={{ display: 'block', marginTop: '0.35rem', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Ao usar o item no Rancho, ele instala/melhora o equipamento (nível maior = capacidade/duração maior).</span>
+                      <span style={{ display: 'block', marginTop: '0.35rem', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                        Apenas estruturas Nível 1 ficam à venda na Loja para os alunos; níveis superiores (Nv.2 e Nv.3) evoluem no Rancho usando refines de monstros!
+                      </span>
+
+                      <div style={{ marginTop: '0.75rem', paddingTop: '0.65rem', borderTop: '1px solid rgba(234,179,8,0.22)' }}>
+                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#fde68a', marginBottom: '0.4rem' }}>
+                          ⚒️ Refines necessários para evoluir esta estrutura (opcional)
+                        </div>
+                        {[2, 3].map(targetLv => {
+                          const list: Array<{ levelTarget: number; itemId: string; qty: number }> = (formData as any).ranchUpgradeRefines || [];
+                          const curReq = list.find(r => r.levelTarget === targetLv);
+                          const updateReq = (patch: { itemId?: string; qty?: number }) => {
+                            const others = list.filter(r => r.levelTarget !== targetLv);
+                            const nextItemId = patch.itemId !== undefined ? patch.itemId : (curReq?.itemId || '');
+                            const nextQty = patch.qty !== undefined ? patch.qty : (curReq?.qty || 5);
+                            if (!nextItemId) {
+                              setFormData({ ...formData, ranchUpgradeRefines: others } as any);
+                            } else {
+                              setFormData({ ...formData, ranchUpgradeRefines: [...others, { levelTarget: targetLv, itemId: nextItemId, qty: Math.max(1, nextQty) }] } as any);
+                            }
+                          };
+                          return (
+                            <div key={targetLv} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.4rem', flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#fbbf24', minWidth: 92 }}>Para Nível {targetLv}:</span>
+                              <div style={{ flex: '1 1 200px' }}>
+                                <ItemSelect
+                                  value={curReq?.itemId || ''}
+                                  onChange={id => updateReq({ itemId: id })}
+                                  items={materialOptions.map(m => ({ id: m.id, title: m.title, imageUrl: m.imageUrl, rarity: m.rarity || 'common' }))}
+                                  placeholder="Padrão (madeira/pedra/palha) ou escolha refine..."
+                                  width="100%"
+                                />
+                              </div>
+                              <input
+                                type="number"
+                                min={1}
+                                max={999}
+                                value={curReq?.qty ?? 5}
+                                onChange={e => updateReq({ qty: Math.max(1, Number(e.target.value) || 1) })}
+                                style={{ width: 72, padding: '0.42rem', borderRadius: 6, background: 'var(--bg-dark)', border: '1px solid var(--border-glass)', color: 'var(--text-primary)', fontSize: '0.8rem' }}
+                              />
+                              <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>un.</span>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                   {formData.gameEffect === 'inventory_space' && (

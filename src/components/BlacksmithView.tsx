@@ -25,6 +25,7 @@ import { useDialog } from '../contexts/DialogContext';
 import { playSound, resolveAudioUrl } from '../lib/audioBank';
 import { fetchForgeSounds, type ForgeSoundsConfig } from '../lib/forgeSounds';
 import { recordForgeMilestone, recordTransmuteMilestone } from '../lib/blacksmithAchievements';
+import { recordMoodEvent } from '../lib/playerMood';
 
 interface BlacksmithModalProps {
   userData: any;
@@ -776,6 +777,7 @@ export default function BlacksmithModal({ userData, currentRankIndex, onClose, o
       playSound(forgeSounds.failSoundUrl, 0.9);
       showToast("💥 QUEBROU! A forja falhou e o item foi destruído nas chamas!", 'error');
       setSelectedForgeItem(null);
+      if (userData?.uid) recordMoodEvent(userData.uid, tenantId, 'forge_break').catch(() => {});
     } else {
       playSound(forgeSounds.failSoundUrl, 0.9);
       const newLevel = typeof data.level === 'number' ? data.level : Math.max(0, currentLevel - 1);

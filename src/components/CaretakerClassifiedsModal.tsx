@@ -3,7 +3,8 @@ import { X, Newspaper, Clock, CalendarCheck, Coins, UserCheck, UserMinus, Refres
 import MonsterThumb from './MonsterThumb';
 import {
   CARETAKER_PERSONALITIES, CARETAKER_TRAITS, dismissCaretaker, fetchDailyNewspaperClassifieds,
-  getCaretakerWorkStatus, hireCaretaker, resolveWorkingCaretakerNpc, syncPlayerActiveCaretaker,
+  getCaretakerOverallClassification, getCaretakerWorkStatus, hireCaretaker,
+  resolveCaretakerCurriculumBio, resolveWorkingCaretakerNpc, syncPlayerActiveCaretaker,
   type RanchCaretakerNpc,
 } from '../lib/ranchCaretakers';
 import type { TenantEconomyHealth } from '../lib/bank';
@@ -35,6 +36,7 @@ export default function CaretakerClassifiedsModal({
   const [coins, setCoins] = useState<number>(0);
   const [hoursByNpc, setHoursByNpc] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [showActiveBio, setShowActiveBio] = useState(true);
   const [feedback, setFeedback] = useState('');
 
   const loadData = async () => {
@@ -200,6 +202,8 @@ export default function CaretakerClassifiedsModal({
           const c = activeCaretaker.contract!;
           const working = resolveWorkingCaretakerNpc(activeCaretaker) || activeCaretaker;
           const leave = activeCaretaker.medicalLeave;
+          const rating = getCaretakerOverallClassification(working);
+          const pitchText = resolveCaretakerCurriculumBio(working);
           return (
             <div style={{ marginBottom: 16, padding: 12, borderRadius: 10, background: leave ? '#fffbeb' : '#ecfdf5', border: leave ? '2px solid #d97706' : '2px solid #059669', fontFamily: 'system-ui, sans-serif' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -218,8 +222,14 @@ export default function CaretakerClassifiedsModal({
                     <strong style={{ fontSize: '0.98rem', color: leave ? '#78350f' : '#065f46' }}>
                       {leave ? `${working.name} (Substituto temporário de ${activeCaretaker.name})` : activeCaretaker.name}
                     </strong>
+                    <span title={rating.tooltip} style={{ fontSize: '0.69rem', fontWeight: 800, padding: '0.1rem 0.45rem', borderRadius: 999, background: rating.bg, color: rating.color, border: `1px solid ${rating.border}` }}>
+                      {working.gender === 'female' ? 'Cuidadora' : 'Cuidador'} · {rating.word}
+                    </span>
                     <span style={{ fontSize: '0.7rem', padding: '0.12rem 0.48rem', borderRadius: 999, background: st.onDuty ? '#10b981' : st.startsTomorrow ? '#0284c7' : '#f59e0b', color: '#fff', fontWeight: 700 }}>
                       {st.statusNote}
+                    </span>
+                    <span style={{ fontSize: '0.7rem', color: '#047857', fontWeight: 600 }}>
+                      ⏰ ~{st.arrivalStr}–{st.departureStr}
                     </span>
                   </div>
                   {leave && (
@@ -234,10 +244,10 @@ export default function CaretakerClassifiedsModal({
                           ? `Contrato Diário Recorrente (${activeCaretaker.dailyRate} moedas/dia · 1ª diária já paga para amanhã)`
                           : `Contrato Diário Recorrente (${activeCaretaker.dailyRate} moedas/dia · pago hoje)`)
                       : (st.startsTomorrow
-                          ? `Contrato por Hora (${c.hoursBooked}h contratadas · inicia amanhã no expediente e vai até ${new Date(c.expiresAt!).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })})`
+                          ? `Contrato por Hora (${c.hoursBooked}h contratadas · inicia amanhã no horário e vai até ${new Date(c.expiresAt!).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })})`
                           : `Contrato por Hora (${c.hoursBooked}h contratadas · termina às ${new Date(c.expiresAt!).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })})`)}
                   </div>
-                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 6 }}>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 6, alignItems: 'center' }}>
                     {(() => {
                       const pm = CARETAKER_PERSONALITIES[st.personality];
                       return pm ? (
@@ -260,6 +270,13 @@ export default function CaretakerClassifiedsModal({
                         🩹 {inj.label}
                       </span>
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => setShowActiveBio(v => !v)}
+                      style={{ fontSize: '0.68rem', fontWeight: 700, padding: '0.14rem 0.46rem', borderRadius: 6, background: '#fffbeb', color: '#92400e', border: '1px solid #f59e0b', cursor: 'pointer' }}
+                    >
+                      {showActiveBio ? '📜 Ocultar currículo' : '📜 Ler currículo'}
+                    </button>
                   </div>
                 </div>
                 <button
@@ -270,6 +287,16 @@ export default function CaretakerClassifiedsModal({
                   <UserMinus size={14} /> Demitir (sem reembolso)
                 </button>
               </div>
+              {showActiveBio && (
+                <div style={{ marginTop: 9, background: '#f7f1e3', borderLeft: '3px solid #059669', borderRadius: '0 8px 8px 0', padding: '0.48rem 0.68rem' }}>
+                  <div style={{ fontSize: '0.63rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#065f46', marginBottom: 2 }}>
+                    💬 Carta / Currículo de {working.name}:
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#1f2937', lineHeight: 1.42, fontStyle: 'italic', fontFamily: 'Georgia, serif' }}>
+                    “{pitchText}”
+                  </div>
+                </div>
+              )}
             </div>
           );
         })()}
@@ -318,9 +345,18 @@ export default function CaretakerClassifiedsModal({
                     </div>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ fontWeight: 800, fontSize: '0.96rem', color: '#291509', fontFamily: 'Georgia, serif' }}>{npc.name}</div>
-                      <div style={{ fontSize: '0.72rem', color: '#78350f', fontWeight: 600 }}>
-                        {npc.gender === 'female' ? '♀️ Cuidadora' : '♂️ Cuidador'} · Expediente ~{st.arrivalStr}–{st.departureStr}
-                      </div>
+                      {(() => {
+                        const rating = getCaretakerOverallClassification(npc);
+                        return (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', marginTop: 2, fontSize: '0.71rem', color: '#78350f', fontWeight: 600 }}>
+                            <span>{npc.gender === 'female' ? '♀️ Cuidadora' : '♂️ Cuidador'} ·</span>
+                            <span title={rating.tooltip} style={{ fontSize: '0.67rem', fontWeight: 800, padding: '0.06rem 0.42rem', borderRadius: 999, background: rating.bg, color: rating.color, border: `1px solid ${rating.border}` }}>
+                              {rating.word}
+                            </span>
+                            <span>⏰ ~{st.arrivalStr}–{st.departureStr}</span>
+                          </div>
+                        );
+                      })()}
                       {(() => {
                         const pm = CARETAKER_PERSONALITIES[st.personality];
                         return pm ? (
